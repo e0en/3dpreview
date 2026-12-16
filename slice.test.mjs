@@ -188,9 +188,11 @@ test(
           0,
         );
         await dialog.getByText(/not affiliated with or endorsed by/).waitFor();
-        await dialog.getByText("Demo credits").click();
-        await dialog.getByText(/Zack Freedman/).waitFor();
-        await dialog.getByText("Open source").waitFor();
+        assert.equal(
+          await dialog.getByText("Credits", { exact: true }).count(),
+          0,
+        );
+        await dialog.getByText(/Open source · AGPL/).waitFor();
         assert.equal(
           await dialog
             .getByRole("link", { name: "View on GitHub" })
@@ -211,6 +213,14 @@ test(
         await licenses.close();
         await intro.keyboard.press("Escape");
         await dialog.waitFor({ state: "hidden" });
+        await intro
+          .locator(".caption")
+          .getByText("Credits", { exact: true })
+          .click();
+        await intro
+          .locator(".caption")
+          .getByText(/twisted vase profile/)
+          .waitFor();
         await intro.close();
       },
     );

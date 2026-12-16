@@ -1233,11 +1233,23 @@ footer svg {
   display: block;
   color: var(--ink);
 }
+.credits {
+  margin: 5px 0 0 27px;
+  font-size: 12px;
+  max-width: 230px;
+}
 .credits summary {
   cursor: pointer;
-  font-size: 14px;
-  font-weight: 650;
-  margin-top: 14px;
+  pointer-events: auto;
+  font-weight: 600;
+  width: fit-content;
+}
+.credits summary:hover {
+  color: var(--action);
+}
+.credits p {
+  margin-left: 0;
+  line-height: 1.45;
 }
 .caption .repair {
   color: var(--ink);

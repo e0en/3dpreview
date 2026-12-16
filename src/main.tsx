@@ -319,32 +319,10 @@ function About() {
             <li>No printability checks or G-code export.</li>
             <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
           </ul>
-          <details className="credits">
-            <summary>Demo credits</summary>
-            <ul>
-              <li>Twist Vase is generated in the app.</li>
-              <li>
-                3DBenchy was designed by Daniel Norée at CreativeTools (CC0).
-                The single-color demo is simplified.
-              </li>
-              <li>
-                Benchy · INDX 8T was painted and sliced independently. Its
-                colors were inspired by Prusa Research’s INDX demo.
-              </li>
-              <li>
-                Gridfinity Bin was modeled by the project author using Zack
-                Freedman’s Gridfinity system.
-              </li>
-            </ul>
-          </details>
-          <h3>Open source</h3>
+          <h3>Open source · AGPL v3 or later</h3>
           <p>
             This independent project is not affiliated with or endorsed by Prusa
             Research or Printables.
-          </p>
-          <p>
-            AGPL v3 or later. Built with Manifold, Open CASCADE and React. Oak
-            texture by Jenelle van Heerden (Poly Haven, CC0).
           </p>
           <div className="row actions">
             <div className="license-links">
@@ -1132,6 +1110,12 @@ function App() {
                 </>
               )}
             </p>
+          )}
+          {!file && (
+            <details className="credits" key={demo.id}>
+              <summary>Credits</summary>
+              <p>{demo.credit}</p>
+            </details>
           )}
           {model?.repair && (
             <p role="status" className="repair">

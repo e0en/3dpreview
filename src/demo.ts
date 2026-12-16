@@ -1,15 +1,29 @@
 export const demos = [
-  { id: "twist-vase", name: "Twist Vase", path: null },
-  { id: "benchy", name: "3DBenchy", path: "/benchy.3mf" },
+  {
+    id: "twist-vase",
+    name: "Twist Vase",
+    path: null,
+    credit: "Generated in the app from a twisted vase profile.",
+  },
+  {
+    id: "benchy",
+    name: "3DBenchy",
+    path: "/benchy.3mf",
+    credit: "Daniel Norée, CreativeTools (CC0). Simplified for preview.",
+  },
   {
     id: "benchy-indx-8t",
     name: "Benchy · INDX 8T",
     path: "/benchy-indx-8t.bgcode",
+    credit:
+      "3DBenchy by Daniel Norée, CreativeTools (CC0). Painted and sliced independently, with colors inspired by Prusa Research’s INDX demo.",
   },
   {
     id: "gridfinity",
     name: "Gridfinity Bin",
     path: "/gridfinity-bin.gcode",
+    credit:
+      "Modeled by the project author using Zack Freedman’s Gridfinity system.",
   },
 ] as const;
 export type Demo = (typeof demos)[number];
