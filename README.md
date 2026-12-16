@@ -18,6 +18,10 @@ Created by e0en · [2501.dev](https://2501.dev/)
 
 Label shared images as renders. Do not present them as photos of physical prints.
 
+## Sharing
+
+The link beside a demo copies its model selection without local files or custom settings.
+
 ## Install
 
 - Android Chrome: Choose Install app in Settings when available, or use the browser menu. Share one supported file from a file manager to 3D Print Preview. If the app isn't listed, use Open file.

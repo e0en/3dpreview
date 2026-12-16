@@ -1,4 +1,7 @@
 const labels: Record<string, string> = {
+  "Demo link copied.": "예제 링크를 복사했습니다.",
+  "Could not copy the link.": "링크를 복사하지 못했습니다.",
+  "Copy demo link": "예제 링크 복사",
   Language: "언어",
   Automatic: "자동",
   Settings: "설정",

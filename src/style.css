@@ -1515,3 +1515,13 @@ dialog,
     background-color: var(--panel);
   }
 }
+.caption .demo-link {
+  margin: 0;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+.caption .demo-link:hover {
+  background: #8884;
+  border-radius: 4px;
+}

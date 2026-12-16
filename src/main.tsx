@@ -12,6 +12,7 @@ import {
   Play,
   Pause,
   Video,
+  Link2,
   Box,
   Pipette,
   Info,
@@ -79,6 +80,15 @@ import {
 } from "./sliceSettings";
 import lights from "./studio.json";
 import "./style.css";
+
+const requestedDemo = sharedLaunch
+  ? null
+  : new URLSearchParams(location.search).get("demo");
+const linkedDemo = demos.find(
+  (d) =>
+    d.id ===
+    (requestedDemo === "multicolor" ? "benchy-indx-8t" : requestedDemo),
+);
 
 function demoDefault(id: Demo["id"], tool: number) {
   if (id === "gridfinity") return material(0, swatches[8]);
@@ -334,7 +344,7 @@ function AppSettings() {
   const settings = useRef<HTMLDialogElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [firstVisit, setFirstVisit] = useState(
-    () => !sharedLaunch && saved("introSeen") !== "1",
+    () => !sharedLaunch && !linkedDemo && saved("introSeen") !== "1",
   );
   useEffect(() => {
     if (firstVisit) {
@@ -681,7 +691,7 @@ function App() {
   );
 
   const [demo, setDemo] = useState<Demo>(
-    () => demos.find((d) => d.id === saved("demo")) ?? demos[0],
+    () => linkedDemo ?? demos.find((d) => d.id === saved("demo")) ?? demos[0],
   );
   const demoMaterials = useRef(new Map<number, Material>());
   const [options, setOptions] = useState(defaults);
@@ -892,6 +902,11 @@ function App() {
       if (!source) {
         setDemo(example);
         remember("demo", example.id);
+        if (example.id !== demo.id) {
+          const url = new URL(location.href);
+          url.searchParams.set("demo", example.id);
+          history.replaceState(null, "", url);
+        }
       }
       setPlate(path ?? "");
       set((s) => ({
@@ -1398,6 +1413,25 @@ function App() {
                   </select>
                 </label>
                 <small>{t("DEMO")}</small>
+                {typeof navigator.clipboard?.writeText === "function" && (
+                  <button
+                    className="demo-link"
+                    title={t("Copy demo link")}
+                    aria-label={t("Copy demo link")}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(
+                          new URL("/?demo=" + demo.id, location.origin).href,
+                        );
+                        notify("Demo link copied.");
+                      } catch {
+                        notify("Could not copy the link.");
+                      }
+                    }}
+                  >
+                    <Link2 />
+                  </button>
+                )}
               </>
             )}
           </div>

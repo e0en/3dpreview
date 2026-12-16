@@ -188,6 +188,54 @@ test(
     });
     t.after(() => browser.close());
     await t.test(
+      "demo links open offline and copy only the selected model",
+      async () => {
+        const page = await browser.newPage({
+          viewport: { width: 375, height: 812 },
+        });
+        const base = server.resolvedUrls.local[0];
+        await page.goto(base);
+        await page.evaluate(async () => {
+          localStorage.setItem("demo", "gridfinity");
+          await navigator.serviceWorker.ready;
+        });
+        await page.context().setOffline(true);
+        for (const id of [
+          "benchy",
+          "benchy-indx-8t",
+          "twist-vase",
+          "gridfinity",
+        ]) {
+          const link = base + "?demo=" + id;
+          await page.goto(link);
+          assert.equal(await page.getByLabel("Demo model").inputValue(), id);
+          assert.equal(await page.locator(".about-dialog[open]").count(), 0);
+        }
+        await page.goto(base + "?demo=multicolor&extra=private");
+        await page.evaluate(() => {
+          navigator.clipboard.writeText = async (value) => {
+            window.copied = value;
+          };
+        });
+        await page.getByRole("button", { name: "Copy demo link" }).click();
+        assert.equal(
+          await page.evaluate(() => window.copied),
+          base + "?demo=benchy-indx-8t",
+        );
+        assert.equal(
+          await page.getByLabel("Demo model").inputValue(),
+          "benchy-indx-8t",
+        );
+        await page.evaluate(() => localStorage.setItem("demo", "gridfinity"));
+        await page.goto(base + "?demo=unknown");
+        assert.equal(
+          await page.getByLabel("Demo model").inputValue(),
+          "gridfinity",
+        );
+        await page.close();
+      },
+    );
+    await t.test(
       "first visit shows About and the menu reopens it offline",
       async () => {
         const intro = await browser.newPage({
