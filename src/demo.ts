@@ -1,5 +1,12 @@
 export const demos = [
   {
+    id: "benchy-indx-8t",
+    name: "Benchy · INDX 8T",
+    path: "/benchy-indx-8t.bgcode",
+    credit:
+      "3DBenchy by Daniel Norée, CreativeTools (CC0). Painted and sliced independently, with colors inspired by Prusa Research’s INDX demo.",
+  },
+  {
     id: "twist-vase",
     name: "Twist Vase",
     path: null,
@@ -11,13 +18,6 @@ export const demos = [
     path: "/benchy.bgcode",
     credit:
       "Daniel Norée, CreativeTools (CC0). Sliced locally with PrusaSlicer.",
-  },
-  {
-    id: "benchy-indx-8t",
-    name: "Benchy · INDX 8T",
-    path: "/benchy-indx-8t.bgcode",
-    credit:
-      "3DBenchy by Daniel Norée, CreativeTools (CC0). Painted and sliced independently, with colors inspired by Prusa Research’s INDX demo.",
   },
   {
     id: "gridfinity",

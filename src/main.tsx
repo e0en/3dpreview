@@ -90,22 +90,22 @@ function remember(key: string, value: string) {
 function demoDefault(id: Demo["id"], tool: number) {
   if (id === "gridfinity") return material(0, swatches[8]);
   if (id === "benchy") return material(2, swatches[0]);
-  if (id === "benchy-indx-8t") return benchyMaterials[tool];
+  if (id === "twist-vase") return { ...material(6, "#35B878"), clear: 80 };
+  return benchyMaterials[tool];
 }
 
 function first(example: Demo) {
-  const initial = demoDefault(example.id, 0);
-  if (initial)
-    return restoreMaterial(saved(`lastMaterial:${example.id}`)) ?? initial;
-  const last = restoreMaterial(saved("lastMaterial"));
-  if (last) return last;
-  const preset = Number(saved("finish"));
-  const color = saved("color");
-  return material(
-    names[preset] ? preset : 0,
-    color && /^#[\da-f]{6}$/i.test(color) ? color : undefined,
+  return (
+    restoreMaterial(saved(`lastMaterial:${example.id}`)) ??
+    demoDefault(example.id, 0)
   );
 }
+
+function demoBackground(example: Demo) {
+  const floor = example.id === "twist-vase" ? "stone" : "mat";
+  return backgrounds.findIndex((b) => b.floor === floor);
+}
+
 function contrast(color: string) {
   const [r, g, b] = rgb(color);
   return 0.299 * r + 0.587 * g + 0.114 * b < 0.5 ? "white" : "#191a1c";
@@ -664,7 +664,7 @@ function App() {
     cam: camera,
     layer: 1,
     materials: [first(demo)],
-    bg: backgrounds.findIndex((b) => b.floor === "mat"),
+    bg: demoBackground(demo),
     light: 0,
     customColor: "#BAD4EF",
     hidden: 0,
@@ -848,6 +848,7 @@ function App() {
       set((s) => ({
         ...s,
         cam: initialCamera(source ? undefined : example),
+        bg: source ? s.bg : demoBackground(example),
         hidden: 0,
         banana: false,
         layer: m.layers.length,
@@ -878,9 +879,7 @@ function App() {
     const next = { ...current, ...patch };
     if (!file && model && model.tools.length > 1)
       demoMaterials.current.set(model.tools[slot], next);
-    else if (!file && (demo.id === "benchy" || demo.id === "gridfinity"))
-      remember(`lastMaterial:${demo.id}`, JSON.stringify(next));
-    else remember("lastMaterial", JSON.stringify(next));
+    else if (!file) remember(`lastMaterial:${demo.id}`, JSON.stringify(next));
     change({
       materials: state.materials.map((m, i) => (i === slot ? next : m)),
     });

@@ -152,6 +152,10 @@ test(
         });
         await intro.goto(server.resolvedUrls.local[0]);
         assert.equal(
+          await intro.getByLabel("Demo model").inputValue(),
+          "benchy-indx-8t",
+        );
+        assert.equal(
           await intro
             .locator("header")
             .getByRole("button", { name: "Slice settings" })
@@ -234,7 +238,7 @@ test(
           .click();
         await intro
           .locator(".caption")
-          .getByText(/twisted vase profile/)
+          .getByText(/INDX demo/)
           .waitFor();
         await intro.close();
       },
