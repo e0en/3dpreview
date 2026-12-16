@@ -20,7 +20,7 @@ Label shared images as renders. Do not present them as photos of physical prints
 
 ## Sharing
 
-The link beside a demo copies its model selection without local files or custom settings.
+The link beside a demo copies its model selection without local files or custom settings. Choose Save PNG to download, copy or share an image directly. For video, choose Export video → Start encoding, then Download or Share. Sharing and clipboard options depend on browser support.
 
 ## Install
 

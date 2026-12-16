@@ -2,6 +2,15 @@ const labels: Record<string, string> = {
   "Demo link copied.": "예제 링크를 복사했습니다.",
   "Could not copy the link.": "링크를 복사하지 못했습니다.",
   "Copy demo link": "예제 링크 복사",
+  "Image copied.": "이미지를 복사했습니다.",
+  "Copy image": "이미지 복사",
+  Share: "공유",
+  "Sharing failed. Save the file instead.":
+    "공유하지 못했습니다. 파일로 저장해 주세요.",
+  "This file cannot be shared. Save it instead.":
+    "이 파일은 공유할 수 없습니다. 파일로 저장해 주세요.",
+  "Could not copy the image. Save the PNG instead.":
+    "이미지를 복사하지 못했습니다. PNG로 저장해 주세요.",
   Language: "언어",
   Automatic: "자동",
   Settings: "설정",
@@ -93,7 +102,10 @@ const labels: Record<string, string> = {
     "fps · 브라우저에 따라 MP4 또는 WebM으로 저장됩니다.",
   "Export progress": "내보내기 진행률",
   Rendering: "렌더링 중",
-  "Save video": "영상 저장",
+  "Start encoding": "인코딩 시작",
+  Encoding: "인코딩 중",
+  "Encoding complete": "인코딩 완료",
+  Download: "다운로드",
   "Rotate 360° while building from layer 1 to layer {layer}.":
     "한 바퀴 회전하며 첫 레이어부터 {layer}번째 레이어까지 쌓습니다.",
   "Build from layer 1 to layer {layer} with a fixed camera.":

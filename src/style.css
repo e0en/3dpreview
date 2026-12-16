@@ -1520,6 +1520,22 @@ dialog,
     background-color: var(--panel);
   }
 }
+.export-dialog .copy-image {
+  width: 100%;
+}
+.export-dialog .actions {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.export-dialog .actions .reset {
+  margin-right: auto;
+}
+.export-dialog .actions .primary,
+.export-dialog .actions .outline {
+  margin-left: 0;
+  padding: 0 10px;
+  min-width: 86px;
+}
 .caption .demo-link {
   margin: 0;
   width: 26px;
