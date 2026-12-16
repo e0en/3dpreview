@@ -37,6 +37,9 @@
   --hover: #303238;
   --shadow: 0 2px 7px #0005;
 }
+:root:lang(ko) {
+  word-break: keep-all;
+}
 body,
 h1,
 p {

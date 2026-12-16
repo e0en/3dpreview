@@ -6,6 +6,7 @@ Preview FDM prints in your browser. Files stay on your device.
 
 ## Features
 
+- Choose English, Korean, or automatic browser language detection in Settings.
 - Slice STL, OBJ, STEP, and 3MF models with your choice of nozzle size, layer height, infill pattern and density.
 - OBJ coordinates are interpreted as millimeters. Select or drop an OBJ and its MTL together to import diffuse colors as filament slots. Texture maps are ignored.
 - Preview an unpainted solid or open-ended STL or OBJ shell with one contour per layer in spiral vase mode with three bottom layers and a continuous open-top wall.

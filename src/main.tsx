@@ -1,3 +1,5 @@
+import { saved, remember } from "./preferences";
+import { useTranslation, LanguageProvider, LanguagePicker } from "./i18n";
 import {
   useEffect,
   useLayoutEffect,
@@ -72,21 +74,6 @@ import {
 import lights from "./studio.json";
 import "./style.css";
 
-function saved(key: string) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function remember(key: string, value: string) {
-  try {
-    localStorage.setItem(key, value);
-    return true;
-  } catch {
-    return false;
-  }
-}
 function demoDefault(id: Demo["id"], tool: number) {
   if (id === "gridfinity") return material(0, swatches[8]);
   if (id === "benchy") return material(2, swatches[0]);
@@ -130,6 +117,7 @@ function ColorInput({
   favorites: string[];
   onFavorite: (value: string) => void;
 }) {
+  const t = useTranslation();
   const hex = color.toUpperCase();
   const starred = favorites.includes(hex);
   return (
@@ -139,7 +127,7 @@ function ColorInput({
         <div className="hex">
           <label
             className="pick"
-            title="Pick a color"
+            title={t("Pick a color")}
             style={{ backgroundColor: hex, color: contrast(hex) }}
           >
             <Pipette />
@@ -151,13 +139,13 @@ function ColorInput({
             />
           </label>
           <input
-            aria-label={"Hex " + label.toLowerCase()}
+            aria-label={t("Hex") + " " + label.toLowerCase()}
             key={hex}
             defaultValue={hex}
             spellCheck={false}
             maxLength={7}
             pattern="#?([a-fA-F0-9]{3}|[a-fA-F0-9]{6})"
-            title="Enter a 3 or 6 digit hex color"
+            title={t("Enter a 3 or 6 digit hex color")}
             onFocus={(e) => e.target.select()}
             onKeyDown={(e) => {
               if (e.key === "Escape") e.currentTarget.value = hex;
@@ -176,16 +164,20 @@ function ColorInput({
         </div>
         <button
           className="favorite"
-          aria-label="Favorite color"
+          aria-label={t("Favorite color")}
           aria-pressed={starred}
-          title={starred ? "Remove favorite" : "Save favorite"}
+          title={starred ? t("Remove favorite") : t("Save favorite")}
           onClick={() => onFavorite(hex)}
         >
           <Star fill={starred ? "#ffb330" : "none"} />
         </button>
       </div>
       {favorites.length > 0 && (
-        <div className="favorites" role="group" aria-label="Favorite colors">
+        <div
+          className="favorites"
+          role="group"
+          aria-label={t("Favorite colors")}
+        >
           <Star />
           {favorites.map((c) => (
             <Swatch
@@ -225,6 +217,7 @@ function Swatch({
 }
 
 function ThemePicker() {
+  const t = useTranslation();
   const [theme, setTheme] = useState(() => {
     const choice = saved("theme");
     return choice === "light" || choice === "dark" ? choice : "system";
@@ -254,18 +247,18 @@ function ThemePicker() {
       ) : (
         <Moon />
       )}
-      Appearance
+      {t("Appearance")}
       <select
-        aria-label="Appearance"
+        aria-label={t("Appearance")}
         value={theme}
         onChange={(e) => {
           setTheme(e.target.value);
           remember("theme", e.target.value);
         }}
       >
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
+        <option value="system">{t("System")}</option>
+        <option value="light">{t("Light")}</option>
+        <option value="dark">{t("Dark")}</option>
       </select>
     </label>
   );
@@ -274,6 +267,7 @@ function ThemePicker() {
 const renderWarning = "Never share renders as photos of prints.";
 
 function InstallApp() {
+  const t = useTranslation();
   const [prompt, setPrompt] = useState<InstallPrompt>();
   const [installed, setInstalled] = useState(
     () => matchMedia("(display-mode: standalone)").matches,
@@ -297,14 +291,16 @@ function InstallApp() {
   if (installed) return null;
   return (
     <section className="install-help">
-      <h3>Add to Home Screen</h3>
+      <h3>{t("Add to Home Screen")}</h3>
       <p>
-        <strong>iPhone / iPad</strong> · In Safari, tap Share → Add to Home
-        Screen. Enable Open as Web App if shown, then tap Add.
+        <strong>iPhone / iPad</strong>{" "}
+        {t(
+          "· In Safari, tap Share → Add to Home Screen. Enable Open as Web App if shown, then tap Add.",
+        )}
       </p>
       <p>
-        <strong>Android</strong> · In Chrome, tap ⋮ → Add to Home screen →
-        Install.
+        <strong>Android</strong>{" "}
+        {t("· In Chrome, tap ⋮ → Add to Home screen → Install.")}
       </p>
       {prompt && (
         <button
@@ -320,7 +316,7 @@ function InstallApp() {
           }}
         >
           <Download />
-          Install app
+          {t("Install app")}
         </button>
       )}
     </section>
@@ -328,6 +324,7 @@ function InstallApp() {
 }
 
 function AppSettings() {
+  const t = useTranslation();
   const settings = useRef<HTMLDialogElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [firstVisit, setFirstVisit] = useState(
@@ -343,8 +340,8 @@ function AppSettings() {
     <>
       <button
         className="settings-button"
-        aria-label="Settings"
-        title="Settings"
+        aria-label={t("Settings")}
+        title={t("Settings")}
         aria-haspopup="dialog"
         onClick={() => settings.current!.showModal()}
       >
@@ -358,18 +355,19 @@ function AppSettings() {
       >
         <form method="dialog">
           <div className="row">
-            <h2 id="settings-title">Settings</h2>
-            <button aria-label="Close">
+            <h2 id="settings-title">{t("Settings")}</h2>
+            <button aria-label={t("Close")}>
               <X />
             </button>
           </div>
+          <LanguagePicker />
           <ThemePicker />
           <InstallApp />
           <button
             type="button"
             className="about-link"
-            aria-label="About"
-            title="About"
+            aria-label={t("About")}
+            title={t("About")}
             aria-haspopup="dialog"
             onClick={() => {
               settings.current!.close();
@@ -377,7 +375,7 @@ function AppSettings() {
             }}
           >
             <Info />
-            About
+            {t("About")}
           </button>
         </form>
       </dialog>
@@ -392,24 +390,26 @@ function AppSettings() {
           <div className="row">
             <img src="/icon.svg" alt="" />
             <h2 id="about-title">3D Print Preview</h2>
-            <button aria-label="Close">
+            <button aria-label={t("Close")}>
               <X />
             </button>
           </div>
-          <p className="intro">Preview layers, colors and finishes.</p>
-          <p>Open STL, OBJ, STEP, 3MF, G-code or BGCode.</p>
+          <p className="intro">{t("Preview layers, colors and finishes.")}</p>
+          <p>{t("Open STL, OBJ, STEP, 3MF, G-code or BGCode.")}</p>
           <div className="privacy">
             <ShieldCheck />
-            Files stay on your device.
+            {t("Files stay on your device.")}
           </div>
-          <p className="render-note">{renderWarning}</p>
-          <h3>Limitations</h3>
+          <p className="render-note">{t(renderWarning)}</p>
+          <h3>{t("Limitations")}</h3>
           <ul>
-            <li>ColorMix is not supported.</li>
-            <li>No printability checks or G-code export.</li>
-            <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
+            <li>{t("ColorMix is not supported.")}</li>
+            <li>{t("No printability checks or G-code export.")}</li>
+            <li>
+              {t("Requires WebGPU. Files up to 200 MiB, memory permitting.")}
+            </li>
           </ul>
-          <p>Not affiliated with Prusa Research or Printables.</p>
+          <p>{t("Not affiliated with Prusa Research or Printables.")}</p>
           <div className="row actions">
             <div className="license-links">
               <a
@@ -417,11 +417,11 @@ function AppSettings() {
                 target="_blank"
                 rel="noopener"
               >
-                View on GitHub <ExternalLink />
+                {t("View on GitHub")} <ExternalLink />
               </a>
               {import.meta.env.PROD ? (
                 <a href="/source/" target="_blank" rel="noopener">
-                  Source code <ExternalLink />
+                  {t("Source code")} <ExternalLink />
                 </a>
               ) : (
                 <a href="/agpl.txt" target="_blank" rel="noopener">
@@ -429,11 +429,11 @@ function AppSettings() {
                 </a>
               )}
               <a href="/licenses.txt" target="_blank" rel="noopener">
-                Third-party licenses <ExternalLink />
+                {t("Third-party licenses")} <ExternalLink />
               </a>
             </div>
             <button className="primary">
-              {firstVisit ? "Get started" : "Done"}
+              {firstVisit ? t("Get started") : t("Done")}
             </button>
           </div>
         </form>
@@ -453,6 +453,7 @@ function SliceDialog({
   apply: (settings: SliceSettings) => void;
   close: () => void;
 }) {
+  const t = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const [nozzle, setNozzle] = useState(initial.nozzle);
   const [height, setHeight] = useState(initial.layerHeight.toFixed(2));
@@ -492,14 +493,14 @@ function SliceDialog({
         }}
       >
         <div className="row">
-          <h2 id="slice-title">Slice settings</h2>
-          <button type="button" aria-label="Close" onClick={close}>
+          <h2 id="slice-title">{t("Slice settings")}</h2>
+          <button type="button" aria-label={t("Close")} onClick={close}>
             <X />
           </button>
         </div>
         <p>{filename}</p>
         <label className="row">
-          Nozzle diameter
+          {t("Nozzle diameter")}
           <select
             value={nozzle}
             onChange={(e) => {
@@ -517,7 +518,7 @@ function SliceDialog({
           </select>
         </label>
         <label className="row">
-          Layer height (mm)
+          {t("Layer height (mm)")}
           <input
             type="number"
             min="0.05"
@@ -530,7 +531,7 @@ function SliceDialog({
         </label>
         <input
           type="range"
-          aria-label="Adjust layer height"
+          aria-label={t("Adjust layer height")}
           min="0.05"
           max={max}
           step="0.01"
@@ -551,18 +552,19 @@ function SliceDialog({
           aria-checked={spiralVase}
           onClick={() => setSpiralVase(!spiralVase)}
         >
-          Spiral vase
+          {t("Spiral vase")}
           <i />
         </button>
         {spiralVase ? (
           <p>
-            Use one unpainted solid or open-ended STL or OBJ shell. Three base
-            layers, one continuous wall, no infill or top layers.
+            {t(
+              "Use one unpainted solid or open-ended STL or OBJ shell. Three base layers, one continuous wall, no infill or top layers.",
+            )}
           </p>
         ) : (
           <>
             <label className="row">
-              Infill pattern
+              {t("Infill pattern")}
               <select
                 value={pattern}
                 disabled={densitySlider === 0 || densitySlider === 100}
@@ -571,12 +573,14 @@ function SliceDialog({
                 }
               >
                 {infillPatterns.map((name) => (
-                  <option key={name}>{name}</option>
+                  <option key={name} value={name}>
+                    {t(name)}
+                  </option>
                 ))}
               </select>
             </label>
             <label className="row">
-              Infill density (%)
+              {t("Infill density (%)")}
               <input
                 type="number"
                 min="0"
@@ -589,7 +593,7 @@ function SliceDialog({
             </label>
             <input
               type="range"
-              aria-label="Adjust infill density"
+              aria-label={t("Adjust infill density")}
               min="0"
               max="100"
               value={densitySlider}
@@ -602,7 +606,7 @@ function SliceDialog({
             </div>
           </>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{t(error)}</p>}
         <div className="row actions">
           <button
             type="button"
@@ -616,10 +620,10 @@ function SliceDialog({
             }}
           >
             <RotateCcw />
-            Reset
+            {t("Reset")}
           </button>
           <button className="primary" disabled={!!error}>
-            Slice
+            {t("Slice")}
           </button>
         </div>
       </form>
@@ -642,6 +646,7 @@ function download(blob: Blob, name: string) {
 }
 
 function App() {
+  const t = useTranslation();
   const [spinning, spin] = useState(false);
   const [turntable, setTurntable] = useState(true);
   const [timelapse, setTimelapse] = useState(false);
@@ -1069,8 +1074,8 @@ function App() {
   const videoButton = (
     <button
       className={wide ? undefined : "primary"}
-      title="Export video"
-      aria-label="Export video"
+      title={t("Export video")}
+      aria-label={t("Export video")}
       aria-haspopup="dialog"
       disabled={!model || busy || !!fatal}
       onClick={() => {
@@ -1082,7 +1087,7 @@ function App() {
       }}
     >
       <Video />
-      {!wide && <span>Export video</span>}
+      {!wide && <span>{t("Export video")}</span>}
     </button>
   );
   return (
@@ -1124,24 +1129,24 @@ function App() {
         />
         <button
           className="outline"
-          aria-label="Open file"
-          title="Open STL, OBJ, STEP, 3MF, G-code or BGCode"
+          aria-label={t("Open file")}
+          title={t("Open STL, OBJ, STEP, 3MF, G-code or BGCode")}
           onClick={() => input.current?.click()}
           disabled={!!fatal || (!model && busy)}
         >
           <FolderOpen />
-          <span>Open file</span>
+          <span>{t("Open file")}</span>
         </button>
         <button
           className="primary"
-          aria-label="Save PNG"
-          title={`Save watermarked PNG. ${renderWarning}`}
-          aria-description={renderWarning}
+          aria-label={t("Save PNG")}
+          title={`${t("Save watermarked PNG.")} ${t(renderWarning)}`}
+          aria-description={t(renderWarning)}
           disabled={!model}
           onClick={output}
         >
           <Download />
-          <span>Save PNG</span>
+          <span>{t("Save PNG")}</span>
         </button>
         {!wide && videoButton}
       </header>
@@ -1162,7 +1167,7 @@ function App() {
           e.stopPropagation();
         }}
       >
-        <h2 id="video-title">Export video</h2>
+        <h2 id="video-title">{t("Export video")}</h2>
         <button
           className="row switch"
           role="switch"
@@ -1170,7 +1175,7 @@ function App() {
           disabled={fraction !== null}
           onClick={() => setTurntable(!turntable)}
         >
-          <RotateCcw /> Turntable <i />
+          <RotateCcw /> {t("Turntable")} <i />
         </button>
         <button
           className="row switch"
@@ -1179,20 +1184,27 @@ function App() {
           disabled={fraction !== null || state.layer < 2}
           onClick={() => setTimelapse(!timelapse)}
         >
-          <Layers /> Timelapse <i />
+          <Layers /> {t("Timelapse")} <i />
         </button>
         <p aria-live="polite">
           {buildLayers
             ? turntable
-              ? `Rotate 360° while building from layer 1 to layer ${state.layer}.`
-              : `Build from layer 1 to layer ${state.layer} with a fixed camera.`
+              ? t(
+                  "Rotate 360° while building from layer 1 to layer {layer}.",
+                ).replace("{layer}", String(state.layer))
+              : t(
+                  "Build from layer 1 to layer {layer} with a fixed camera.",
+                ).replace("{layer}", String(state.layer))
             : turntable
-              ? "One seamless 360° turn. Enable repeat in your player to loop the video."
-              : "Select at least one animation to export."}
-          {state.layer < 2 && " Select layer 2 or higher to enable Timelapse."}
+              ? t(
+                  "One seamless 360° turn. Enable repeat in your player to loop the video.",
+                )
+              : t("Select at least one animation to export.")}
+          {state.layer < 2 &&
+            t(" Select layer 2 or higher to enable Timelapse.")}
         </p>
         <label className="row">
-          Duration
+          {t("Duration")}
           <select
             value={seconds}
             disabled={fraction !== null}
@@ -1200,13 +1212,13 @@ function App() {
           >
             {[4, 8, 12, 20].map((n) => (
               <option key={n} value={n}>
-                {n} s
+                {n} {t("s")}
               </option>
             ))}
           </select>
         </label>
         <label className="row">
-          Resolution
+          {t("Resolution")}
           <select
             value={longEdge}
             disabled={fraction !== null}
@@ -1222,17 +1234,20 @@ function App() {
             })}
           </select>
         </label>
-        <p>Watermarked · {fps} fps · MP4 or WebM depending on your browser.</p>
+        <p>
+          {t("Watermarked ·")} {fps}{" "}
+          {t("fps · MP4 or WebM depending on your browser.")}
+        </p>
         {fraction !== null && (
           <div role="status">
-            <progress value={fraction} aria-label="Export progress" /> Rendering{" "}
-            {Math.floor(fraction * 100)}%
+            <progress value={fraction} aria-label={t("Export progress")} />{" "}
+            {t("Rendering")} {Math.floor(fraction * 100)}%
           </div>
         )}
-        {videoError && <p role="alert">{videoError}</p>}
+        {videoError && <p role="alert">{t(videoError)}</p>}
         <div className="row actions">
           <button className="reset" onClick={closeVideo}>
-            Cancel
+            {t("Cancel")}
           </button>
           <button
             className="primary"
@@ -1240,7 +1255,7 @@ function App() {
             onClick={saveVideo}
           >
             <Download />
-            Save video
+            {t("Save video")}
           </button>
         </div>
       </dialog>
@@ -1262,7 +1277,9 @@ function App() {
         <canvas
           ref={canvas}
           data-zoom={cam.zoom.toFixed(3)}
-          aria-label="3D print. Drag to rotate. Pinch or scroll to zoom. Tap then drag, or Shift-drag, to pan."
+          aria-label={t(
+            "3D print. Drag to rotate. Pinch or scroll to zoom. Tap then drag, or Shift-drag, to pan.",
+          )}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             spin(false);
@@ -1293,7 +1310,7 @@ function App() {
                 <label className="demo-picker">
                   {demo.name} <ChevronDown />
                   <select
-                    aria-label="Demo model"
+                    aria-label={t("Demo model")}
                     value={demo.id}
                     disabled={busy}
                     onChange={(e) => {
@@ -1308,7 +1325,7 @@ function App() {
                     ))}
                   </select>
                 </label>
-                <small>DEMO</small>
+                <small>{t("DEMO")}</small>
               </>
             )}
           </div>
@@ -1321,37 +1338,37 @@ function App() {
               {model.sliceSettings && (
                 <>
                   <br />
-                  {model.sliceSettings.nozzle} mm nozzle ·{" "}
-                  {model.sliceSettings.layerHeight.toFixed(2)} mm layers
-                  {model.sliceSettings.spiralVase && " · Spiral vase"}
+                  {model.sliceSettings.nozzle} {t("mm nozzle ·")}{" "}
+                  {model.sliceSettings.layerHeight.toFixed(2)} {t("mm layers")}
+                  {model.sliceSettings.spiralVase && t(" · Spiral vase")}
                 </>
               )}
             </p>
           )}
           {!file && (
             <details className="credits" key={demo.id}>
-              <summary>Credits</summary>
-              <p>{demo.credit}</p>
+              <summary>{t("Credits")}</summary>
+              <p>{t(demo.credit)}</p>
             </details>
           )}
           {model?.repair && (
             <p role="status" className="repair">
               <strong>
                 {model.repair === "winding"
-                  ? "Auto-fixed face orientation"
+                  ? t("Auto-fixed face orientation")
                   : model.repair === "vase"
-                    ? "Temporarily capped open rims for slicing"
-                    : "Auto-closed a small mesh gap"}
+                    ? t("Temporarily capped open rims for slicing")
+                    : t("Auto-closed a small mesh gap")}
               </strong>
               <br />
-              Preview only. Original file unchanged.
+              {t("Preview only. Original file unchanged.")}
             </p>
           )}
-          {file && <button onClick={() => load()}>Back to demo</button>}
+          {file && <button onClick={() => load()}>{t("Back to demo")}</button>}
         </div>
         <div className="tools">
           <button
-            title="Fit view (0)"
+            title={t("Fit view (0)")}
             onClick={() => {
               spin(false);
               change({ cam: home });
@@ -1359,15 +1376,15 @@ function App() {
           >
             <House />
           </button>
-          <button title="Zoom in (+)" onClick={() => zoom(1.2)}>
+          <button title={t("Zoom in (+)")} onClick={() => zoom(1.2)}>
             <Plus />
           </button>
-          <button title="Zoom out (-)" onClick={() => zoom(1 / 1.2)}>
+          <button title={t("Zoom out (-)")} onClick={() => zoom(1 / 1.2)}>
             <Minus />
           </button>
           <button
-            title={spinning ? "Pause turntable" : "Play turntable"}
-            aria-label={spinning ? "Pause turntable" : "Play turntable"}
+            title={spinning ? t("Pause turntable") : t("Play turntable")}
+            aria-label={spinning ? t("Pause turntable") : t("Play turntable")}
             aria-pressed={spinning}
             disabled={!model || busy || !!fatal}
             onClick={() => spin(!spinning)}
@@ -1376,7 +1393,7 @@ function App() {
           </button>
           {wide && videoButton}
           <button
-            title={wide ? "Exit full view" : "Full view"}
+            title={wide ? t("Exit full view") : t("Full view")}
             onClick={() => focus(!wide)}
           >
             {wide ? <Minimize /> : <Maximize />}
@@ -1384,9 +1401,9 @@ function App() {
         </div>
         <div className="layer">
           <Layers />
-          <strong>Layer</strong>
+          <strong>{t("Layer")}</strong>
           <input
-            aria-label="Layer"
+            aria-label={t("Layer")}
             type="range"
             min={1}
             max={count}
@@ -1405,12 +1422,12 @@ function App() {
         {fatal ? (
           <div className="status failure" role="alert">
             {fatal.length <= 300 ? (
-              fatal
+              t(fatal)
             ) : (
               <>
-                <strong>WebGPU could not render this scene.</strong>
+                <strong>{t("WebGPU could not render this scene.")}</strong>
                 <details>
-                  <summary>Technical details</summary>
+                  <summary>{t("Technical details")}</summary>
                   {fatal}
                 </details>
               </>
@@ -1421,31 +1438,33 @@ function App() {
           !sliceFile && (
             <div className="status">
               <LoaderCircle />
-              {gpu.current ? progress : "Starting WebGPU…"}{" "}
-              {model && <button onClick={stopLoad}>Cancel</button>}
+              {t(gpu.current ? progress : "Starting WebGPU…")}{" "}
+              {model && <button onClick={stopLoad}>{t("Cancel")}</button>}
             </div>
           )
         )}
         {message && (
           <div role="status" className="status">
-            {message}
+            {t(message)}
             <button onClick={() => notify("")}>
               <X />
             </button>
           </div>
         )}
         {drag && (
-          <div className="drop">Drop STL, OBJ, STEP, 3MF, G-code or BGCode</div>
+          <div className="drop">
+            {t("Drop STL, OBJ, STEP, 3MF, G-code or BGCode")}
+          </div>
         )}
         {plates.length > 0 && (
           <div className="status choose">
-            <strong>Select a plate</strong>
+            <strong>{t("Select a plate")}</strong>
             {plates.map((p) => (
               <button key={p} onClick={() => load(pending.current, p)}>
                 {p}
               </button>
             ))}
-            <button onClick={() => setPlates([])}>Cancel</button>
+            <button onClick={() => setPlates([])}>{t("Cancel")}</button>
           </div>
         )}
       </section>
@@ -1459,7 +1478,7 @@ function App() {
             }}
           >
             <SlidersHorizontal />
-            Filament
+            {t("Filament")}
           </button>
           <button
             aria-pressed={scene}
@@ -1469,11 +1488,11 @@ function App() {
             }}
           >
             <Photo />
-            Scene
+            {t("Scene")}
           </button>
           <button
             className="mobile"
-            aria-label="Toggle settings"
+            aria-label={t("Toggle settings")}
             aria-expanded={open}
             onClick={() => expand(!open)}
           >
@@ -1490,7 +1509,7 @@ function App() {
                 <div
                   className="filament-slots"
                   role="group"
-                  aria-label="Filament slot"
+                  aria-label={t("Filament slot")}
                 >
                   {model.tools.map((n, i) => (
                     <button
@@ -1510,7 +1529,7 @@ function App() {
               )}
               <div className="library">
                 <div className="row">
-                  Material presets
+                  {t("Material presets")}
                   <button
                     className="reset"
                     onClick={() =>
@@ -1526,7 +1545,7 @@ function App() {
                       )
                     }
                   >
-                    <RotateCcw /> Reset
+                    <RotateCcw /> {t("Reset")}
                   </button>
                 </div>
                 <div className="presets">
@@ -1545,15 +1564,15 @@ function App() {
                           className={`orb o${i}`}
                           style={{ backgroundColor: value.color }}
                         />
-                        {names[i]}
+                        {t(names[i])}
                       </button>
                     );
                   })}
                 </div>
                 <div className="row personal">
-                  My presets
+                  {t("My presets")}
                   <button className="reset" onClick={() => setDraft("")}>
-                    <Plus /> Save preset
+                    <Plus /> {t("Save preset")}
                   </button>
                 </div>
                 {draft !== null && (
@@ -1576,19 +1595,19 @@ function App() {
                       required
                       autoFocus
                       maxLength={48}
-                      placeholder="Preset name"
-                      aria-label="Preset name"
+                      placeholder={t("Preset name")}
+                      aria-label={t("Preset name")}
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
                     />
                     <button disabled={!draft.trim()}>
                       {custom.some((p) => p.name === draft.trim())
-                        ? "Update"
-                        : "Save"}
+                        ? t("Update")
+                        : t("Save")}
                     </button>
                     <button
                       type="button"
-                      aria-label="Cancel"
+                      aria-label={t("Cancel")}
                       onClick={() => setDraft(null)}
                     >
                       <X />
@@ -1607,12 +1626,16 @@ function App() {
                         style={{ backgroundColor: settings.color }}
                       />
                       <span>{name}</span>
-                      <small>{names[settings.preset]}</small>
+                      <small>{t(names[settings.preset])}</small>
                     </button>
                     <button
-                      aria-label={"Delete " + name}
+                      aria-label={t("Delete") + " " + name}
                       onClick={() => {
-                        if (window.confirm("Delete “" + name + "”?"))
+                        if (
+                          window.confirm(
+                            t("Delete “{name}”?").replace("{name}", () => name),
+                          )
+                        )
                           storePresets(custom.filter((p) => p.name !== name));
                       }}
                     >
@@ -1623,13 +1646,17 @@ function App() {
               </div>
               <hr />
               <ColorInput
-                label="Color"
+                label={t("Color")}
                 color={current.color}
                 onChange={(color) => edit({ color })}
                 favorites={favorite}
                 onFavorite={toggleStar}
               />
-              <div className="colors" role="group" aria-label="Filament colors">
+              <div
+                className="colors"
+                role="group"
+                aria-label={t("Filament colors")}
+              >
                 {swatches.map((c) => (
                   <Swatch
                     key={c}
@@ -1642,7 +1669,7 @@ function App() {
               {(["rough", "clear"] as const).map((k) => (
                 <label key={k}>
                   <span className="row">
-                    {k === "rough" ? "Roughness" : "Transparency"}
+                    {k === "rough" ? t("Roughness") : t("Transparency")}
                     <output>{current[k]}%</output>
                   </span>
                   <input
@@ -1665,7 +1692,7 @@ function App() {
                     onClick={() => edit({ [k]: !current[k] })}
                   >
                     {[<Sun />, <Grip />, <Star />][i]}
-                    {n}
+                    {t(n)}
                     <i />
                   </button>
                 );
@@ -1673,8 +1700,8 @@ function App() {
             </>
           ) : (
             <>
-              <div className="row">Lighting</div>
-              <div className="lights" role="group" aria-label="Lighting">
+              <div className="row">{t("Lighting")}</div>
+              <div className="lights" role="group" aria-label={t("Lighting")}>
                 {lights.map(({ name }, i) => (
                   <button
                     key={name}
@@ -1682,12 +1709,12 @@ function App() {
                     onClick={() => change({ light: i })}
                   >
                     <i />
-                    {name}
+                    {t(name)}
                   </button>
                 ))}
               </div>
               <ColorInput
-                label="Background color"
+                label={t("Background color")}
                 color={paperColor}
                 onChange={setPaperColor}
                 favorites={favorite}
@@ -1700,7 +1727,7 @@ function App() {
                   return (
                     <button
                       key={name}
-                      title={name}
+                      title={t(name)}
                       aria-pressed={state.bg === i}
                       className={paper ? "paper-choice" : "surface-choice"}
                       onClick={() => {
@@ -1717,13 +1744,13 @@ function App() {
                       >
                         {state.bg === i ? <Check /> : !color && <Pipette />}
                       </b>
-                      {name}
+                      {t(name)}
                     </button>
                   );
                 })}
               </div>
               <hr />
-              <div className="row">Visible paths</div>
+              <div className="row">{t("Visible paths")}</div>
               {["Support", "Wipe tower", "Skirt & brim"].map((n, i) => (
                 <button
                   className="row switch"
@@ -1732,7 +1759,7 @@ function App() {
                   aria-checked={!(state.hidden & (1 << i))}
                   onClick={() => change({ hidden: state.hidden ^ (1 << i) })}
                 >
-                  {n}
+                  {t(n)}
                   <i />
                 </button>
               ))}
@@ -1743,31 +1770,35 @@ function App() {
                 aria-checked={state.banana}
                 onClick={() => change({ banana: !state.banana, cam: home })}
               >
-                Banana for scale
+                {t("Banana for scale")}
                 <i />
               </button>
               <p>
-                Drag to rotate. Pinch or scroll to zoom. To pan, tap once, then
-                immediately drag with one finger, or Shift-drag with a mouse.
+                {t(
+                  "Drag to rotate. Pinch or scroll to zoom. To pan, tap once, then immediately drag with one finger, or Shift-drag with a mouse.",
+                )}
               </p>
               <p>
-                Open STL, OBJ, STEP, 3MF, G-code or BGCode up to 200 MiB. Use
-                Slice settings to adjust nozzle diameter, layer height and
-                infill, or enable Spiral vase. Select a tool to edit its
-                filament.
+                {t(
+                  "Open STL, OBJ, STEP, 3MF, G-code or BGCode up to 200 MiB. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.",
+                )}
               </p>
             </>
           )}
         </div>
         <footer>
           <ShieldCheck />
-          Files stay on your device
+          {t("Files stay on your device")}
         </footer>
       </aside>
     </main>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <LanguageProvider>
+    <App />
+  </LanguageProvider>,
+);
 if (import.meta.env.PROD && "serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {
     // A local HTTPS preview may support WebGPU without offline caching.

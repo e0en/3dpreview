@@ -1,0 +1,263 @@
+const labels: Record<string, string> = {
+  Language: "언어",
+  Automatic: "자동",
+  Settings: "설정",
+  Appearance: "테마",
+  System: "시스템 설정",
+  Light: "라이트",
+  Dark: "다크",
+  Close: "닫기",
+  About: "앱 정보",
+  "Add to Home Screen": "홈 화면에 추가",
+  "· In Safari, tap Share → Add to Home Screen. Enable Open as Web App if shown, then tap Add.":
+    "· Safari에서 공유 → 홈 화면에 추가를 누르세요. ‘웹 앱으로 열기’가 보이면 켜고 추가를 누르세요.",
+  "· In Chrome, tap ⋮ → Add to Home screen → Install.":
+    "· Chrome에서 ⋮ → 홈 화면에 추가 → 설치를 누르세요.",
+  "Install app": "앱 설치",
+  "Preview layers, colors and finishes.": "색상과 질감, 적층결을 미리 보세요.",
+  "Open STL, OBJ, STEP, 3MF, G-code or BGCode.":
+    "STL, OBJ, STEP, 3MF, G-code, BGCode 파일을 열 수 있습니다.",
+  "Files stay on your device.": "파일은 기기에서만 처리됩니다.",
+  "Files stay on your device": "파일은 기기에서만 처리됩니다",
+  "Never share renders as photos of prints.":
+    "렌더링 이미지를 실물 사진으로 공유하지 마세요.",
+  Limitations: "제한 사항",
+  "ColorMix is not supported.": "ColorMix는 지원하지 않습니다.",
+  "No printability checks or G-code export.":
+    "출력 가능 여부 확인과 G-code 내보내기는 지원하지 않습니다.",
+  "Requires WebGPU. Files up to 200 MiB, memory permitting.":
+    "WebGPU가 필요합니다. 파일 한도는 200 MiB이며, 메모리가 부족하면 더 작은 파일도 열리지 않을 수 있습니다.",
+  "Not affiliated with Prusa Research or Printables.":
+    "Prusa Research나 Printables의 공식 앱이 아닙니다.",
+  "View on GitHub": "GitHub에서 보기",
+  "Source code": "소스 코드",
+  "Third-party licenses": "오픈 소스 라이선스",
+  "Get started": "시작하기",
+  Done: "확인",
+  "Open file": "파일 열기",
+  "Open STL, OBJ, STEP, 3MF, G-code or BGCode":
+    "STL, OBJ, STEP, 3MF, G-code, BGCode 열기",
+  "Drop STL, OBJ, STEP, 3MF, G-code or BGCode":
+    "STL, OBJ, STEP, 3MF, G-code, BGCode 파일을 놓으세요",
+  "Select a plate": "플레이트 선택",
+  "Slice settings": "슬라이싱 설정",
+  "Nozzle diameter": "노즐 직경",
+  "Layer height (mm)": "레이어 높이 (mm)",
+  "Adjust layer height": "레이어 높이 조절",
+  "Spiral vase": "화병 모드",
+  "Infill pattern": "인필 패턴",
+  "Infill density (%)": "인필 밀도 (%)",
+  "Adjust infill density": "인필 밀도 조절",
+  "Use one unpainted solid or open-ended STL or OBJ shell. Three base layers, one continuous wall, no infill or top layers.":
+    "색상 지정이 없는 솔리드 모델 하나를 사용하세요. 위나 아래가 열린 STL·OBJ도 가능합니다. 바닥 3층 위에 인필과 윗면 없이 외벽 한 줄을 나선형으로 쌓습니다.",
+  Rectilinear: "직선 (층별 교대)",
+  Grid: "그리드",
+  Aligned: "단방향 직선",
+  Triangles: "삼각형",
+  Stars: "별",
+  Cubic: "큐빅",
+  Concentric: "동심원",
+  Gyroid: "자이로이드",
+  Reset: "초기화",
+  Slice: "슬라이싱",
+  Cancel: "취소",
+  "Save PNG": "PNG 저장",
+  "Save watermarked PNG.": "워터마크가 포함된 PNG를 저장합니다.",
+  "Export video": "영상 내보내기",
+  Turntable: "턴테이블",
+  Timelapse: "타임랩스",
+  Duration: "재생 시간",
+  s: "초",
+  Resolution: "해상도",
+  "Watermarked ·": "워터마크 포함 ·",
+  "fps · MP4 or WebM depending on your browser.":
+    "fps · 브라우저에 따라 MP4 또는 WebM으로 저장됩니다.",
+  "Export progress": "내보내기 진행률",
+  Rendering: "렌더링 중",
+  "Save video": "영상 저장",
+  "Rotate 360° while building from layer 1 to layer {layer}.":
+    "한 바퀴 회전하며 첫 레이어부터 {layer}번째 레이어까지 쌓습니다.",
+  "Build from layer 1 to layer {layer} with a fixed camera.":
+    "시점을 고정하고 첫 레이어부터 {layer}번째 레이어까지 쌓습니다.",
+  "One seamless 360° turn. Enable repeat in your player to loop the video.":
+    "한 바퀴 회전합니다. 플레이어에서 반복 재생하면 끊김 없이 이어집니다.",
+  "Select at least one animation to export.":
+    "내보낼 애니메이션을 하나 이상 선택하세요.",
+  " Select layer 2 or higher to enable Timelapse.":
+    " 타임랩스는 두 번째 레이어부터 사용할 수 있습니다.",
+  "3D print. Drag to rotate. Pinch or scroll to zoom. Tap then drag, or Shift-drag, to pan.":
+    "출력물 미리보기. 드래그로 회전하고 두 손가락이나 휠로 확대·축소합니다. 한 번 탭한 후 드래그하거나 Shift를 누른 채 드래그하면 이동합니다.",
+  "Demo model": "데모 모델",
+  DEMO: "데모",
+  "mm nozzle ·": "mm 노즐 ·",
+  "mm layers": "mm 레이어",
+  " · Spiral vase": " · 화병 모드",
+  Credits: "출처",
+  "3DBenchy by Daniel Norée, CreativeTools (CC0). Painted and sliced independently, with colors inspired by Prusa Research’s INDX demo.":
+    "CreativeTools의 Daniel Norée가 만든 3DBenchy(CC0)입니다. Prusa Research의 INDX 데모 색상을 참고해 직접 색상을 지정하고 슬라이싱했습니다.",
+  "Generated in the app from a twisted vase profile.":
+    "앱에서 꽃병 단면을 회전시키며 생성했습니다.",
+  "Daniel Norée, CreativeTools (CC0). Sliced locally with PrusaSlicer.":
+    "CreativeTools의 Daniel Norée가 제작했습니다(CC0). PrusaSlicer로 직접 슬라이싱했습니다.",
+  "Modeled by the project author using Zack Freedman’s Gridfinity system.":
+    "Zack Freedman의 Gridfinity 시스템을 바탕으로 앱 개발자가 모델링했습니다.",
+  "Auto-fixed face orientation": "뒤집힌 면을 자동으로 수정했습니다",
+  "Temporarily capped open rims for slicing":
+    "슬라이싱을 위해 열린 단면을 임시로 막았습니다",
+  "Auto-closed a small mesh gap": "모델의 작은 틈을 자동으로 메웠습니다",
+  "Preview only. Original file unchanged.":
+    "미리보기에만 적용되며 원본은 그대로입니다.",
+  "Back to demo": "데모로 돌아가기",
+  "Fit view (0)": "화면에 맞추기 (0)",
+  "Zoom in (+)": "확대 (+)",
+  "Zoom out (-)": "축소 (-)",
+  "Pause turntable": "회전 일시 정지",
+  "Play turntable": "자동 회전",
+  "Exit full view": "전체 보기 종료",
+  "Full view": "전체 보기",
+  Layer: "레이어",
+  "Pick a color": "색상 선택",
+  "Enter a 3 or 6 digit hex color":
+    "3자리 또는 6자리 16진수 색상 코드를 입력하세요",
+  Hex: "16진수",
+  "Favorite color": "색상 즐겨찾기",
+  "Favorite colors": "즐겨찾는 색상",
+  "Remove favorite": "즐겨찾기에서 제거",
+  "Save favorite": "즐겨찾기에 추가",
+  Filament: "필라멘트",
+  Scene: "장면",
+  "Toggle settings": "설정 패널 펼치기 또는 접기",
+  "Filament slot": "필라멘트 슬롯",
+  "Material presets": "재질 프리셋",
+  "My presets": "내 프리셋",
+  "Save preset": "프리셋 저장",
+  "Preset name": "프리셋 이름",
+  Save: "저장",
+  Update: "덮어쓰기",
+  Delete: "삭제",
+  "Delete “{name}”?": "‘{name}’ 프리셋을 삭제할까요?",
+  Color: "색상",
+  "Filament colors": "필라멘트 색상",
+  Roughness: "표면 거칠기",
+  Transparency: "투명도",
+  Silk: "실크",
+  Particles: "입자",
+  Glitter: "글리터",
+  Matte: "무광",
+  Glossy: "유광",
+  Galaxy: "갤럭시",
+  Marble: "마블",
+  Clear: "투명",
+  "Carbon Fiber": "탄소섬유",
+  Lighting: "조명",
+  Studio: "스튜디오",
+  Softbox: "소프트박스",
+  "Side light": "측면광",
+  "Background color": "배경색",
+  Ivory: "아이보리",
+  Sage: "세이지",
+  Slate: "슬레이트",
+  Charcoal: "차콜",
+  Custom: "직접 지정",
+  "Cutting mat": "커팅 매트",
+  "Marble stone": "대리석",
+  Glass: "유리",
+  "Oak desk": "오크 책상",
+  "Visible paths": "출력 경로 표시",
+  Support: "서포트",
+  "Wipe tower": "프라임 타워",
+  "Skirt & brim": "스커트·브림",
+  "Banana for scale": "크기 비교용 바나나",
+  "Drag to rotate. Pinch or scroll to zoom. To pan, tap once, then immediately drag with one finger, or Shift-drag with a mouse.":
+    "드래그하면 회전하고 두 손가락이나 마우스 휠로 확대·축소합니다. 한 번 탭한 직후 한 손가락으로 드래그하거나 Shift를 누른 채 드래그하면 이동합니다.",
+  "Open STL, OBJ, STEP, 3MF, G-code or BGCode up to 200 MiB. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.":
+    "최대 200 MiB의 STL, OBJ, STEP, 3MF, G-code, BGCode 파일을 열 수 있습니다. 슬라이싱 설정에서 노즐 직경, 레이어 높이, 인필을 조절하거나 화병 모드를 켜세요. 다색 출력물은 필라멘트 탭에서 툴별로 색상과 질감을 바꿀 수 있습니다.",
+  "Technical details": "기술 정보",
+  "Starting WebGPU…": "WebGPU 시작 중…",
+  "Reading paths…": "출력 경로 읽는 중…",
+  "Preparing model…": "모델 준비 중…",
+  "WebGPU could not render this scene.":
+    "WebGPU에서 장면을 렌더링하지 못했습니다.",
+  "WebGPU requires a secure connection. Open this page over trusted HTTPS or localhost.":
+    "WebGPU에는 보안 연결이 필요합니다. 신뢰할 수 있는 HTTPS 또는 localhost로 열어 주세요.",
+  "This browser does not expose WebGPU. Open the link directly in an up-to-date browser with WebGPU support.":
+    "이 브라우저에서는 WebGPU를 사용할 수 없습니다. WebGPU를 지원하는 최신 브라우저에서 직접 열어 주세요.",
+  "WebGPU found no compatible graphics adapter. Check hardware acceleration or try another device.":
+    "WebGPU 호환 그래픽 장치를 찾지 못했습니다. 하드웨어 가속을 확인하거나 다른 기기에서 시도하세요.",
+  "The browser could not create a WebGPU canvas. Close other graphics tabs and reload.":
+    "WebGPU 캔버스를 만들지 못했습니다. 그래픽을 사용하는 다른 탭을 닫고 새로고침하세요.",
+  "The graphics device disconnected. Reload to try again.":
+    "그래픽 장치 연결이 끊겼습니다. 새로고침하세요.",
+  "Canvas unavailable.": "캔버스를 사용할 수 없습니다.",
+  "Video export failed.": "영상을 내보내지 못했습니다.",
+  "No supported video encoder. Try a smaller size or another browser.":
+    "호환되는 영상 인코더가 없습니다. 해상도를 낮추거나 다른 브라우저를 사용하세요.",
+  "View resized. Restart the export.":
+    "화면 크기가 변경됐습니다. 내보내기를 다시 시작하세요.",
+  "Unable to export. Check browser permissions.":
+    "내보내지 못했습니다. 브라우저 권한을 확인하세요.",
+  "Could not save presets. Check browser storage.":
+    "프리셋을 저장하지 못했습니다. 브라우저 저장 공간을 확인하세요.",
+  "Could not open the share. Share one file or use Open file.":
+    "공유 파일을 열지 못했습니다. 파일 하나를 공유하거나 파일 열기를 사용하세요.",
+  "Choose one model, optionally with its OBJ material file (.mtl).":
+    "모델 하나를 선택하세요. OBJ는 재질 파일(.mtl) 하나와 함께 선택할 수 있습니다.",
+  "Cannot process the file. Try a smaller print.":
+    "파일을 처리하지 못했습니다. 더 작은 모델로 시도하세요.",
+  "Cannot open the demo model.": "데모 모델을 열지 못했습니다.",
+  "Cannot read this file.": "파일을 읽을 수 없습니다.",
+  "File exceeds the 200 MiB limit.": "파일 크기가 200 MiB를 초과합니다.",
+  "Invalid nozzle diameter.": "노즐 직경이 올바르지 않습니다.",
+  "Invalid spiral vase setting.": "화병 모드 설정을 확인하세요.",
+  "Invalid infill pattern.": "인필 패턴이 올바르지 않습니다.",
+  "Enter a whole infill percentage from 0 to 100.":
+    "인필 밀도는 0부터 100 사이의 정수로 입력하세요.",
+  "Invalid OBJ geometry.": "OBJ의 꼭짓점 또는 면 정보가 올바르지 않습니다.",
+  "Model exceeds 2 million triangles.":
+    "모델의 삼각형 수가 200만 개를 초과합니다.",
+  "Cannot slice this mesh. Check for open or overlapping faces.":
+    "슬라이싱할 수 없습니다. 모델에 구멍이 있거나 면이 겹치는지 확인하세요.",
+  "Open-ended mesh. Enable Spiral vase in Slice settings to preview it.":
+    "위나 아래가 열린 모델입니다. 슬라이싱 설정에서 화병 모드를 켜세요.",
+  "Invalid 3MF paint data.": "3MF 채색 정보가 올바르지 않습니다.",
+  "Too many painted triangles.": "채색된 삼각형이 너무 많습니다.",
+  "3MF settings too large.": "3MF 설정이 너무 큽니다.",
+  "Unpacked 3MF exceeds 200 MiB.": "압축을 푼 3MF가 200 MiB를 초과합니다.",
+  "Too many 3MF materials.": "3MF 재질이 너무 많습니다.",
+  "Invalid 3MF transform.": "3MF 변환 정보가 올바르지 않습니다.",
+  "Invalid or too complex 3MF assembly.":
+    "3MF 조립 구조가 올바르지 않거나 너무 복잡합니다.",
+  "Invalid 3MF volume.": "3MF 볼륨이 올바르지 않습니다.",
+  "No printable 3MF model found.": "3MF에서 출력할 모델을 찾지 못했습니다.",
+  "No solids found in STEP file.": "STEP 파일에서 솔리드를 찾지 못했습니다.",
+  "Expected a solid up to 2 m per axis.":
+    "각 축의 길이가 2 m 이하인 솔리드를 사용하세요.",
+  "Spiral vase requires one unpainted solid taller than three layers.":
+    "화병 모드에는 색상 지정이 없는 솔리드 모델 하나가 필요합니다. 바닥 3층을 포함해 총 4층 이상이어야 합니다.",
+  "Spiral vase needs a single continuous contour on every layer. Check for holes, separate parts or thin walls.":
+    "화병 모드에서는 각 레이어의 외벽이 한 줄로 이어져야 합니다. 구멍이나 분리된 부품, 너무 얇은 벽이 있는지 확인하세요.",
+  "Layer is too complex.": "레이어가 너무 복잡합니다.",
+  "Plate is too large.": "플레이트가 너무 큽니다.",
+  "Over 4 million path segments. Try a smaller print.":
+    "출력 경로가 너무 복잡합니다(선분 400만 개 초과). 더 작은 모델을 사용하세요.",
+  "Up to 32 filaments are supported.": "필라멘트는 최대 32개까지 지원합니다.",
+  "Invalid coordinate.": "좌표가 올바르지 않습니다.",
+  "Invalid arc.": "원호가 올바르지 않습니다.",
+  "No printable paths. The model may be too thin.":
+    "출력 경로가 없습니다. 모델이 너무 얇을 수 있습니다.",
+  "G-code line too long.": "G-code의 한 줄이 너무 깁니다.",
+  "No extrusion paths found. Choose a sliced G-code file.":
+    "압출 경로를 찾지 못했습니다. 슬라이서에서 만든 G-code 파일을 선택하세요.",
+};
+
+export function korean(text: string) {
+  if (Object.hasOwn(labels, text)) return labels[text];
+  const layer = text.match(/^Slicing layer (\d+) of (\d+)…$/);
+  if (layer) return `슬라이싱 중… ${layer[1]} / ${layer[2]}`;
+  const height = text.match(
+    /^Enter a layer height from 0.05 to ([\d.]+) mm in 0.01 mm steps\.$/,
+  );
+  if (height)
+    return `레이어 높이는 0.05~${height[1]} mm 범위에서 0.01 mm 단위로 입력하세요.`;
+  return text;
+}

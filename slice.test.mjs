@@ -278,6 +278,39 @@ test(
       },
     );
     await t.test(
+      "Korean follows the browser and language overrides persist offline",
+      async () => {
+        const page = await browser.newPage({
+          locale: "ko-KR",
+          viewport: { width: 375, height: 812 },
+        });
+        const click = (name) =>
+          page.getByRole("button", { name, exact: true }).click();
+        await page.goto(server.resolvedUrls.local[0]);
+        await click("시작하기");
+        assert.equal(await page.locator("html").getAttribute("lang"), "ko");
+        await click("장면");
+        await click("커팅 매트");
+        await click("설정");
+        await page.getByLabel("언어", { exact: true }).selectOption("en");
+        await click("Close");
+        assert.equal(
+          await page.getByTitle("Cutting mat").getAttribute("aria-pressed"),
+          "true",
+        );
+        await page.evaluate(() =>
+          navigator.serviceWorker.ready.then(() => true),
+        );
+        await page.context().setOffline(true);
+        await page.reload();
+        await click("Settings");
+        await page.getByLabel("Language", { exact: true }).selectOption("auto");
+        await click("앱 정보");
+        await page.getByText("제한 사항").waitFor();
+        await page.close();
+      },
+    );
+    await t.test(
       "appearance follows the system until explicitly set",
       async () => {
         const page = await browser.newPage({ colorScheme: "dark" });
