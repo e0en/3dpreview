@@ -573,33 +573,30 @@ fn desk(p:vec3f,footprint:vec2f)->vec3f {
   let ink=max(.65*gridCoverage(p.xy,filterWidth,10.,.24),gridCoverage(p.xy,filterWidth,50.,.48));
   return mix(vec3f(.027,.095,.076),vec3f(.22,.31,.24),ink);
 }
-// Measure the disk in the same horizontal plane as the surface texture.
-// Project its radial normal to keep the rim soft even at grazing angles.
-fn tabletop(plane:vec3f,q:vec3f,span:f32)->vec3f {
-  let wood=s.background.w==3.;
+fn tabletop(plane:vec3f,q:vec3f,uv:vec2f,base:vec3f)->vec3f {
+  let span=.2*s.eye.w;
+  let kind=s.background.w;
   let eye=s.eye.xyz;
-  // Keep the rim beyond the normal zoom range, even for tall prints.
-  let radius=clamp(600./span,8.,12.);
   let key=s.directions[0].xy;
-  let plaster=select(vec3f(.30,.31,.33),vec3f(.53,.50,.45),wood);
-  let bounce=select(vec3f(.32,.31,.30),vec3f(.50,.34,.19),wood);
-  let room=plane.xy/span-eye.xy*radius;
-  let daylight=smoothstep(-1.,1.,dot(room/radius,key));
-  let wall=plaster*(.64+.56*daylight+.06*noise(room*.62));
-  if(eye.z<=0.){return wall;}
+  var haze=vec3f(.39,.40,.42);
+  if(kind==2.){haze=vec3f(.085,.19,.165);}
+  if(kind==3.){haze=vec3f(.45,.38,.31);}
+  if(kind==4.){haze=vec3f(.48,.47,.45);}
+  let sky=normalize(plane/span-4.*eye);
+  let ambient=haze*(.96+.32*dot(sky,s.directions[0].xyz));
+  if(eye.z<=0.){return ambient;}
 
+  // Use signed view depth from the print's base so nearby grain stays clear.
   let point=q.xy/span;
-  let r=length(point);
-  let slope=dot(point/max(.001,r),eye.xy)/max(.001,eye.z);
-  let edge=(r-radius)*inverseSqrt(1.+slope*slope);
-  let blur=max(.027,1.5*pixelMM()/span);
-  let ambient=mix(wall,bounce,.32*exp(-max(edge,0.)*3.));
-  let rim=1.-.18*exp(-abs(edge)*14.);
-  let visibility=smoothstep(0.,.09,eye.z);
-  if(edge>=blur){return mix(wall,ambient*rim,visibility);}
+  let depth=max(0.,-dot(point,eye.xy)-.5);
+  let visibility=exp(-.08*depth*depth)*smoothstep(0.,.08,eye.z);
+  if(kind==4.){
+    let glass=base*(.92+.17*uv.x)*mix(vec3f(1),groundLight(q),.76);
+    return mix(ambient,reflection(uv,glass,true),visibility);
+  }
   let illumination=1.+.17*clamp(dot(point,key)*.55,-1.,1.);
   let surface=desk(q,vec2f(0))*1.45*groundLight(q)*illumination;
-  return mix(wall,rim*mix(surface,ambient,smoothstep(-blur,blur,edge)),visibility);
+  return mix(ambient,surface,visibility);
 }
 @fragment fn floorColor(@builtin(position) pos:vec4f)->@location(0) vec4f {
   let uv=pos.xy/s.size.xy;
@@ -608,39 +605,20 @@ fn tabletop(plane:vec3f,q:vec3f,span:f32)->vec3f {
   let q=plane-s.eye.xyz*((s.size.z+plane.z)/max(.001,s.eye.z));
   let base=linear(s.background.rgb);
   let kind=s.background.w;
-  let span=.2*s.eye.w;
-  if(kind==3.||kind==5.){
+  if(kind>=2.){
     if(s.eye.z<=-.10){return vec4f(base,1.);}
-    return vec4f(mix(base,tabletop(plane,q,span),smoothstep(-.10,0.,s.eye.z)),1.);
+    return vec4f(mix(base,tabletop(plane,q,uv,base),smoothstep(-.10,0.,s.eye.z)),1.);
   }
-  let light=groundLight(q);
-  let fade=1.035-.065*uv.y;
-  // A finite tabletop ends at a softly focused backdrop at low angles.
-  let distanceBack=-dot(q.xy,s.eye.xy)/max(.001,length(s.eye.xy))/span;
-  let scene=vec2f(p.x,-p.y)/span;
   var color=base;
   if(s.eye.z>0.){
-    if(kind<=1.){
-      let grain=.026*(noise(q.xy*3.5)-.5)*(1.-smoothstep(.15,.65,pixelMM()));
-      let sheen=.095*(uv.x-uv.y)+grain;
-      let paper=select(base*light*max(.6,fade*fade+sheen),base*mix(vec3f(1),light,.65)*(1.+grain),kind==0.);
-      color=reflection(uv,paper,false);
-    }else if(kind==4.){
-      let wall=glassBackdrop(scene);
-      let edge=smoothstep(1.32,1.49,distanceBack);
-      let reflectedWall=glassBackdrop(vec2f(scene.x,-scene.y+.22));
-      let tint=mix(base,reflectedWall,.10);
-      let glint=1.-smoothstep(0.,.025,abs(distanceBack-1.35));
-      let table=reflection(uv,tint*(.92+.17*uv.x)*mix(vec3f(1),light,.76),true);
-      color=mix(table,wall,edge)+.18*glint;
-    }else{
-      color=desk(q,vec2f(0))*1.45*fade*fade*light;
-    }
+    let light=groundLight(q);
+    let fade=1.035-.065*uv.y;
+    let grain=.026*(noise(q.xy*3.5)-.5)*(1.-smoothstep(.15,.65,pixelMM()));
+    let sheen=.095*(uv.x-uv.y)+grain;
+    let paper=select(base*light*max(.6,fade*fade+sheen),base*mix(vec3f(1),light,.65)*(1.+grain),kind==0.);
+    color=reflection(uv,paper,false);
   }
-  if(kind==2.){
-    return vec4f(mix(linear(s.background.rgb*fade),color,smoothstep(0.,.12,s.eye.z)),1.);
-  }
-  return vec4f(mix(base,color,smoothstep(.001,.07,s.eye.z)),select(0.,1.,kind>=2.));
+  return vec4f(mix(base,color,smoothstep(.001,.07,s.eye.z)),0.);
 }
 // Cache relative incident light on the table.
 // Sample an extended source around each studio direction.
@@ -715,9 +693,6 @@ fn groundLight(q:vec3f)->vec3f {
     return vec4f(color*strength,strength);
   }
   return vec4f(0);
-}
-fn glassBackdrop(p:vec2f)->vec3f {
-  return vec3f(.59,.56,.51)*(.95+.1*p.x-.18*p.y+.045*noise(p*4.));
 }
 
 // Blur premultiplied radiance at mirror resolution. Walking adjacent texels
