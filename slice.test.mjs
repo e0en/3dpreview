@@ -188,7 +188,9 @@ test(
           await dialog.getByText(/Development note|AI coding tools/).count(),
           0,
         );
-        await dialog.getByText(/not affiliated with or endorsed by/).waitFor();
+        await dialog
+          .getByText("Not affiliated with Prusa Research or Printables.")
+          .waitFor();
         assert.equal(
           await dialog.getByText("Credits", { exact: true }).count(),
           0,

@@ -315,10 +315,7 @@ function About() {
             <li>No printability checks or G-code export.</li>
             <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
           </ul>
-          <p>
-            This independent project is not affiliated with or endorsed by Prusa
-            Research or Printables.
-          </p>
+          <p>Not affiliated with Prusa Research or Printables.</p>
           <div className="row actions">
             <div className="license-links">
               <a
