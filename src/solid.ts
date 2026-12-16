@@ -50,9 +50,89 @@ function patchSliver(
   return patched;
 }
 
+// An open vase shell needs temporary planar caps for Manifold.slice().
+// Only accept a complete rim at each open end, never a tear in the side.
+function capVase(
+  api: ManifoldToplevel,
+  positions: Float32Array,
+  vertex: Uint32Array,
+  neighbours: Int32Array,
+  spiralVase: boolean,
+) {
+  let bottom = Infinity,
+    top = -Infinity;
+  for (let i = 2; i < positions.length; i += 3) {
+    bottom = Math.min(bottom, positions[i]);
+    top = Math.max(top, positions[i]);
+  }
+  const rims = new Map<number, Map<number, number>>();
+  for (let i = 0; i < vertex.length; i++) {
+    if (neighbours[i]) continue;
+    const a = vertex[i],
+      b = vertex[i % 3 === 2 ? i - 2 : i + 1];
+    const z = positions[3 * a + 2];
+    if ((z !== bottom && z !== top) || positions[3 * b + 2] !== z)
+      throw Error(invalid);
+    const rim = rims.get(z) ?? new Map<number, number>();
+    if (rim.has(b)) throw Error(invalid);
+    rim.set(b, a);
+    rims.set(z, rim);
+  }
+  // A partial lid is a damaged solid, not an open end.
+  for (let i = 0; i < vertex.length; i += 3) {
+    const z = positions[3 * vertex[i] + 2];
+    if (
+      rims.has(z) &&
+      positions[3 * vertex[i + 1] + 2] === z &&
+      positions[3 * vertex[i + 2] + 2] === z
+    )
+      throw Error(invalid);
+  }
+  let count = vertex.length;
+  for (const rim of rims.values()) count += 3 * (rim.size - 2);
+  if (count > 3 * maxFaces) throw Error(tooLarge);
+  const faces = new Uint32Array(count);
+  faces.set(vertex);
+  let offset = vertex.length;
+  for (const [z, rim] of rims) {
+    const ids: number[] = [];
+    const start = rim.keys().next().value!;
+    let id = start;
+    do {
+      const next = rim.get(id);
+      if (next === undefined) throw Error(invalid);
+      ids.push(id);
+      rim.delete(id);
+      id = next;
+    } while (id !== start);
+    if (rim.size || ids.length < 3) throw Error(invalid);
+    if (!spiralVase)
+      throw Error(
+        "Open-ended STL mesh. Enable Spiral vase in Slice settings to preview it.",
+      );
+    if (z === bottom) ids.reverse();
+    const loop = ids.map((i): [number, number] => [
+      positions[i * 3],
+      positions[i * 3 + 1],
+    ]);
+    const triangles = api.triangulate([loop]);
+    if (triangles.length !== ids.length - 2) throw Error(invalid);
+    for (const [a, b, c] of triangles) {
+      faces[offset++] = ids[a];
+      faces[offset++] = ids[z === bottom ? c : b];
+      faces[offset++] = ids[z === bottom ? b : c];
+    }
+  }
+  return new api.Mesh({
+    numProp: 3,
+    vertProperties: positions,
+    triVerts: faces,
+  });
+}
+
 // STL repeats vertices per triangle. Use the welds from Mesh.merge() to
-// match edges without moving vertices or filling holes.
-function repairWinding(mesh: Mesh) {
+// match edges without moving vertices.
+function repairSTL(api: ManifoldToplevel, mesh: Mesh, spiralVase: boolean) {
   const { triVerts, mergeFromVert, mergeToVert } = mesh;
   const count = triVerts.length;
   const vertex = triVerts.slice();
@@ -79,7 +159,8 @@ function repairWinding(mesh: Mesh) {
       neighbours[other] = sign * (Math.floor(i / 3) + 1);
     }
   }
-  if (neighbours.includes(0)) throw Error(invalid);
+  if (neighbours.includes(0))
+    return capVase(api, mesh.vertProperties, vertex, neighbours, spiralVase);
 
   // Keep the majority orientation of each shell, including inner cavities.
   const direction = new Int8Array(count / 3);
@@ -115,8 +196,11 @@ function repairWinding(mesh: Mesh) {
 function mesh(
   api: ManifoldToplevel,
   vertices: ArrayLike<number>,
-  faces?: number[],
-  transform?: Matrix4,
+  {
+    faces,
+    transform,
+    spiralVase = false,
+  }: { faces?: number[]; transform?: Matrix4; spiralVase?: boolean },
 ): { body: Manifold; repair?: Model["repair"] } {
   const count = faces ? faces.length / 3 : vertices.length / 9;
   if (!count || !Number.isInteger(count)) throw Error(invalid);
@@ -143,7 +227,8 @@ function mesh(
       error instanceof api.ManifoldError &&
       error.code === "NotManifold"
     ) {
-      repairWinding(merged);
+      const capped = repairSTL(api, merged, spiralVase);
+      if (capped) return { body: new api.Manifold(capped), repair: "vase" };
       return { body: new api.Manifold(merged), repair: "winding" };
     }
     const patched =
@@ -161,7 +246,7 @@ function mesh(
   }
 }
 
-function stl(api: ManifoldToplevel, bytes: Uint8Array) {
+function stl(api: ManifoldToplevel, bytes: Uint8Array, spiralVase: boolean) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const count = bytes.length >= 84 ? view.getUint32(80, true) : 0;
   if (count && 84 + 50 * count <= bytes.length) {
@@ -170,7 +255,7 @@ function stl(api: ManifoldToplevel, bytes: Uint8Array) {
     for (let i = 0; i < count; i++)
       for (let j = 0; j < 9; j++)
         vertices[i * 9 + j] = view.getFloat32(96 + i * 50 + j * 4, true);
-    return mesh(api, vertices);
+    return mesh(api, vertices, { spiralVase });
   }
   const vertices: number[] = [];
   const text = new TextDecoder().decode(bytes);
@@ -180,7 +265,7 @@ function stl(api: ManifoldToplevel, bytes: Uint8Array) {
     if (vertices.length >= maxFaces * 9) throw Error(tooLarge);
     vertices.push(+x, +y, +z);
   }
-  return mesh(api, vertices);
+  return mesh(api, vertices, { spiralVase });
 }
 
 type Instance = { key: string; transform?: Mat4 };
@@ -388,7 +473,10 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
         start === 0 && end === faces.length / 3
           ? faces
           : faces.slice(start * 3, end * 3);
-      const partMesh = mesh(api, vertices, indices, matrix);
+      const partMesh = mesh(api, vertices, {
+        faces: indices,
+        transform: matrix,
+      });
       repair ??= partMesh.repair;
       group.solids.push(partMesh.body.transform(matrix.toArray() as Mat4));
       group.surfaces.push({
@@ -434,6 +522,7 @@ export async function solid(
   api: ManifoldToplevel,
   bytes: Uint8Array,
   name: string,
+  spiralVase: boolean,
 ) {
   const single = (body: Manifold, repair?: Model["repair"]) => ({
     repair,
@@ -441,7 +530,7 @@ export async function solid(
     volumes: [{ body, tool: 0 }],
   });
   if (/\.stl$/i.test(name)) {
-    const { body, repair } = stl(api, bytes);
+    const { body, repair } = stl(api, bytes, spiralVase);
     return single(body, repair);
   }
   if (/\.3mf$/i.test(name)) return threeMF(api, bytes);
@@ -462,7 +551,8 @@ export async function solid(
   return single(
     api.Manifold.union(
       result.meshes.map(
-        (m) => mesh(api, m.attributes.position.array, m.index.array).body,
+        (m) =>
+          mesh(api, m.attributes.position.array, { faces: m.index.array }).body,
       ),
     ),
   );

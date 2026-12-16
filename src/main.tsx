@@ -465,8 +465,8 @@ function SliceDialog({
         </button>
         {spiralVase ? (
           <p>
-            Use one unpainted solid. Three base layers, one continuous wall, no
-            infill or top layers.
+            Use one unpainted solid or open-ended STL shell. Three base layers,
+            one continuous wall, no infill or top layers.
           </p>
         ) : (
           <>
@@ -1209,7 +1209,9 @@ function App() {
               <strong>
                 {model.repair === "winding"
                   ? "Auto-fixed face orientation"
-                  : "Auto-closed a small mesh gap"}
+                  : model.repair === "vase"
+                    ? "Temporarily capped open rims for slicing"
+                    : "Auto-closed a small mesh gap"}
               </strong>
               <br />
               Preview only. Original file unchanged.

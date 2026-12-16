@@ -26,7 +26,7 @@ export type Model = {
   tools: number[];
   colors: string[];
   sliceSettings?: SliceSettings;
-  repair?: "winding" | "gap";
+  repair?: "winding" | "gap" | "vase";
 };
 const decode = new TextDecoder();
 export async function read(

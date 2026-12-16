@@ -189,7 +189,12 @@ export async function sliceModel(
 ) {
   const api = await init({ locateFile: () => wasm });
   api.setup();
-  const { volumes, palette, repair } = await solid(api, bytes, name);
+  const { volumes, palette, repair } = await solid(
+    api,
+    bytes,
+    name,
+    settings.spiralVase,
+  );
   const bounds = volumes.map((v) => v.body.boundingBox());
   const min = [0, 1, 2].map((i) => Math.min(...bounds.map((b) => b.min[i])));
   const max = [0, 1, 2].map((i) => Math.max(...bounds.map((b) => b.max[i])));

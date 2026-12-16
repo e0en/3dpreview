@@ -514,6 +514,42 @@ test(
       },
     );
     await t.test(
+      "spiral vase accepts open STL rims but rejects side gaps and partial lids",
+      async () => {
+        // The cube fixture has eight side triangles followed by the bottom and top pairs.
+        const shell = (faces) => {
+          const data = Buffer.from(bytes.subarray(0, 84 + 50 * faces));
+          data.writeUInt32LE(faces, 80);
+          return data;
+        };
+        const settings = { ...cube.settings, spiralVase: true };
+        assert.match(
+          (await read("shell.stl", shell(8))).error,
+          /Enable Spiral vase/,
+        );
+        for (const count of [8, 10]) {
+          const model = await read(
+            "shell.stl",
+            shell(count),
+            undefined,
+            settings,
+          );
+          assert.equal(model.repair, "vase");
+          assert.equal(model.layers, cube.layers);
+          assert.ok(model.finite && model.spiral);
+          assert.deepEqual(model.low, cube.low);
+          assert.deepEqual(model.high, cube.high);
+        }
+        for (const count of [7, 9, 11]) {
+          assert.match(
+            (await read("damaged.stl", shell(count), undefined, settings))
+              .error,
+            /mesh/,
+          );
+        }
+      },
+    );
+    await t.test(
       "infill changes the core while keeping solid skins",
       async () => {
         const slice = (overrides) =>
