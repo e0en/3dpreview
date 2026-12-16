@@ -336,6 +336,79 @@ test(
     });
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
     await page.context().setOffline(true);
+    await t.test(
+      "offline shares reach only the window holding the one-time key",
+      async () => {
+        const target = JSON.parse(
+          readFileSync("dist/manifest.webmanifest", "utf8"),
+        ).share_target;
+        assert.equal(target.enctype, "multipart/form-data");
+        const { name, accept } = target.params.files[0];
+        for (const ext of [
+          ".stl",
+          ".step",
+          ".stp",
+          ".3mf",
+          ".gcode",
+          ".bgcode",
+        ])
+          assert.ok(accept.includes(ext));
+        async function send(...files) {
+          const [redirect] = await Promise.all([
+            page.waitForResponse(
+              (r) =>
+                new URL(r.url()).pathname === target.action &&
+                r.status() === 303,
+            ),
+            page.evaluate(
+              async ({ action, method, name, files }) => {
+                const body = new FormData();
+                for (const filename of files)
+                  body.append(name, new File([filename], filename));
+                await fetch(action, { method, body });
+              },
+              { action: target.action, method: target.method, name, files },
+            ),
+          ]);
+          assert.ok(redirect.fromServiceWorker());
+          return new URL(redirect.headers().location).searchParams.get("share");
+        }
+        const a = await send("cube.stl"),
+          b = await send("bin.gcode"),
+          multi = await send("one.stl", "two.stl");
+        const result = await page.evaluate(
+          async ({ a, b, multi }) => {
+            function claim(id) {
+              return new Promise((resolve) => {
+                const { port1, port2 } = new MessageChannel();
+                port1.onmessage = async ({ data }) => {
+                  port1.close();
+                  resolve(data && [data.name, await data.text()]);
+                };
+                navigator.serviceWorker.controller.postMessage(
+                  { type: "claim-share", id },
+                  [port2],
+                );
+              });
+            }
+
+            return [
+              await claim(b),
+              await claim(a),
+              await claim(a),
+              await claim(multi),
+            ];
+          },
+          { a, b, multi },
+        );
+        assert.deepEqual(result, [
+          ["bin.gcode", "bin.gcode"],
+          ["cube.stl", "cube.stl"],
+          null,
+          null,
+        ]);
+      },
+    );
     const worker = readdirSync("dist/assets").find((name) =>
       /^worker-slicer-.*\.js$/.test(name),
     );

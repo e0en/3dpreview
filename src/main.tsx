@@ -38,7 +38,7 @@ import {
   Grip,
   LoaderCircle,
 } from "lucide-react";
-import { ios, type InstallPrompt } from "./pwa";
+import { ios, sharedLaunch, claimShare, type InstallPrompt } from "./pwa";
 import { TouchCamera } from "./touch";
 import { fps, turnAngle, videoSize } from "./turntable";
 import { renderer } from "./gpu";
@@ -320,7 +320,7 @@ function InstallApp() {
 function About() {
   const dialog = useRef<HTMLDialogElement>(null);
   const [firstVisit, setFirstVisit] = useState(
-    () => saved("introSeen") !== "1",
+    () => !sharedLaunch && saved("introSeen") !== "1",
   );
   useEffect(() => {
     if (firstVisit) {
@@ -708,15 +708,22 @@ function App() {
       render(false);
     });
     resize.observe(canvas.current!);
+    const incoming = sharedLaunch ? claimShare().catch(() => null) : null;
     renderer(canvas.current!, (reason) => {
       recording.current?.abort();
       spin(false);
       fail(reason);
     })
-      .then((r) => {
+      .then(async (r) => {
+        const shared = await incoming;
         if (disposed) return r.destroy();
         gpu.current = r;
-        load();
+        if (sharedLaunch && !shared) {
+          load();
+          notify("Could not open the share. Share one file or use Open file.");
+          return;
+        }
+        load(shared ?? undefined);
       })
       .catch((e) => fail(e.message));
     return () => {
@@ -748,8 +755,10 @@ function App() {
   function load(source?: File, path?: string, example = demo) {
     if (!gpu.current || recording.current) return;
     spin(false);
-    if (source && !/\.(gcode|bgcode|3mf|stl|step|stp)$/i.test(source.name))
+    if (source && !/\.(gcode|bgcode|3mf|stl|step|stp)$/i.test(source.name)) {
+      if (!model && !worker.current) load();
       return notify("Open STL, STEP, 3MF, G-code or BGCode.");
+    }
     worker.current?.terminate();
     setSliceFile(undefined);
     setProgress("Reading paths…");
@@ -1178,7 +1187,10 @@ function App() {
         <SliceDialog
           initial={options}
           filename={sliceFile}
-          close={stopLoad}
+          close={() => {
+            stopLoad();
+            if (!model) load();
+          }}
           apply={(settings) => {
             setSliceFile(undefined);
             worker.current?.postMessage({ settings });

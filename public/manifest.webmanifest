@@ -30,5 +30,34 @@
   ],
   "id": "/",
   "scope": "/",
-  "description": "Preview FDM prints and inspect extrusion paths on your device."
+  "description": "Preview FDM prints and inspect extrusion paths on your device.",
+  "share_target": {
+    "action": "/share",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "model",
+          "accept": [
+            ".stl",
+            ".step",
+            ".stp",
+            ".3mf",
+            ".gcode",
+            ".bgcode",
+            "model/stl",
+            "model/step",
+            "model/3mf",
+            "application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
+            "application/x-gcode",
+            "text/x-gcode",
+            "text/plain",
+            "application/octet-stream",
+            "application/zip"
+          ]
+        }
+      ]
+    }
+  }
 }
