@@ -360,6 +360,29 @@ test(
     assert.ok(cube.finite && cube.first > cube.middle && cube.middle > 8);
     assert.ok(cube.crossesCenter);
     assert.deepEqual(cube.settings, { nozzle: 0.4, layerHeight: 0.2 });
+    await t.test(
+      "STL winding repair preserves closed shells and rejects holes",
+      async () => {
+        const reversed = Buffer.from(bytes);
+        // Reverse the first two neighbouring triangles, including the traversal seed.
+        for (const offset of [96, 146]) {
+          const a = reversed.subarray(offset, offset + 12);
+          const b = reversed.subarray(offset + 12, offset + 24);
+          const temp = Buffer.from(a);
+          a.set(b);
+          b.set(temp);
+        }
+        const repaired = await read("reversed.stl", reversed);
+        assert.equal(repaired.layers, cube.layers);
+        assert.deepEqual(repaired.low, cube.low);
+        assert.deepEqual(repaired.high, cube.high);
+        assert.ok(repaired.finite && repaired.crossesCenter);
+
+        const open = reversed.subarray(0, reversed.length - 50);
+        open.writeUInt32LE(11, 80);
+        assert.match((await read("open.stl", open)).error, /mesh/);
+      },
+    );
     const coarse = await read("cube.stl", bytes, undefined, {
       nozzle: 0.8,
       layerHeight: 0.4,

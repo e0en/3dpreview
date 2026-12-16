@@ -1,4 +1,4 @@
-import type { Manifold, ManifoldToplevel, Mat4 } from "manifold-3d";
+import type { Manifold, ManifoldToplevel, Mat4, Mesh } from "manifold-3d";
 import { SaxesParser } from "saxes";
 import { unzipSync } from "fflate";
 import occtUrl from "occt-import-js/dist/occt-import-js.wasm?url";
@@ -50,6 +50,68 @@ function patchSliver(
   return patched;
 }
 
+// STL repeats vertices per triangle. Use the welds from Mesh.merge() to
+// match edges without moving vertices or filling holes.
+function repairWinding(mesh: Mesh) {
+  const { triVerts, mergeFromVert, mergeToVert } = mesh;
+  const count = triVerts.length;
+  const vertex = triVerts.slice();
+  for (let i = 0; i < mergeFromVert.length; i++)
+    vertex[mergeFromVert[i]] = mergeToVert[i];
+
+  // Each edge must have exactly two faces. A negative neighbour means
+  // the faces traverse the edge in the same direction and one must flip.
+  const edges = new Map<number, number>();
+  const neighbours = new Int32Array(count);
+  for (let i = 0; i < count; i++) {
+    const a = vertex[i],
+      b = vertex[i % 3 === 2 ? i - 2 : i + 1];
+    if (a === b) throw Error(invalid);
+    const key = Math.min(a, b) * count + Math.max(a, b);
+    const other = edges.get(key);
+    if (other === undefined) {
+      edges.set(key, i);
+    } else {
+      if (other < 0) throw Error(invalid);
+      edges.set(key, -1);
+      const sign = vertex[other] === a ? -1 : 1;
+      neighbours[i] = sign * (Math.floor(other / 3) + 1);
+      neighbours[other] = sign * (Math.floor(i / 3) + 1);
+    }
+  }
+  if (neighbours.includes(0)) throw Error(invalid);
+
+  // Keep the majority orientation of each shell, including inner cavities.
+  const direction = new Int8Array(count / 3);
+  const queue = new Uint32Array(direction.length);
+  for (let start = 0; start < direction.length; start++) {
+    if (direction[start]) continue;
+    queue[0] = start;
+    direction[start] = 1;
+    let size = 1,
+      balance = 0;
+    for (let j = 0; j < size; j++) {
+      const face = queue[j];
+      balance += direction[face];
+      for (let i = face * 3; i < face * 3 + 3; i++) {
+        const link = neighbours[i],
+          next = Math.abs(link) - 1;
+        const expected = link < 0 ? -direction[face] : direction[face];
+        if (!direction[next]) {
+          direction[next] = expected;
+          queue[size++] = next;
+        } else if (direction[next] !== expected) throw Error(invalid);
+      }
+    }
+    if (!balance) throw Error(invalid);
+    for (const face of queue.subarray(0, size)) {
+      if (direction[face] * balance > 0) continue;
+      const i = face * 3;
+      [triVerts[i], triVerts[i + 1]] = [triVerts[i + 1], triVerts[i]];
+    }
+  }
+}
+
 function mesh(
   api: ManifoldToplevel,
   vertices: ArrayLike<number>,
@@ -72,9 +134,18 @@ function mesh(
     ? new Uint32Array(faces)
     : new Uint32Array(count * 3).map((_, i) => i);
   const data = new api.Mesh({ numProp: 3, vertProperties, triVerts });
+  const merged = data.merge();
   try {
-    return new api.Manifold(data.merge());
-  } catch {
+    return new api.Manifold(merged);
+  } catch (error) {
+    if (
+      !faces &&
+      error instanceof api.ManifoldError &&
+      error.code === "NotManifold"
+    ) {
+      repairWinding(merged);
+      return new api.Manifold(merged);
+    }
     const patched =
       transform &&
       count % 2 === 1 &&
