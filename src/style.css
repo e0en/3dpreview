@@ -108,6 +108,7 @@ h1 {
   border: 1px solid var(--line);
   box-shadow: 0 1px 2px #1111;
 }
+header > .primary,
 .outline span {
   white-space: nowrap;
 }
@@ -860,13 +861,15 @@ footer svg {
 .wide .viewport {
   grid-area: 1/1/-1/-1;
 }
-@media (max-width: 760px) and (orientation: portrait), (max-width: 620px) {
-  main {
-    grid-template: 56px minmax(0, 1fr) auto / 100%;
-  }
+@media (max-width: 700px) {
   header {
     padding: 0 12px;
     gap: 7px;
+  }
+}
+@media (max-width: 760px) and (orientation: portrait), (max-width: 620px) {
+  main {
+    grid-template: 56px minmax(0, 1fr) auto / 100%;
   }
   header > img {
     width: 26px;
@@ -1298,9 +1301,13 @@ footer svg {
     padding: 6px 2px;
   }
 }
-@media (max-width: 550px) {
-  header > .primary svg,
+@media (max-width: 780px) {
   header > .outline span {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  header > .primary svg {
     display: none;
   }
 }
@@ -1396,7 +1403,7 @@ dialog,
   background: var(--panel);
   color: var(--ink);
 }
-@media (max-width: 440px) {
+@media (max-width: 490px) {
   header > .primary span {
     display: none;
   }

@@ -880,6 +880,25 @@ function App() {
     remember("favorites", next.join(","));
     fav(next);
   }
+  const videoButton = (
+    <button
+      className={wide ? undefined : "primary"}
+      title="Export video"
+      aria-label="Export video"
+      aria-haspopup="dialog"
+      disabled={!model || busy || !!fatal}
+      onClick={() => {
+        spin(false);
+        const c = canvas.current!;
+        setAspect(c.clientWidth / c.clientHeight);
+        setVideoError("");
+        videoDialog.current!.showModal();
+      }}
+    >
+      <Video />
+      {!wide && <span>Export video</span>}
+    </button>
+  );
   return (
     <main
       className={wide ? "wide" : ""}
@@ -937,6 +956,7 @@ function App() {
           <Download />
           <span>Save PNG</span>
         </button>
+        {!wide && videoButton}
       </header>
       <dialog
         className="slice-dialog video-dialog"
@@ -1155,21 +1175,7 @@ function App() {
           >
             {spinning ? <Pause /> : <Play />}
           </button>
-          <button
-            title="Export video"
-            aria-label="Export video"
-            aria-haspopup="dialog"
-            disabled={!model || busy || !!fatal}
-            onClick={() => {
-              spin(false);
-              const c = canvas.current!;
-              setAspect(c.clientWidth / c.clientHeight);
-              setVideoError("");
-              videoDialog.current!.showModal();
-            }}
-          >
-            <Video />
-          </button>
+          {wide && videoButton}
           <button
             title={wide ? "Exit full view" : "Full view"}
             onClick={() => focus(!wide)}
