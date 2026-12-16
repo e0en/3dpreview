@@ -309,6 +309,11 @@ function About() {
             <li>No printability checks or G-code export.</li>
             <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
           </ul>
+          <h3>Development note</h3>
+          <p>
+            AI coding tools were used extensively during development. The
+            implementation was reviewed and tested by the author.
+          </p>
           <h3>Open source</h3>
           <p>
             AGPL v3 or later. Built with Manifold, Open CASCADE and React. Oak

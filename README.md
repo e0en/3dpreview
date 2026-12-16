@@ -27,6 +27,10 @@ npm run build
 
 The build writes to `dist/`. Run `npm run preview` to open a local preview.
 
+## Development note
+
+AI coding tools were used extensively during development. The implementation was reviewed and tested by the author.
+
 ## License
 
 [GNU AGPL v3 or later](LICENSE). Third-party libraries and assets retain their [own licenses](https://3dpreview.2501.dev/licenses.txt).
