@@ -2,6 +2,8 @@
 
 Preview FDM prints in your browser. Files stay on your device.
 
+Created by e0en · [2501.dev](https://2501.dev/)
+
 ![Eight-color 3DBenchy on a cutting mat with the Galaxy filament preset selected for the hull](docs/preview.png)
 
 ## Features

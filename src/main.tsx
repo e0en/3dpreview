@@ -418,6 +418,9 @@ function AppSettings() {
           <p>{t("Not affiliated with Prusa Research or Printables.")}</p>
           <div className="row actions">
             <div className="license-links">
+              <a href="https://2501.dev/" target="_blank" rel="author noopener">
+                {t("Created by e0en")} · 2501.dev <ExternalLink />
+              </a>
               <a
                 href="https://github.com/e0en/3dpreview"
                 target="_blank"

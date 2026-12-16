@@ -29,6 +29,7 @@ const labels: Record<string, string> = {
     "WebGPU가 필요합니다. 파일 한도는 200 MiB이며, 메모리가 부족하면 더 작은 파일도 열리지 않을 수 있습니다.",
   "Not affiliated with Prusa Research or Printables.":
     "Prusa Research나 Printables의 공식 앱이 아닙니다.",
+  "Created by e0en": "만든 이 e0en",
   "View on GitHub": "GitHub에서 보기",
   "Source code": "소스 코드",
   "Third-party licenses": "오픈 소스 라이선스",
