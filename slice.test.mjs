@@ -13,6 +13,7 @@ import {
   videoSize,
   cameraFrame,
   standardSizes,
+  aspectLabel,
 } from "./src/turntable.ts";
 
 test("each turntable frame advances one step across the loop boundary", () => {
@@ -60,6 +61,15 @@ test("video exports preserve the viewport shape with even dimensions", () => {
   assert.deepEqual(videoSize(1600, 900, 1280), { width: 1280, height: 720 });
   assert.deepEqual(videoSize(390, 622, 720), { width: 452, height: 720 });
   assert.deepEqual(videoSize(555, 555, 1920), { width: 1920, height: 1920 });
+});
+
+test("export labels show exact standard ratios and compact viewport ratios", () => {
+  assert.deepEqual(
+    standardSizes.map(({ width, height }) => aspectLabel(width, height)),
+    ["16:9", "16:9", "9:16", "9:16", "1:1", "4:5"],
+  );
+  assert.equal(aspectLabel(585, 933), "≈1:1.59");
+  assert.equal(aspectLabel(1280, 822), "≈1.56:1");
 });
 
 test("standard video frames preserve pan and short-side zoom across aspect ratios", () => {

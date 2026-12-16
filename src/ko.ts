@@ -61,6 +61,7 @@ const labels: Record<string, string> = {
   Reset: "초기화",
   Slice: "슬라이싱",
   Cancel: "취소",
+  "Original size": "원본 크기",
   "Save PNG": "PNG 저장",
   "Save watermarked PNG.": "워터마크가 포함된 PNG를 저장합니다.",
   "Export video": "영상 내보내기",

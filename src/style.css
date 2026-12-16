@@ -1418,17 +1418,19 @@ dialog,
   color: var(--action);
   background: var(--selected);
 }
-.video-dialog select {
-  width: 144px;
+.export-dialog select {
+  width: 212px;
+  max-width: 100%;
 }
-.video-dialog label {
+.export-dialog label {
+  flex-wrap: wrap;
   margin-bottom: 12px;
 }
-.video-dialog progress {
+.export-dialog progress {
   width: 100%;
   accent-color: var(--accent);
 }
-.video-dialog [role="alert"] {
+.export-dialog [role="alert"] {
   color: var(--action);
 }
 @media (min-width: 451px) and (max-height: 530px) {

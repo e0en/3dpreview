@@ -43,7 +43,13 @@ import {
 } from "lucide-react";
 import { ios, sharedLaunch, claimShare, type InstallPrompt } from "./pwa";
 import { TouchCamera } from "./touch";
-import { fps, turnAngle, videoSize, standardSizes } from "./turntable";
+import {
+  aspectLabel,
+  fps,
+  turnAngle,
+  videoSize,
+  standardSizes,
+} from "./turntable";
 import { renderer } from "./gpu";
 import type { Model } from "./path";
 import { demos, type Demo } from "./demo";
@@ -651,16 +657,26 @@ function App() {
   const [turntable, setTurntable] = useState(true);
   const [timelapse, setTimelapse] = useState(false);
   const [seconds, setSeconds] = useState(8);
-  const [resolution, setResolution] = useState("1280");
-  const videoDialog = useRef<HTMLDialogElement>(null);
+  const [exportType, setExportType] = useState<"png" | "video" | null>(null);
+  const png = exportType === "png";
+  const [videoResolution, setVideoResolution] = useState("1280");
+  const [pngResolution, setPngResolution] = useState("native");
+  const resolution = png ? pngResolution : videoResolution;
+  const setResolution = png ? setPngResolution : setVideoResolution;
+  const exportDialog = useRef<HTMLDialogElement>(null);
   const recording = useRef<AbortController | null>(null);
   const [fraction, setFraction] = useState<number | null>(null);
-  const [videoError, setVideoError] = useState("");
+  const [exportError, setExportError] = useState("");
   const [aspect, setAspect] = useState(1);
+  const [nativeRatio, setNativeRatio] = useState("1:1");
+  function updateExportSize(c: HTMLCanvasElement) {
+    setAspect(c.clientWidth / c.clientHeight);
+    setNativeRatio(aspectLabel(c.width, c.height));
+  }
   const standard = standardSizes.find(
     ({ width, height }) => resolution === width + "x" + height,
   );
-  const video = standard ?? videoSize(aspect, 1, +resolution);
+
   const [demo, setDemo] = useState<Demo>(
     () => demos.find((d) => d.id === saved("demo")) ?? demos[0],
   );
@@ -750,14 +766,14 @@ function App() {
   useEffect(() => {
     let disposed = false;
     const resize = new ResizeObserver(() => {
-      const c = canvas.current;
-      if (videoDialog.current?.open && c && c.clientHeight)
-        setAspect(c.clientWidth / c.clientHeight);
       // ResizeObserver runs before paint. Waiting another frame stretches the old image.
       if (recording.current) return;
       cancelAnimationFrame(frame.current);
       clearTimeout(timeout.current);
       gpu.current?.draw(latest.current);
+      const c = canvas.current;
+      if (exportDialog.current?.open && c && c.clientHeight)
+        updateExportSize(c);
     });
     resize.observe(canvas.current!);
     const incoming = sharedLaunch ? claimShare().catch(() => null) : null;
@@ -960,7 +976,7 @@ function App() {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (videoDialog.current?.open) return;
+      if (exportDialog.current?.open) return;
       if (e.key === "Escape") {
         spin(false);
         focus(false);
@@ -991,22 +1007,43 @@ function App() {
   });
   const basename = file?.name.replace(/\.[^.]+$/, "") || demo.id;
   const buildLayers = timelapse && state.layer > 1;
-  const canExport = turntable || buildLayers;
-  async function saveVideo() {
+  const canExport = png || turntable || buildLayers;
+  function openExport(type: "png" | "video") {
+    spin(false);
+    gpu.current?.draw(latest.current);
+    updateExportSize(canvas.current!);
+    setExportError("");
+    setExportType(type);
+  }
+  useLayoutEffect(() => {
+    if (exportType) exportDialog.current?.showModal();
+  }, [exportType]);
+  async function saveExport() {
     const r = gpu.current,
       target = canvas.current;
     if (!r || !target || recording.current || !canExport) return;
     const controller = new AbortController();
     recording.current = controller;
     const { signal } = controller;
-    let videoContext: GPUCanvasContext | undefined;
+    let exportContext: GPUCanvasContext | undefined;
     cancelAnimationFrame(frame.current);
     clearTimeout(timeout.current);
     setFraction(0);
-    setVideoError("");
+    setExportError("");
     try {
-      const surface = r.videoTarget(video);
-      videoContext = surface.context;
+      if (png) {
+        const surface = standard && r.exportTarget(standard);
+        exportContext = surface?.context;
+        const blob = await r.draw(state, false, surface ?? true);
+        signal.throwIfAborted();
+        if (!blob) throw Error("No preview");
+        download(blob, basename + ".png");
+        exportDialog.current?.close();
+        return;
+      }
+      const video = standard ?? videoSize(aspect, 1, +resolution);
+      const surface = r.exportTarget(video);
+      exportContext = surface.context;
       const { encodeVideo } = await import("./video");
       await r.prepareWatermark();
       const result = await encodeVideo(
@@ -1026,31 +1063,23 @@ function App() {
       const suffix =
         (turntable ? "-turntable" : "") + (buildLayers ? "-timelapse" : "");
       download(result.blob, basename + suffix + result.extension);
-      videoDialog.current?.close();
+      exportDialog.current?.close();
     } catch (e) {
-      if (signal.aborted) videoDialog.current?.close();
+      if (signal.aborted) exportDialog.current?.close();
+      else if (png)
+        setExportError("Unable to export. Check browser permissions.");
       else
-        setVideoError(e instanceof Error ? e.message : "Video export failed.");
+        setExportError(e instanceof Error ? e.message : "Video export failed.");
     } finally {
-      videoContext?.unconfigure();
+      exportContext?.unconfigure();
       recording.current = null;
       setFraction(null);
       render(false);
     }
   }
-  function closeVideo() {
+  function closeExport() {
     if (recording.current) recording.current.abort();
-    else videoDialog.current?.close();
-  }
-  async function output() {
-    try {
-      const blob = await gpu.current?.draw(state, false, true);
-      if (!blob) throw Error("No preview");
-      download(blob, basename + ".png");
-    } catch (e) {
-      if ((e as Error).name !== "AbortError")
-        notify("Unable to export. Check browser permissions.");
-    }
+    else exportDialog.current?.close();
   }
   const settings = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -1084,13 +1113,7 @@ function App() {
       aria-label={t("Export video")}
       aria-haspopup="dialog"
       disabled={!model || busy || !!fatal}
-      onClick={() => {
-        spin(false);
-        const c = canvas.current!;
-        setAspect(c.clientWidth / c.clientHeight);
-        setVideoError("");
-        videoDialog.current!.showModal();
-      }}
+      onClick={() => openExport("video")}
     >
       <Video />
       {!wide && <span>{t("Export video")}</span>}
@@ -1148,8 +1171,9 @@ function App() {
           aria-label={t("Save PNG")}
           title={`${t("Save watermarked PNG.")} ${t(renderWarning)}`}
           aria-description={t(renderWarning)}
-          disabled={!model}
-          onClick={output}
+          aria-haspopup="dialog"
+          disabled={!model || busy || !!fatal}
+          onClick={() => openExport("png")}
         >
           <Download />
           <span>{t("Save PNG")}</span>
@@ -1157,12 +1181,13 @@ function App() {
         {!wide && videoButton}
       </header>
       <dialog
-        className="slice-dialog video-dialog"
-        ref={videoDialog}
-        aria-labelledby="video-title"
+        className="slice-dialog export-dialog"
+        ref={exportDialog}
+        onClose={() => setExportType(null)}
+        aria-labelledby="export-title"
         onCancel={(e) => {
           e.preventDefault();
-          closeVideo();
+          closeExport();
         }}
         onDrop={(e) => {
           e.preventDefault();
@@ -1173,56 +1198,60 @@ function App() {
           e.stopPropagation();
         }}
       >
-        <h2 id="video-title">{t("Export video")}</h2>
-        <button
-          className="row switch"
-          role="switch"
-          aria-checked={turntable}
-          disabled={fraction !== null}
-          onClick={() => setTurntable(!turntable)}
-        >
-          <RotateCcw /> {t("Turntable")} <i />
-        </button>
-        <button
-          className="row switch"
-          role="switch"
-          aria-checked={buildLayers}
-          disabled={fraction !== null || state.layer < 2}
-          onClick={() => setTimelapse(!timelapse)}
-        >
-          <Layers /> {t("Timelapse")} <i />
-        </button>
-        <p aria-live="polite">
-          {buildLayers
-            ? turntable
-              ? t(
-                  "Rotate 360° while building from layer 1 to layer {layer}.",
-                ).replace("{layer}", String(state.layer))
-              : t(
-                  "Build from layer 1 to layer {layer} with a fixed camera.",
-                ).replace("{layer}", String(state.layer))
-            : turntable
-              ? t(
-                  "One seamless 360° turn. Enable repeat in your player to loop the video.",
-                )
-              : t("Select at least one animation to export.")}
-          {state.layer < 2 &&
-            t(" Select layer 2 or higher to enable Timelapse.")}
-        </p>
-        <label className="row">
-          {t("Duration")}
-          <select
-            value={seconds}
-            disabled={fraction !== null}
-            onChange={(e) => setSeconds(+e.target.value)}
-          >
-            {[4, 8, 12, 20].map((n) => (
-              <option key={n} value={n}>
-                {n} {t("s")}
-              </option>
-            ))}
-          </select>
-        </label>
+        <h2 id="export-title">{png ? t("Save PNG") : t("Export video")}</h2>
+        {!png && (
+          <>
+            <button
+              className="row switch"
+              role="switch"
+              aria-checked={turntable}
+              disabled={fraction !== null}
+              onClick={() => setTurntable(!turntable)}
+            >
+              <RotateCcw /> {t("Turntable")} <i />
+            </button>
+            <button
+              className="row switch"
+              role="switch"
+              aria-checked={buildLayers}
+              disabled={fraction !== null || state.layer < 2}
+              onClick={() => setTimelapse(!timelapse)}
+            >
+              <Layers /> {t("Timelapse")} <i />
+            </button>
+            <p aria-live="polite">
+              {buildLayers
+                ? turntable
+                  ? t(
+                      "Rotate 360° while building from layer 1 to layer {layer}.",
+                    ).replace("{layer}", String(state.layer))
+                  : t(
+                      "Build from layer 1 to layer {layer} with a fixed camera.",
+                    ).replace("{layer}", String(state.layer))
+                : turntable
+                  ? t(
+                      "One seamless 360° turn. Enable repeat in your player to loop the video.",
+                    )
+                  : t("Select at least one animation to export.")}
+              {state.layer < 2 &&
+                t(" Select layer 2 or higher to enable Timelapse.")}
+            </p>
+            <label className="row">
+              {t("Duration")}
+              <select
+                value={seconds}
+                disabled={fraction !== null}
+                onChange={(e) => setSeconds(+e.target.value)}
+              >
+                {[4, 8, 12, 20].map((n) => (
+                  <option key={n} value={n}>
+                    {n} {t("s")}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
         <label className="row">
           {t("Resolution")}
           <select
@@ -1230,22 +1259,28 @@ function App() {
             disabled={fraction !== null}
             onChange={(e) => setResolution(e.target.value)}
           >
-            <optgroup label={t("Current aspect ratio")}>
-              {[720, 1280, 1920].map((n) => {
-                const { width, height } = videoSize(aspect, 1, n);
-                return (
-                  <option key={n} value={n}>
-                    {width} × {height}
-                  </option>
-                );
-              })}
-            </optgroup>
+            {png ? (
+              <option value="native">
+                {t("Original size")} ({nativeRatio})
+              </option>
+            ) : (
+              <optgroup label={t("Current aspect ratio")}>
+                {[720, 1280, 1920].map((n) => {
+                  const { width, height } = videoSize(aspect, 1, n);
+                  return (
+                    <option key={n} value={n}>
+                      {width} × {height} ({aspectLabel(width, height)})
+                    </option>
+                  );
+                })}
+              </optgroup>
+            )}
             <optgroup label={t("Standard sizes")}>
               {standardSizes.map(({ width, height }) => {
                 const id = width + "x" + height;
                 return (
                   <option key={id} value={id}>
-                    {width} × {height}
+                    {width} × {height} ({aspectLabel(width, height)})
                   </option>
                 );
               })}
@@ -1259,28 +1294,37 @@ function App() {
             )}
           </p>
         )}
-        <p>
-          {t("Watermarked ·")} {fps}{" "}
-          {t("fps · MP4 or WebM depending on your browser.")}
-        </p>
+        {png ? (
+          <p>
+            {t("Save watermarked PNG.")} {t(renderWarning)}
+          </p>
+        ) : (
+          <p>
+            {t("Watermarked ·")} {fps}{" "}
+            {t("fps · MP4 or WebM depending on your browser.")}
+          </p>
+        )}
         {fraction !== null && (
           <div role="status">
-            <progress value={fraction} aria-label={t("Export progress")} />{" "}
-            {t("Rendering")} {Math.floor(fraction * 100)}%
+            <progress
+              value={png ? undefined : fraction}
+              aria-label={t("Export progress")}
+            />{" "}
+            {t("Rendering")} {!png && Math.floor(fraction * 100) + "%"}
           </div>
         )}
-        {videoError && <p role="alert">{t(videoError)}</p>}
+        {exportError && <p role="alert">{t(exportError)}</p>}
         <div className="row actions">
-          <button className="reset" onClick={closeVideo}>
+          <button className="reset" onClick={closeExport}>
             {t("Cancel")}
           </button>
           <button
             className="primary"
             disabled={fraction !== null || !canExport}
-            onClick={saveVideo}
+            onClick={saveExport}
           >
             <Download />
-            {t("Save video")}
+            {png ? t("Save PNG") : t("Save video")}
           </button>
         </div>
       </dialog>

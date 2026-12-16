@@ -28,6 +28,17 @@ export function videoSize(width: number, height: number, longEdge: number) {
   return { width: even(width), height: even(height) };
 }
 
+export function aspectLabel(width: number, height: number) {
+  let a = width,
+    b = height;
+  while (b) [a, b] = [b, a % b];
+  if (Math.max(width, height) / a <= 32) return width / a + ":" + height / a;
+  // Arbitrary viewport dimensions can reduce to unwieldy ratios.
+  return width > height
+    ? "≈" + (width / height).toFixed(2) + ":1"
+    : "≈1:" + (height / width).toFixed(2);
+}
+
 export const standardSizes = [
   { width: 1280, height: 720 },
   { width: 1920, height: 1080 },

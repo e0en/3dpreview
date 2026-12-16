@@ -473,7 +473,7 @@ export async function renderer(
   let quality = new MotionQuality(),
     busy = false,
     lastView: View | undefined;
-  function videoTarget(size: { width: number; height: number }) {
+  function exportTarget(size: { width: number; height: number }) {
     const surface = Object.assign(document.createElement("canvas"), size);
     const context = surface.getContext("webgpu");
     if (!context) throw Error("Canvas unavailable.");
@@ -490,13 +490,13 @@ export async function renderer(
     moving = false,
     exporting:
       | boolean
-      | (ReturnType<typeof videoTarget> & {
-          output: CanvasRenderingContext2D;
+      | (ReturnType<typeof exportTarget> & {
+          output?: CanvasRenderingContext2D;
         }) = false,
   ) {
     if (!model || (moving && busy)) return;
-    const video = typeof exporting === "object" ? exporting : null;
-    const { clientWidth: w, clientHeight: h } = video ?? canvas;
+    const offscreen = typeof exporting === "object" ? exporting : null;
+    const { clientWidth: w, clientHeight: h } = offscreen ?? canvas;
     if (!w || !h) return;
     const start = performance.now();
     const scale =
@@ -505,8 +505,9 @@ export async function renderer(
         Math.sqrt(3500000 / (w * h)),
         device.limits.maxTextureDimension2D / Math.max(w, h),
       ) * quality.scale(moving, start);
-    const width = video?.surface.width ?? Math.max(1, Math.round(w * scale)),
-      height = video?.surface.height ?? Math.max(1, Math.round(h * scale));
+    const width =
+        offscreen?.surface.width ?? Math.max(1, Math.round(w * scale)),
+      height = offscreen?.surface.height ?? Math.max(1, Math.round(h * scale));
     if (
       !exporting &&
       v === lastView &&
@@ -514,8 +515,8 @@ export async function renderer(
       height === canvas.height
     )
       return;
-    lastView = video ? undefined : v;
-    if (!video && (width !== canvas.width || height !== canvas.height)) {
+    lastView = offscreen ? undefined : v;
+    if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
       canvas.width = width;
       canvas.height = height;
     }
@@ -615,8 +616,8 @@ export async function renderer(
       v.cam,
       w,
       h,
-      video?.surface.width,
-      video?.surface.height,
+      offscreen?.surface.width,
+      offscreen?.surface.height,
     );
     const sides = 8;
     const u = new Float32Array(uniformFloats);
@@ -640,7 +641,7 @@ export async function renderer(
       x,
       y,
       v.hidden,
-      video ? 1 : Math.max(1, scale / devicePixelRatio),
+      offscreen ? 1 : Math.max(1, scale / devicePixelRatio),
       ...rgb(backgrounds[v.bg].color ?? v.customColor),
       { flat: 0, paper: 1, mat: 2, oak: 3, glass: 4, stone: 5 }[surface],
       width,
@@ -681,7 +682,9 @@ export async function renderer(
     );
     device.queue.writeBuffer(uniforms, 0, u);
     const cmd = device.createCommandEncoder();
-    const target = (video?.context ?? ctx!).getCurrentTexture().createView();
+    const target = (offscreen?.context ?? ctx!)
+      .getCurrentTexture()
+      .createView();
     const left = layers[v.layer - 1] ?? layers.at(-1)!;
     let remaining = left;
     const counts = buffers.map((buffer) => {
@@ -822,15 +825,15 @@ export async function renderer(
         (error) => onError("WebGPU submission failed. " + String(error)),
       );
     }
-    if (video) {
-      video.output.drawImage(video.surface, 0, 0);
-      watermark(video.output);
-    } else if (exporting) return exportPng(canvas);
+    if (offscreen?.output) {
+      offscreen.output.drawImage(offscreen.surface, 0, 0);
+      watermark(offscreen.output);
+    } else if (exporting) return exportPng(offscreen?.surface ?? canvas);
   }
   return {
     load,
     draw,
-    videoTarget,
+    exportTarget,
     prepareWatermark: () => icon.decode(),
     destroy: () => device.destroy(),
   };
