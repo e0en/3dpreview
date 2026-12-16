@@ -109,17 +109,18 @@ test("G-code and BGCode can open up to 1 GiB without changing settings", () => {
     assert.throws(() => checkFileSize(name, 200 * 1024 ** 2 + 1), /200 MiB/);
 });
 
-test("memory and path thresholds warn once per load without interrupting parsing", () => {
+test("loading reports high memory use once at a quarter of device RAM", () => {
   let warnings = 0;
   const warn = () => warnings++;
   const report = memoryWarning(warn, 2);
-  report(512 * 1024 ** 2 - 1, 4_000_000);
+  report(512 * 1024 ** 2 - 1);
   assert.equal(warnings, 0);
   report(512 * 1024 ** 2);
-  report(1024 ** 3, 5_000_000);
+  report(1024 ** 3);
   assert.equal(warnings, 1);
-  memoryWarning(warn, 8)(0, 4_000_001);
-  assert.equal(warnings, 2);
+  const largePathBytes = 5_000_000 * stride * Float32Array.BYTES_PER_ELEMENT;
+  memoryWarning(warn, 8)(2 * largePathBytes);
+  assert.equal(warnings, 1);
   const model = parse(
     strToU8("M83\nG1 X1 E1\nG1 X2 E1"),
     undefined,
@@ -127,7 +128,7 @@ test("memory and path thresholds warn once per load without interrupting parsing
     512 * 1024 ** 2 - 1,
   );
   assert.equal(model.chunks[0].length, stride * 2);
-  assert.equal(warnings, 3);
+  assert.equal(warnings, 2);
 });
 
 test("8T deck and roof corners use only their assigned tools", async () => {

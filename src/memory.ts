@@ -4,9 +4,9 @@ export function memoryWarning(
     .deviceMemory ?? 4,
 ) {
   let warned = false;
-  return (workingBytes: number, segments = 0) => {
+  return (workingBytes: number) => {
     if (warned) return;
-    if (segments > 4_000_000 || workingBytes >= (deviceGiB * 1024 ** 3) / 4) {
+    if (workingBytes >= (deviceGiB * 1024 ** 3) / 4) {
       warned = true;
       warn();
     }

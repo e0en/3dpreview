@@ -24,7 +24,7 @@ export function checkFileSize(name: string, size: number) {
   if (size > pathLimit) throw Error("File exceeds the 1 GiB limit.");
 }
 
-export type ReportMemory = (workingBytes: number, segments?: number) => void;
+export type ReportMemory = (workingBytes: number) => void;
 
 export const stride = 15;
 export const chunkSize = 65536;
@@ -204,7 +204,6 @@ export function parse(
     // GPU upload temporarily doubles the storage for the path buffers.
     report?.(
       sourceBytes + 2 * segments * stride * Float32Array.BYTES_PER_ELEMENT,
-      segments,
     );
   }
   function segment(

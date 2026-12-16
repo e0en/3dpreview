@@ -34,7 +34,7 @@ The viewer reopens your last successful preview on this browser. It saves the fi
 ## Limitations
 
 - Requires WebGPU. G-code and BGCode support up to 1 GiB, including decoded G-code. Other input files are limited to 200 MiB.
-- A warning appears once per load above 4 million segments or when estimated memory use reaches a quarter of device memory. The estimate uses 4 GiB when the browser does not report memory. Large prints may exceed available RAM or GPU memory.
+- The loading message notes high memory use when an import is estimated to need at least a quarter of device memory. This notice is skipped for cached previews. The estimate uses 4 GiB when the browser does not report memory. Large prints may exceed available RAM or GPU memory.
 - Video export requires a compatible browser encoder. The app uses MP4 (H.264) when available and falls back to WebM (VP9 or VP8).
 - Colors and finishes are approximate. ColorMix is unsupported.
 - The built-in slicer does not generate supports. The app does not check printability or export G-code.

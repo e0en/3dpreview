@@ -5,8 +5,7 @@ const labels: Record<string, string> = {
   Language: "언어",
   Automatic: "자동",
   Settings: "설정",
-  "This print may use a lot of memory. Your browser may slow down or close the tab.":
-    "메모리를 많이 사용하는 출력물입니다. 브라우저가 느려지거나 탭이 닫힐 수 있습니다.",
+  "Memory use may be high": "메모리 사용량이 높을 수 있습니다",
   "This browser keeps your last file preview. You can reopen or delete it from the demo screen.":
     "이 브라우저에 마지막 파일의 미리보기가 저장됩니다. 데모 화면에서 다시 열거나 삭제할 수 있습니다.",
   "Saving preview…": "미리보기 저장 중…",

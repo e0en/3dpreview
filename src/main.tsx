@@ -52,8 +52,7 @@ import {
   standardSizes,
 } from "./turntable";
 import { renderer } from "./gpu";
-import { stride, type Model } from "./path";
-import { memoryWarning } from "./memory";
+import type { Model } from "./path";
 import {
   hasPreview,
   restorePreview,
@@ -743,6 +742,7 @@ function App() {
     [open, expand] = useState(false),
     [wide, focus] = useState(false);
   const [fatal, fail] = useState(""),
+    [highMemory, setHighMemory] = useState(false),
     [progress, setProgress] = useState("Reading paths…"),
     [busy, loading] = useState(true),
     [message, notify] = useState(""),
@@ -860,11 +860,6 @@ function App() {
     }
   }, [message]);
   const worker = useRef<Worker | null>(null);
-  function warnLarge() {
-    notify(
-      "This print may use a lot of memory. Your browser may slow down or close the tab.",
-    );
-  }
   function stopLoad() {
     restoring.current = null;
     worker.current?.terminate();
@@ -898,6 +893,7 @@ function App() {
     restoring.current = null;
     worker.current?.terminate();
     setSliceFile(undefined);
+    setHighMemory(false);
     setProgress("Reading paths…");
     loading(true);
     notify("");
@@ -925,7 +921,7 @@ function App() {
       };
     }) => {
       if (job !== worker.current) return;
-      if (data.warning) return warnLarge();
+      if (data.warning) return setHighMemory(true);
       if (data.needsSettings && source) return setSliceFile(source.name);
       if (data.progress) return setProgress(data.progress);
       stopLoad();
@@ -946,11 +942,6 @@ function App() {
     });
   }
   function displaySaved(preview: Preview) {
-    const bytes = preview.model.chunks.reduce((n, c) => n + c.byteLength, 0);
-    memoryWarning(warnLarge)(
-      2 * bytes,
-      bytes / (stride * Float32Array.BYTES_PER_ELEMENT),
-    );
     loading(false);
     setCanReopen(true);
     showModel(preview.model, preview.name, preview.plate, demo, true);
@@ -967,6 +958,7 @@ function App() {
   async function reopen() {
     spin(false);
     loading(true);
+    setHighMemory(false);
     setProgress("Restoring preview…");
     notify("");
     setPlates([]);
@@ -1703,7 +1695,10 @@ function App() {
           !sliceFile && (
             <div className="status">
               <LoaderCircle />
-              {t(gpu.current ? progress : "Starting WebGPU…")}{" "}
+              <span>
+                {t(gpu.current ? progress : "Starting WebGPU…")}
+                {highMemory && " · " + t("Memory use may be high")}
+              </span>
               {model && <button onClick={stopLoad}>{t("Cancel")}</button>}
             </div>
           )
