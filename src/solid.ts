@@ -1,3 +1,4 @@
+import { parseObj } from "./obj.ts";
 import type { Manifold, ManifoldToplevel, Mat4, Mesh } from "manifold-3d";
 import { SaxesParser } from "saxes";
 import { unzipSync } from "fflate";
@@ -108,7 +109,7 @@ function capVase(
     if (rim.size || ids.length < 3) throw Error(invalid);
     if (!spiralVase)
       throw Error(
-        "Open-ended STL mesh. Enable Spiral vase in Slice settings to preview it.",
+        "Open-ended mesh. Enable Spiral vase in Slice settings to preview it.",
       );
     if (z === bottom) ids.reverse();
     const loop = ids.map((i): [number, number] => [
@@ -130,14 +131,18 @@ function capVase(
   });
 }
 
-// STL repeats vertices per triangle. Use the welds from Mesh.merge() to
-// match edges without moving vertices.
-function repairSTL(api: ManifoldToplevel, mesh: Mesh, spiralVase: boolean) {
+// Match shared edges after welding coincident vertices.
+function repairMesh(api: ManifoldToplevel, mesh: Mesh, spiralVase: boolean) {
   const { triVerts, mergeFromVert, mergeToVert } = mesh;
   const count = triVerts.length;
-  const vertex = triVerts.slice();
+  const welded = Uint32Array.from(
+    { length: mesh.vertProperties.length / 3 },
+    (_, i) => i,
+  );
   for (let i = 0; i < mergeFromVert.length; i++)
-    vertex[mergeFromVert[i]] = mergeToVert[i];
+    welded[mergeFromVert[i]] = mergeToVert[i];
+  const vertex = triVerts.map((i) => welded[i]);
+  const vertexCount = welded.length;
 
   // Each edge must have exactly two faces. A negative neighbour means
   // the faces traverse the edge in the same direction and one must flip.
@@ -147,7 +152,7 @@ function repairSTL(api: ManifoldToplevel, mesh: Mesh, spiralVase: boolean) {
     const a = vertex[i],
       b = vertex[i % 3 === 2 ? i - 2 : i + 1];
     if (a === b) throw Error(invalid);
-    const key = Math.min(a, b) * count + Math.max(a, b);
+    const key = Math.min(a, b) * vertexCount + Math.max(a, b);
     const other = edges.get(key);
     if (other === undefined) {
       edges.set(key, i);
@@ -200,7 +205,13 @@ function mesh(
     faces,
     transform,
     spiralVase = false,
-  }: { faces?: number[]; transform?: Matrix4; spiralVase?: boolean },
+    repair = !faces,
+  }: {
+    repair?: boolean;
+    faces?: number[];
+    transform?: Matrix4;
+    spiralVase?: boolean;
+  },
 ): { body: Manifold; repair?: Model["repair"] } {
   const count = faces ? faces.length / 3 : vertices.length / 9;
   if (!count || !Number.isInteger(count)) throw Error(invalid);
@@ -223,11 +234,11 @@ function mesh(
     return { body: new api.Manifold(merged) };
   } catch (error) {
     if (
-      !faces &&
+      repair &&
       error instanceof api.ManifoldError &&
       error.code === "NotManifold"
     ) {
-      const capped = repairSTL(api, merged, spiralVase);
+      const capped = repairMesh(api, merged, spiralVase);
       if (capped) return { body: new api.Manifold(capped), repair: "vase" };
       return { body: new api.Manifold(merged), repair: "winding" };
     }
@@ -523,12 +534,22 @@ export async function solid(
   bytes: Uint8Array,
   name: string,
   spiralVase: boolean,
+  mtl: string,
 ) {
   const single = (body: Manifold, repair?: Model["repair"]) => ({
     repair,
     palette: new Palette(),
     volumes: [{ body, tool: 0 }],
   });
+  if (/\.obj$/i.test(name)) {
+    const { vertices, faces, palette, paint } = parseObj(bytes, mtl, maxFaces);
+    const { body, repair } = mesh(api, vertices, {
+      faces,
+      spiralVase,
+      repair: true,
+    });
+    return { repair, palette, volumes: [{ body, tool: 0, paint }] };
+  }
   if (/\.stl$/i.test(name)) {
     const { body, repair } = stl(api, bytes, spiralVase);
     return single(body, repair);

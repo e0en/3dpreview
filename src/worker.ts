@@ -11,10 +11,11 @@ function requestSettings() {
 }
 
 self.onmessage = async ({
-  data: { file, plate, settings, demo },
+  data: { file, plate, settings, demo, mtl },
 }: {
   data: {
     file?: File;
+    mtl?: File;
     demo?: Demo["id"];
     plate?: string;
     settings?: SliceSettings | null;
@@ -27,7 +28,7 @@ self.onmessage = async ({
       if (!response.ok) throw Error("Cannot open the demo model.");
       file = new File([await response.blob()], path.slice(1));
     }
-    if (file && file.size > limit)
+    if (file && file.size + (mtl?.size ?? 0) > limit)
       throw Error("File exceeds the 200 MiB limit.");
     const bytes = file
       ? new Uint8Array(await file.arrayBuffer())
@@ -38,6 +39,7 @@ self.onmessage = async ({
       plate,
       (progress) => self.postMessage({ progress }),
       settings === null ? requestSettings : settings,
+      await mtl?.text(),
     );
     self.postMessage(result, {
       transfer:

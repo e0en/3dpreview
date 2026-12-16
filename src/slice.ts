@@ -186,6 +186,7 @@ export async function sliceModel(
   name: string,
   settings: SliceSettings,
   progress?: (message: string) => void,
+  mtl = "",
 ) {
   const api = await init({ locateFile: () => wasm });
   api.setup();
@@ -194,6 +195,7 @@ export async function sliceModel(
     bytes,
     name,
     settings.spiralVase,
+    mtl,
   );
   const bounds = volumes.map((v) => v.body.boundingBox());
   const min = [0, 1, 2].map((i) => Math.min(...bounds.map((b) => b.min[i])));

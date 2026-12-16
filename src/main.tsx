@@ -397,7 +397,7 @@ function AppSettings() {
             </button>
           </div>
           <p className="intro">Preview layers, colors and finishes.</p>
-          <p>Open STL, STEP, 3MF, G-code or BGCode.</p>
+          <p>Open STL, OBJ, STEP, 3MF, G-code or BGCode.</p>
           <div className="privacy">
             <ShieldCheck />
             Files stay on your device.
@@ -556,8 +556,8 @@ function SliceDialog({
         </button>
         {spiralVase ? (
           <p>
-            Use one unpainted solid or open-ended STL shell. Three base layers,
-            one continuous wall, no infill or top layers.
+            Use one unpainted solid or open-ended STL or OBJ shell. Three base
+            layers, one continuous wall, no infill or top layers.
           </p>
         ) : (
           <>
@@ -796,12 +796,28 @@ function App() {
     setSliceFile(undefined);
     loading(false);
   }
-  function load(source?: File, path?: string, example = demo) {
+  function openFiles(files: FileList) {
+    if (!files.length) return;
+    const pair = Array.from(files);
+    const obj = pair.find((f) => /\.obj$/i.test(f.name)),
+      mtl = pair.find((f) => /\.mtl$/i.test(f.name));
+    if (files.length === 2 && obj && mtl)
+      return load(obj, undefined, demo, mtl);
+    if (files.length > 1 || mtl)
+      return notify(
+        "Choose one model, optionally with its OBJ material file (.mtl).",
+      );
+    load(files[0]);
+  }
+  function load(source?: File, path?: string, example = demo, mtl?: File) {
     if (!gpu.current || recording.current) return;
     spin(false);
-    if (source && !/\.(gcode|bgcode|3mf|stl|step|stp)$/i.test(source.name)) {
+    if (
+      source &&
+      !/\.(gcode|bgcode|3mf|stl|obj|step|stp)$/i.test(source.name)
+    ) {
       if (!model && !worker.current) load();
-      return notify("Open STL, STEP, 3MF, G-code or BGCode.");
+      return notify("Open STL, OBJ, STEP, 3MF, G-code or BGCode.");
     }
     worker.current?.terminate();
     setSliceFile(undefined);
@@ -872,6 +888,7 @@ function App() {
     };
     job.postMessage({
       file: source,
+      mtl,
       demo: source ? undefined : example.id,
       plate: path,
       settings: source ? null : defaults,
@@ -1085,7 +1102,7 @@ function App() {
       onDrop={(e) => {
         e.preventDefault();
         drop(false);
-        if (e.dataTransfer.files.length) load(e.dataTransfer.files[0]);
+        openFiles(e.dataTransfer.files);
       }}
     >
       <header>
@@ -1095,18 +1112,20 @@ function App() {
         <input
           ref={input}
           type="file"
+          multiple
           hidden
-          accept={ios ? undefined : ".stl,.step,.stp,.3mf,.gcode,.bgcode"}
+          accept={
+            ios ? undefined : ".stl,.obj,.mtl,.step,.stp,.3mf,.gcode,.bgcode"
+          }
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) load(f);
+            if (e.target.files) openFiles(e.target.files);
             e.target.value = "";
           }}
         />
         <button
           className="outline"
           aria-label="Open file"
-          title="Open STL, STEP, 3MF, G-code or BGCode"
+          title="Open STL, OBJ, STEP, 3MF, G-code or BGCode"
           onClick={() => input.current?.click()}
           disabled={!!fatal || (!model && busy)}
         >
@@ -1416,7 +1435,7 @@ function App() {
           </div>
         )}
         {drag && (
-          <div className="drop">Drop STL, STEP, 3MF, G-code or BGCode</div>
+          <div className="drop">Drop STL, OBJ, STEP, 3MF, G-code or BGCode</div>
         )}
         {plates.length > 0 && (
           <div className="status choose">
@@ -1732,9 +1751,10 @@ function App() {
                 immediately drag with one finger, or Shift-drag with a mouse.
               </p>
               <p>
-                Open STL, STEP, 3MF, G-code or BGCode up to 200 MiB. Use Slice
-                settings to adjust nozzle diameter, layer height and infill, or
-                enable Spiral vase. Select a tool to edit its filament.
+                Open STL, OBJ, STEP, 3MF, G-code or BGCode up to 200 MiB. Use
+                Slice settings to adjust nozzle diameter, layer height and
+                infill, or enable Spiral vase. Select a tool to edit its
+                filament.
               </p>
             </>
           )}

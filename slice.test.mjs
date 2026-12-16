@@ -436,6 +436,7 @@ test(
         const { name, accept } = target.params.files[0];
         for (const ext of [
           ".stl",
+          ".obj",
           ".step",
           ".stp",
           ".3mf",
@@ -502,9 +503,9 @@ test(
     const worker = readdirSync("dist/assets").find((name) =>
       /^worker-slicer-.*\.js$/.test(name),
     );
-    const read = (name, data, plate, settings, demo) =>
+    const read = (name, data, plate, settings, demo, mtl) =>
       page.evaluate(
-        ({ worker, name, data, plate, stride, settings, demo }) =>
+        ({ worker, name, data, plate, stride, settings, demo, mtl }) =>
           new Promise((resolve, reject) => {
             const job = new Worker("/assets/" + worker, { type: "module" });
             job.onerror = (e) => reject(Error(e.message));
@@ -597,13 +598,23 @@ test(
               });
             };
             job.postMessage({
+              mtl: mtl ? new File([mtl], "cube.mtl") : undefined,
               file: demo ? undefined : new File([new Uint8Array(data)], name),
               demo,
               plate,
               settings,
             });
           }),
-        { worker, name, data: Array.from(data), plate, stride, settings, demo },
+        {
+          worker,
+          name,
+          data: Array.from(data),
+          plate,
+          stride,
+          settings,
+          demo,
+          mtl,
+        },
       );
     await t.test("the Gridfinity Bin G-code loads offline", async () => {
       const bin = await read("", [], undefined, undefined, "gridfinity");
@@ -641,6 +652,46 @@ test(
       },
     );
     const bytes = readFileSync("test/cube.stl");
+    const obj = strToU8(`mtllib cube.mtl
+v 0 0 0
+v 20 0 0
+v 20 20 0
+v 0 20 0
+v 0 0 20
+v 20 0 20
+v 20 20 20
+v 0 20 20
+usemtl red
+f 1 4 3 2
+f -4 -3 -2 -1
+f 1/1 2/2 6/3 5/4
+usemtl blue
+f 2 3 7 6
+f 3 4 8 7
+f 4 1 5 8`);
+    await t.test(
+      "OBJ polygon faces, relative indices and optional MTL colors",
+      async () => {
+        const result = await read("cube.OBJ", obj);
+        assert.equal(result.layers, 100);
+        assert.deepEqual(result.high, [20, 20, 20]);
+        assert.equal(result.repair, undefined);
+        const painted = await read(
+          "cube.obj",
+          obj,
+          undefined,
+          undefined,
+          undefined,
+          "newmtl red\nKd 1 0 0\nnewmtl blue\nKd 0 0 1",
+        );
+        assert.deepEqual(painted.colors, ["#FF0000", "#0000FF"]);
+        assert.deepEqual(painted.tools.sort(), [0, 1]);
+        assert.match(
+          (await read("bad.obj", strToU8("v 0 0 0\nf 1 2 0"))).error,
+          /OBJ/,
+        );
+      },
+    );
     const cube = await read("cube.STL", bytes);
     assert.equal(cube.layers, 100);
     assert.equal(cube.repair, undefined);
@@ -865,6 +916,7 @@ test(
     await t.test("only unsliced imports request slicing settings", async () => {
       for (const [name, data] of [
         ["cube.stl", bytes],
+        ["cube.obj", obj],
         ["cube.stp", step],
         ["part.3mf", zipSync(files)],
       ]) {

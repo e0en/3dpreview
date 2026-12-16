@@ -35,6 +35,7 @@ export async function read(
   plate?: string,
   progress?: (message: string) => void,
   settings: SliceSettings | (() => Promise<SliceSettings>) = defaults,
+  mtl = "",
 ) {
   async function slice() {
     const options =
@@ -43,9 +44,9 @@ export async function read(
     if (error) throw Error(error);
     progress?.("Preparing model…");
     const { sliceModel } = await import("./slice.ts");
-    return { model: await sliceModel(bytes, name, options, progress) };
+    return { model: await sliceModel(bytes, name, options, progress, mtl) };
   }
-  if (/\.(stl|step|stp)$/i.test(name)) return slice();
+  if (/\.(stl|obj|step|stp)$/i.test(name)) return slice();
   let palette = new Palette();
   if (name.toLowerCase().endsWith(".3mf")) {
     const plates: string[] = [];
