@@ -1364,7 +1364,22 @@ function App() {
               {t("Preview only. Original file unchanged.")}
             </p>
           )}
-          {file && <button onClick={() => load()}>{t("Back to demo")}</button>}
+          {file && (
+            <button
+              onClick={() => {
+                if (
+                  window.confirm(
+                    t(
+                      "Close the current preview and return to the demo? Your original file will stay unchanged.",
+                    ),
+                  )
+                )
+                  load();
+              }}
+            >
+              {t("Back to demo")}
+            </button>
+          )}
         </div>
         <div className="tools">
           <button

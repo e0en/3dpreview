@@ -107,6 +107,8 @@ const labels: Record<string, string> = {
   "Auto-closed a small mesh gap": "모델의 작은 틈을 자동으로 메웠습니다",
   "Preview only. Original file unchanged.":
     "미리보기에만 적용되며 원본은 그대로입니다.",
+  "Close the current preview and return to the demo? Your original file will stay unchanged.":
+    "현재 미리보기를 닫고 데모로 돌아갈까요? 원본 파일은 그대로 유지됩니다.",
   "Back to demo": "데모로 돌아가기",
   "Fit view (0)": "화면에 맞추기 (0)",
   "Zoom in (+)": "확대 (+)",
