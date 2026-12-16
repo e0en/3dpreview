@@ -87,6 +87,7 @@ export async function read(
 
 export type PrintPath = {
   points: [number, number][];
+  spiralZ?: number[];
   z: number;
   height: number;
   width: number;
@@ -454,7 +455,15 @@ export function parse(
   if (!(input instanceof Uint8Array)) {
     marker = true;
     let layerZ = -Infinity;
-    for (const { points, z, height, width, closed, tool: active } of input) {
+    for (const {
+      points,
+      spiralZ,
+      z,
+      height,
+      width,
+      closed,
+      tool: active,
+    } of input) {
       tool = active;
       h = height;
       w = width;
@@ -466,9 +475,16 @@ export function parse(
       for (let i = 1; i < points.length + Number(closed); i++) {
         const a = points[i - 1],
           b = points[i % points.length];
-        extrude(a[0], a[1], z, b[0], b[1], z);
+        extrude(
+          a[0],
+          a[1],
+          spiralZ?.[i - 1] ?? z,
+          b[0],
+          b[1],
+          spiralZ?.[i] ?? z,
+        );
       }
-      finish();
+      if (!spiralZ) finish();
     }
     if (!count) throw Error("No printable paths. The model may be too thin.");
   } else {

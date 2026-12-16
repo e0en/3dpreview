@@ -353,6 +353,7 @@ test(
                   settings: {
                     nozzle: 0.6,
                     layerHeight: 0.25,
+                    spiralVase: false,
                     infillPattern: "Grid",
                     infillDensity: 25,
                   },
@@ -376,6 +377,29 @@ test(
                 high,
                 first: layers[0],
                 middle: layers[5] - layers[4],
+                spiral:
+                  model.sliceSettings?.spiralVase &&
+                  (() => {
+                    const wall = chunks[0].subarray(layers[2] * stride);
+                    for (let i = 0; i < wall.length; i += stride) {
+                      if (
+                        wall[i + 5] <= wall[i + 2] ||
+                        wall[i + 12] !== wall[12]
+                      )
+                        return false;
+                      if (
+                        i &&
+                        [0, 1, 2].some(
+                          (k) => wall[i + k] !== wall[i - stride + k + 3],
+                        )
+                      )
+                        return false;
+                    }
+                    return (
+                      wall[2] === Math.fround(0.6) &&
+                      wall[wall.length - stride + 5] === 20
+                    );
+                  })(),
                 axes:
                   name.toLowerCase() === "cube.stl"
                     ? [0, 1].map((axis) => {
@@ -461,6 +485,7 @@ test(
     assert.deepEqual(cube.settings, {
       nozzle: 0.4,
       layerHeight: 0.2,
+      spiralVase: false,
       infillPattern: "Cubic",
       infillDensity: 15,
     });
@@ -527,6 +552,10 @@ test(
           );
           assert.equal(model.first, cube.first);
         }
+        const vase = await slice({ spiralVase: true });
+        assert.equal(vase.layers, 100);
+        assert.equal(vase.spiral, true);
+        assert.ok(vase.first > vase.middle);
         for (const infillDensity of [-1, 1.5, 101])
           assert.match((await slice({ infillDensity })).error, /infill/);
         assert.match(
@@ -604,6 +633,11 @@ test(
       infillPattern: "Gyroid",
     });
     assert.equal(gyroid.crossesCenter, false);
+    const invalidVase = await read("frame.stl", frameBytes, undefined, {
+      ...cube.settings,
+      spiralVase: true,
+    });
+    assert.match(invalidVase.error, /single continuous contour/);
     const step = readFileSync(
       "node_modules/occt-import-js/test/testfiles/cube-10x10mm/Cube 10x10.stp",
     );
@@ -635,6 +669,7 @@ test(
         assert.deepEqual(sliced.settings, {
           nozzle: 0.6,
           layerHeight: 0.25,
+          spiralVase: false,
           infillPattern: "Grid",
           infillDensity: 25,
         });

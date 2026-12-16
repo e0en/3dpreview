@@ -365,15 +365,20 @@ function SliceDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [nozzle, setNozzle] = useState(initial.nozzle);
   const [height, setHeight] = useState(initial.layerHeight.toFixed(2));
+  const [spiralVase, setSpiralVase] = useState(initial.spiralVase);
   const [pattern, setPattern] = useState(initial.infillPattern);
   const [density, setDensity] = useState(String(initial.infillDensity));
   const max = maxLayerHeight(nozzle);
   const settings = {
     nozzle,
     layerHeight: Number(height),
-
+    spiralVase,
     infillPattern: pattern,
-    infillDensity: density === "" ? NaN : Number(density),
+    infillDensity: spiralVase
+      ? initial.infillDensity
+      : density === ""
+        ? NaN
+        : Number(density),
   };
   const error = settingsError(settings);
   const densitySlider = Math.min(100, Math.max(0, Number(density)));
@@ -448,43 +453,64 @@ function SliceDialog({
           <output>0.05 mm</output>
           <output>{max.toFixed(2)} mm</output>
         </div>
-        <label className="row">
-          Infill pattern
-          <select
-            value={pattern}
-            disabled={densitySlider === 0 || densitySlider === 100}
-            onChange={(e) => setPattern(infillPatterns[e.target.selectedIndex])}
-          >
-            {infillPatterns.map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-        </label>
-        <label className="row">
-          Infill density (%)
-          <input
-            type="number"
-            min="0"
-            max="100"
-            step="1"
-            required
-            value={density}
-            onChange={(e) => setDensity(e.target.value)}
-          />
-        </label>
-        <input
-          type="range"
-          aria-label="Adjust infill density"
-          min="0"
-          max="100"
-          value={densitySlider}
-          style={{ backgroundSize: densitySlider + "% 100%" }}
-          onChange={(e) => setDensity(e.target.value)}
-        />
-        <div className="row">
-          <output>0%</output>
-          <output>100%</output>
-        </div>
+        <button
+          type="button"
+          role="switch"
+          className="row switch"
+          aria-checked={spiralVase}
+          onClick={() => setSpiralVase(!spiralVase)}
+        >
+          Spiral vase
+          <i />
+        </button>
+        {spiralVase ? (
+          <p>
+            Use one unpainted solid. Three base layers, one continuous wall, no
+            infill or top layers.
+          </p>
+        ) : (
+          <>
+            <label className="row">
+              Infill pattern
+              <select
+                value={pattern}
+                disabled={densitySlider === 0 || densitySlider === 100}
+                onChange={(e) =>
+                  setPattern(infillPatterns[e.target.selectedIndex])
+                }
+              >
+                {infillPatterns.map((name) => (
+                  <option key={name}>{name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="row">
+              Infill density (%)
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="1"
+                required
+                value={density}
+                onChange={(e) => setDensity(e.target.value)}
+              />
+            </label>
+            <input
+              type="range"
+              aria-label="Adjust infill density"
+              min="0"
+              max="100"
+              value={densitySlider}
+              style={{ backgroundSize: densitySlider + "% 100%" }}
+              onChange={(e) => setDensity(e.target.value)}
+            />
+            <div className="row">
+              <output>0%</output>
+              <output>100%</output>
+            </div>
+          </>
+        )}
         {error && <p role="alert">{error}</p>}
         <div className="row actions">
           <button
@@ -493,6 +519,7 @@ function SliceDialog({
             onClick={() => {
               setNozzle(defaults.nozzle);
               setPattern(defaults.infillPattern);
+              setSpiralVase(false);
               setDensity(String(defaults.infillDensity));
               setHeight(defaults.layerHeight.toFixed(2));
             }}
@@ -1166,6 +1193,7 @@ function App() {
                   <br />
                   {model.sliceSettings.nozzle} mm nozzle ·{" "}
                   {model.sliceSettings.layerHeight.toFixed(2)} mm layers
+                  {model.sliceSettings.spiralVase && " · Spiral vase"}
                 </>
               )}
             </p>
@@ -1592,8 +1620,8 @@ function App() {
               </p>
               <p>
                 Open STL, STEP, 3MF, G-code or BGCode up to 200 MiB. Use Slice
-                settings to adjust nozzle diameter, layer height and infill.
-                Select a tool to edit its filament.
+                settings to adjust nozzle diameter, layer height and infill, or
+                enable Spiral vase. Select a tool to edit its filament.
               </p>
             </>
           )}

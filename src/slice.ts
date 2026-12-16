@@ -1,4 +1,4 @@
-import init, { type CrossSection } from "manifold-3d";
+import init, { type CrossSection, type SimplePolygon } from "manifold-3d";
 import wasm from "manifold-3d/manifold.wasm?url";
 import { parse, type PrintPath } from "./path.ts";
 import { painted } from "./paint.ts";
@@ -6,13 +6,70 @@ import { solid, type Volume } from "./solid.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
 
 import { fill, infill } from "./infill.ts";
+
 const skins = 3;
+
+// Match adjacent contours by perimeter distance, starting near the previous
+// turn's endpoint. Blend the outlines while climbing one layer per turn.
+function spiralTurn(
+  previous: SimplePolygon,
+  current: SimplePolygon,
+  z: number,
+  height: number,
+  width: number,
+  tool: number,
+) {
+  const distance = (a: SimplePolygon[number], b: SimplePolygon[number]) =>
+    Math.hypot(a[0] - b[0], a[1] - b[1]);
+  let start = 0;
+  for (let i = 1; i < current.length; i++)
+    if (
+      distance(previous[0], current[i]) < distance(previous[0], current[start])
+    )
+      start = i;
+  const loop = current.slice(start).concat(current.slice(0, start));
+  const lengths = (points: SimplePolygon) => {
+    const arc = [0];
+    for (let i = 0; i < points.length; i++)
+      arc.push(arc[i] + distance(points[i], points[(i + 1) % points.length]));
+    return arc;
+  };
+  const before = lengths(previous),
+    after = lengths(loop);
+  const points: SimplePolygon = [previous[0]],
+    spiralZ = [z - height];
+  let j = 0;
+  for (let i = 1; i < loop.length; i++) {
+    const t = after[i] / after[loop.length];
+    const target = t * before[previous.length];
+    while (j + 1 < previous.length && before[j + 1] < target) j++;
+    const fraction = (target - before[j]) / (before[j + 1] - before[j]);
+    const a = previous[j],
+      b = previous[(j + 1) % previous.length];
+    const x = a[0] + fraction * (b[0] - a[0]),
+      y = a[1] + fraction * (b[1] - a[1]);
+    points.push([x + t * (loop[i][0] - x), y + t * (loop[i][1] - y)]);
+    spiralZ.push(z - height * (1 - t));
+  }
+  points.push(loop[0]);
+  spiralZ.push(z);
+  return {
+    loop,
+    path: { points, spiralZ, z, height, width, tool, closed: false },
+  };
+}
 
 function* paths(
   volumes: Volume[],
   min: number[],
   max: number[],
-  { nozzle, layerHeight, infillPattern, infillDensity }: SliceSettings,
+  {
+    nozzle,
+    layerHeight,
+    spiralVase,
+    infillPattern,
+    infillDensity,
+  }: SliceSettings,
   progress?: (message: string) => void,
 ): Generator<PrintPath> {
   const width = nozzle * 1.125;
@@ -23,6 +80,14 @@ function* paths(
   )
     throw Error("Expected a solid up to 2 m per axis.");
   const count = Math.ceil(size[2] / layerHeight - 1e-5) || 1;
+  if (
+    spiralVase &&
+    (volumes.length !== 1 || volumes[0].paint || count <= skins)
+  )
+    throw Error(
+      "Spiral vase requires one unpainted solid taller than three layers.",
+    );
+  let previous: SimplePolygon | undefined;
   const stacks = volumes.map((v) => ({ ...v, sections: [] as CrossSection[] }));
   for (let i = 0; i < count; i++) {
     if (i % 10 === 0) progress?.(`Slicing layer ${i + 1} of ${count}…`);
@@ -30,27 +95,58 @@ function* paths(
     const height = z - i * layerHeight;
     for (const { body, sections, tool, paint } of stacks) {
       // Keep three neighbours on each side to find exposed top and bottom skins.
-      for (let j = sections.length; j <= Math.min(i + skins, count - 1); j++) {
+      for (
+        let j = sections.length;
+        j <= (spiralVase ? i : Math.min(i + skins, count - 1));
+        j++
+      ) {
         const mid =
           (j * layerHeight + Math.min(size[2], (j + 1) * layerHeight)) / 2;
         sections.push(body.slice(min[2] + mid));
       }
       const section = sections[i];
-      for (const inset of [0.5, 1.5]) {
+      const perimeters = spiralVase ? 1 : 2;
+      for (let inset = 0.5; inset < perimeters; inset++) {
         const wall = section.offset(-width * inset, "Miter");
         const simple = wall.simplify(0.01);
-        for (const points of simple.toPolygons())
-          yield* painted(
-            { points, z, height, width, closed: true, tool },
-            paint,
-            min[2],
-          );
+        const loops = simple.toPolygons();
         simple.delete();
         wall.delete();
+        if (spiralVase) {
+          if (loops.length !== 1)
+            throw Error(
+              "Spiral vase needs a single continuous contour on every layer. Check for holes, separate parts or thin walls.",
+            );
+          const loop = loops[0];
+          if (i >= skins) {
+            const turn = spiralTurn(previous!, loop, z, height, width, tool);
+            previous = turn.loop;
+            yield turn.path;
+          } else {
+            previous = loop;
+            yield { points: loop, z, height, width, closed: true, tool };
+          }
+        } else {
+          for (const points of loops)
+            yield* painted(
+              { points, z, height, width, closed: true, tool },
+              paint,
+              min[2],
+            );
+        }
       }
-      const inside = section.offset(-2 * width, "Miter");
+      if (spiralVase && i >= skins) {
+        section.delete();
+        continue;
+      }
+      const inside = section.offset(-perimeters * width, "Miter");
       let dense = inside;
-      if (infillDensity < 100 && i >= skins && i + skins < count) {
+      if (
+        !spiralVase &&
+        infillDensity < 100 &&
+        i >= skins &&
+        i + skins < count
+      ) {
         let core = inside;
         for (let j = i - skins; j <= i + skins; j++) {
           if (j === i) continue;
@@ -79,7 +175,8 @@ function* paths(
         );
       if (dense !== inside) dense.delete();
       inside.delete();
-      if (i >= skins) sections[i - skins].delete();
+      if (spiralVase) section.delete();
+      else if (i >= skins) sections[i - skins].delete();
     }
   }
 }
