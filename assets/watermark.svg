@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 40 40" fill="white">
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="-2 -2 44 44" fill="white">
   <mask id="cutout">
     <rect width="40" height="40" fill="white"/>
     <circle cx="28.5" cy="26.5" r="10.5" fill="black"/>
+    <path d="m33 31 4 4" stroke="black" stroke-linecap="round" stroke-width="9"/>
   </mask>
   <g mask="url(#cutout)">
     <path d="M2 11 20 2l18 9-18 9Z"/>
