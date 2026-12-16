@@ -14,6 +14,65 @@ import { stride, type Model } from "./path";
 // Seven camera and framing vectors, five studio directions and two inclusion profiles.
 const header = 28 + 5 * 4 + 2 * 8;
 const uniformFloats = header + 32 * 8 + 8;
+
+async function watermarkIcon(size: number) {
+  const icon = new Image();
+  icon.src = "/icon.svg";
+  await icon.decode();
+  const stamp = document.createElement("canvas");
+  stamp.width = stamp.height = size;
+  const ctx = stamp.getContext("2d")!;
+  ctx.drawImage(icon, 0, 0, size, size);
+  const pixels = ctx.getImageData(0, 0, size, size);
+  const { data } = pixels;
+  // The orange layers and white lens have high red values. Keep the
+  // magnifier dark and preserve the original antialiased edges.
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = data[i + 1] = data[i + 2] = (data[i] - 34) * (255 / 206);
+  }
+  ctx.putImageData(pixels, 0, 0);
+  return stamp;
+}
+
+async function exportPng(canvas: HTMLCanvasElement) {
+  const { width, height } = canvas;
+  const image = document.createElement("canvas");
+  image.width = width;
+  image.height = height;
+  const ctx = image.getContext("2d");
+  if (!ctx) throw Error("Canvas unavailable.");
+  ctx.drawImage(canvas, 0, 0);
+
+  const label = "Rendered with 3D Print Preview";
+  const size = Math.min(
+    Math.max(13, Math.round(Math.min(width, height) / 56)),
+    width / 23,
+    height / 6,
+  );
+  ctx.font = `600 ${size}px system-ui, sans-serif`;
+  const icon = await watermarkIcon(Math.max(1, Math.round(1.55 * size)));
+  const textOffset = size + icon.width;
+  const w = textOffset + ctx.measureText(label).width + 0.8 * size;
+  const h = 2.25 * size;
+  const x = width - w - size,
+    y = height - h - size;
+  ctx.fillStyle = "rgba(15, 17, 22, 0.70)";
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, size * 0.4);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.textBaseline = "middle";
+  ctx.drawImage(
+    icon,
+    Math.round(x + size * 0.5),
+    Math.round(y + (h - icon.height) / 2),
+  );
+  ctx.fillText(label, x + textOffset, y + h / 2);
+  return new Promise<Blob>((resolve, reject) =>
+    image.toBlob((b) => (b ? resolve(b) : reject(Error("Export failed.")))),
+  );
+}
+
 export async function renderer(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
@@ -721,12 +780,7 @@ export async function renderer(
         (error) => onError("WebGPU submission failed. " + String(error)),
       );
     }
-    if (exporting)
-      return new Promise<Blob>((resolve, reject) =>
-        canvas.toBlob((b) =>
-          b ? resolve(b) : reject(Error("Export failed.")),
-        ),
-      );
+    if (exporting) return exportPng(canvas);
   }
   return { load, draw, destroy: () => device.destroy() };
 }

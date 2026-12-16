@@ -10,7 +10,7 @@ import {
   projectSettings,
   prusaSettings,
 } from "./palette.ts";
-import { limit } from "./path.ts";
+import { limit, type Model } from "./path.ts";
 
 const maxFaces = 2_000_000;
 const tooLarge = "Model exceeds 2 million triangles.";
@@ -117,7 +117,7 @@ function mesh(
   vertices: ArrayLike<number>,
   faces?: number[],
   transform?: Matrix4,
-) {
+): { body: Manifold; repair?: Model["repair"] } {
   const count = faces ? faces.length / 3 : vertices.length / 9;
   if (!count || !Number.isInteger(count)) throw Error(invalid);
   if (count > maxFaces) throw Error(tooLarge);
@@ -136,7 +136,7 @@ function mesh(
   const data = new api.Mesh({ numProp: 3, vertProperties, triVerts });
   const merged = data.merge();
   try {
-    return new api.Manifold(merged);
+    return { body: new api.Manifold(merged) };
   } catch (error) {
     if (
       !faces &&
@@ -144,16 +144,19 @@ function mesh(
       error.code === "NotManifold"
     ) {
       repairWinding(merged);
-      return new api.Manifold(merged);
+      return { body: new api.Manifold(merged), repair: "winding" };
     }
     const patched =
       transform &&
       count % 2 === 1 &&
       patchSliver(vertProperties, triVerts, transform);
     if (patched)
-      return new api.Manifold(
-        new api.Mesh({ numProp: 3, vertProperties, triVerts: patched }),
-      );
+      return {
+        body: new api.Manifold(
+          new api.Mesh({ numProp: 3, vertProperties, triVerts: patched }),
+        ),
+        repair: "gap",
+      };
     throw Error(invalid);
   }
 }
@@ -348,6 +351,7 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
     });
     parser.write(new TextDecoder().decode(data)).close();
   }
+  let repair: Model["repair"];
   let instances = 0,
     expanded = 0;
   const groups = new Map<number, { solids: Manifold[]; surfaces: Surface[] }>();
@@ -384,11 +388,9 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
         start === 0 && end === faces.length / 3
           ? faces
           : faces.slice(start * 3, end * 3);
-      group.solids.push(
-        mesh(api, vertices, indices, matrix).transform(
-          matrix.toArray() as Mat4,
-        ),
-      );
+      const partMesh = mesh(api, vertices, indices, matrix);
+      repair ??= partMesh.repair;
+      group.solids.push(partMesh.body.transform(matrix.toArray() as Mat4));
       group.surfaces.push({
         vertices,
         faces: indices,
@@ -425,7 +427,7 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
       paint: surfacePaint(surfaces, tool),
     });
   }
-  return { palette, volumes };
+  return { palette, volumes, repair };
 }
 
 export async function solid(
@@ -433,11 +435,15 @@ export async function solid(
   bytes: Uint8Array,
   name: string,
 ) {
-  const single = (body: Manifold) => ({
+  const single = (body: Manifold, repair?: Model["repair"]) => ({
+    repair,
     palette: new Palette(),
     volumes: [{ body, tool: 0 }],
   });
-  if (/\.stl$/i.test(name)) return single(stl(api, bytes));
+  if (/\.stl$/i.test(name)) {
+    const { body, repair } = stl(api, bytes);
+    return single(body, repair);
+  }
   if (/\.3mf$/i.test(name)) return threeMF(api, bytes);
   const { default: init } = await import("occt-import-js");
   const occt = await init({ locateFile: () => occtUrl });
@@ -455,8 +461,8 @@ export async function solid(
     throw Error(tooLarge);
   return single(
     api.Manifold.union(
-      result.meshes.map((m) =>
-        mesh(api, m.attributes.position.array, m.index.array),
+      result.meshes.map(
+        (m) => mesh(api, m.attributes.position.array, m.index.array).body,
       ),
     ),
   );

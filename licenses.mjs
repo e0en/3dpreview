@@ -39,6 +39,8 @@ licenses.push(readFileSync("assets/OCCT_LGPL_EXCEPTION.txt", "utf8"));
 licenses.unshift(`3D Print Preview uses Open CASCADE Technology 7.6.1 and occt-import-js 0.0.23
 for STEP import. Corresponding sources and build instructions: /source/
 
+Twist Vase: generated procedurally by this app (src/demo.ts).
+
 3DBenchy by CreativeTools, designed by Daniel Norée (CC0 1.0).
 Simplified and converted to 3MF for preview. Use the original STL for benchmarking.
 https://www.3dbenchy.com/license/
@@ -47,6 +49,11 @@ https://creativecommons.org/publicdomain/zero/1.0/
 Benchy · INDX 8T: independently painted from the CC0 STL and sliced locally
 with PrusaSlicer 2.9.8 for the CORE One INDX. Preview only.
 
-Gridfinity Bin: original model by the project author. Preview only.`);
+Color scheme inspired by Prusa Research’s INDX demonstration.
+
+Gridfinity Bin: original model by the project author, based on Zack Freedman’s
+Gridfinity system. Preview only.
+
+This independent project is not affiliated with or endorsed by Prusa Research or Printables.`);
 copyFileSync("LICENSE", "public/agpl.txt");
 writeFileSync("public/licenses.txt", licenses.join("\n\n"));

@@ -135,6 +135,10 @@ test(
             ),
           true,
         );
+        await dialog.getByText(/AI coding tools/).waitFor();
+        await dialog.getByText(/not affiliated with or endorsed by/).waitFor();
+        await dialog.getByText("Demo credits").click();
+        await dialog.getByText(/Zack Freedman/).waitFor();
         await dialog.getByText("Open source").waitFor();
         assert.equal(
           await dialog
@@ -290,6 +294,7 @@ test(
                 prompted,
                 layers: layers.length,
                 settings: model.sliceSettings,
+                repair: model.repair,
                 width: chunks[0][(layers[0] - 1) * stride + 6],
                 height: chunks[0][(layers[0] - 1) * stride + 7],
                 tools: model.tools,
@@ -353,6 +358,7 @@ test(
     const bytes = readFileSync("test/cube.stl");
     const cube = await read("cube.STL", bytes);
     assert.equal(cube.layers, 100);
+    assert.equal(cube.repair, undefined);
     assert.deepEqual(
       cube.high.map((v, i) => v - cube.low[i]),
       [20, 20, 20],
@@ -373,6 +379,7 @@ test(
           b.set(temp);
         }
         const repaired = await read("reversed.stl", reversed);
+        assert.equal(repaired.repair, "winding");
         assert.equal(repaired.layers, cube.layers);
         assert.deepEqual(repaired.low, cube.low);
         assert.deepEqual(repaired.high, cube.high);
@@ -509,7 +516,9 @@ test(
       <triangle v1="2" v2="0" v3="3"/><triangle v1="3" v2="5" v3="2"/>
     </triangles></mesh></object></resources><build><item objectid="1"/></build></model>`),
       });
-    assert.ok((await read("sliver.3mf", clipped(0.1))).finite);
+    const patched = await read("sliver.3mf", clipped(0.1));
+    assert.ok(patched.finite);
+    assert.equal(patched.repair, "gap");
     assert.match((await read("open.3mf", clipped(1))).error, /mesh/);
     const paint = tetra.replace(
       'v3="3"',

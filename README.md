@@ -8,7 +8,9 @@ Preview FDM prints in your browser. Files stay on your device.
 
 - Slice STL, STEP, and 3MF models with your choice of nozzle size and layer height.
 - Inspect G-code and BGCode layer by layer, including MMU and toolchanger prints.
-- Adjust filament colors, finishes, and lighting, then save a PNG.
+- Adjust filament colors, finishes, and lighting, then save a watermarked PNG.
+
+Label shared images as renders. Do not present them as photos of physical prints.
 
 ## Limitations
 
@@ -29,7 +31,16 @@ The build writes to `dist/`. Run `npm run preview` to open a local preview.
 
 ## Development note
 
-AI coding tools were used extensively during development. The implementation was reviewed and tested by the author.
+AI coding tools were used extensively during development. The author is responsible for the implementation and maintenance of this project.
+
+This independent project is not affiliated with or endorsed by Prusa Research or Printables.
+
+## Demo credits
+
+- Twist Vase is generated in the app.
+- 3DBenchy was designed by Daniel Norée at CreativeTools (CC0). The single-color demo is simplified.
+- Benchy · INDX 8T was painted and sliced independently. Its colors were inspired by Prusa Research’s INDX demo.
+- Gridfinity Bin was modeled by the project author using Zack Freedman’s Gridfinity system.
 
 ## License
 

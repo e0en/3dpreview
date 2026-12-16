@@ -125,12 +125,13 @@ export async function sliceModel(
 ) {
   const api = await init({ locateFile: () => wasm });
   api.setup();
-  const { volumes, palette } = await solid(api, bytes, name);
+  const { volumes, palette, repair } = await solid(api, bytes, name);
   const bounds = volumes.map((v) => v.body.boundingBox());
   const min = [0, 1, 2].map((i) => Math.min(...bounds.map((b) => b.min[i])));
   const max = [0, 1, 2].map((i) => Math.max(...bounds.map((b) => b.max[i])));
   const model = parse(paths(volumes, min, max, settings, progress), palette);
   model.sliceSettings = settings;
+  model.repair = repair;
   // The source bounds include the wall thickness and exclude the seam lift.
   model.low = [min[0], min[1], 0];
   model.high = [max[0], max[1], max[2] - min[2]];

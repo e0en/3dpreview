@@ -257,6 +257,9 @@ function ThemePicker() {
   );
 }
 
+const renderWarning =
+  "Label shared images as renders. Do not present them as photos of physical prints.";
+
 function About() {
   const dialog = useRef<HTMLDialogElement>(null);
   const [firstVisit, setFirstVisit] = useState(
@@ -301,6 +304,9 @@ function About() {
             <ShieldCheck />
             Files stay on your device.
           </div>
+          <p className="render-note">
+            <strong>Sharing renders</strong> {renderWarning}
+          </p>
           <h3>Preview limits</h3>
           <ul>
             <li>Colors and finishes are approximate.</li>
@@ -311,9 +317,32 @@ function About() {
           </ul>
           <h3>Development note</h3>
           <p>
-            AI coding tools were used extensively during development. The
-            implementation was reviewed and tested by the author.
+            AI coding tools were used extensively during development. The author
+            is responsible for the implementation and maintenance of this
+            project.
           </p>
+          <p>
+            This independent project is not affiliated with or endorsed by Prusa
+            Research or Printables.
+          </p>
+          <details className="credits">
+            <summary>Demo credits</summary>
+            <ul>
+              <li>Twist Vase is generated in the app.</li>
+              <li>
+                3DBenchy was designed by Daniel Norée at CreativeTools (CC0).
+                The single-color demo is simplified.
+              </li>
+              <li>
+                Benchy · INDX 8T was painted and sliced independently. Its
+                colors were inspired by Prusa Research’s INDX demo.
+              </li>
+              <li>
+                Gridfinity Bin was modeled by the project author using Zack
+                Freedman’s Gridfinity system.
+              </li>
+            </ul>
+          </details>
           <h3>Open source</h3>
           <p>
             AGPL v3 or later. Built with Manifold, Open CASCADE and React. Oak
@@ -829,7 +858,8 @@ function App() {
         <button
           className="primary"
           aria-label="Save PNG"
-          title="Save PNG"
+          title={`Save watermarked PNG. ${renderWarning}`}
+          aria-description={renderWarning}
           disabled={!model}
           onClick={output}
         >
@@ -908,6 +938,17 @@ function App() {
                   {model.sliceSettings.layerHeight.toFixed(2)} mm layers
                 </>
               )}
+            </p>
+          )}
+          {model?.repair && (
+            <p role="status" className="repair">
+              <strong>
+                {model.repair === "winding"
+                  ? "Auto-fixed face orientation"
+                  : "Auto-closed a small mesh gap"}
+              </strong>
+              <br />
+              Preview only. Original file unchanged.
             </p>
           )}
           {file && <button onClick={() => load()}>Back to demo</button>}

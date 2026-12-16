@@ -1224,6 +1224,26 @@ footer svg {
 .about-dialog li + li {
   margin-top: 4px;
 }
+.about-dialog .render-note {
+  margin-top: 14px;
+  padding-left: 10px;
+  border-left: 3px solid var(--accent);
+}
+.about-dialog .render-note strong {
+  display: block;
+  color: var(--ink);
+}
+.credits summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+  margin-top: 14px;
+}
+.caption .repair {
+  color: var(--ink);
+  border-top: 1px solid var(--line);
+  padding-top: 5px;
+}
 .about-dialog .intro {
   margin-top: 16px;
   color: inherit;
