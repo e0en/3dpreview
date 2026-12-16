@@ -16,6 +16,16 @@ import {
 } from "./palette.ts";
 
 export const limit = 200 * 1024 ** 2;
+const pathLimit = 1024 ** 3;
+
+export function checkFileSize(name: string, size: number) {
+  if (size <= limit) return;
+  if (!/\.b?gcode$/i.test(name)) throw Error("File exceeds the 200 MiB limit.");
+  if (size > pathLimit) throw Error("File exceeds the 1 GiB limit.");
+}
+
+export type ReportMemory = (workingBytes: number, segments?: number) => void;
+
 export const stride = 15;
 export const chunkSize = 65536;
 export type Model = {
@@ -36,6 +46,7 @@ export async function read(
   progress?: (message: string) => void,
   settings: SliceSettings | (() => Promise<SliceSettings>) = defaults,
   mtl = "",
+  report?: ReportMemory,
 ) {
   async function slice() {
     const options =
@@ -44,9 +55,12 @@ export async function read(
     if (error) throw Error(error);
     progress?.("Preparing model…");
     const { sliceModel } = await import("./slice.ts");
-    return { model: await sliceModel(bytes, name, options, progress, mtl) };
+    return {
+      model: await sliceModel(bytes, name, options, progress, mtl, report),
+    };
   }
   if (/\.(stl|obj|step|stp)$/i.test(name)) return slice();
+  let sourceBytes = bytes.byteLength;
   let palette = new Palette();
   if (name.toLowerCase().endsWith(".3mf")) {
     const plates: string[] = [];
@@ -65,25 +79,36 @@ export async function read(
       filter: (f) => {
         if (f.name !== path && !settings.includes(f.name)) return false;
         total += f.originalSize;
-        if (total > limit || (f.name !== path && f.originalSize > 2 ** 22))
+        if (total > pathLimit || (f.name !== path && f.originalSize > 2 ** 22))
           throw Error("Plate is too large.");
         return true;
       },
     });
     palette = projectPalette(files, path);
     bytes = files[path];
+    sourceBytes += bytes.byteLength;
     name = path;
   }
   if (/\.bgcode$/i.test(name)) {
+    report?.(sourceBytes + 2 * bytes.byteLength);
     const { gcode, settings } = await openBgcode(bytes, {
       metadata: true,
-      maxOutputBytes: limit,
+      maxOutputBytes: pathLimit,
+    }).catch((error) => {
+      if (
+        error.code === "E_BGCODE_BOMB" &&
+        /output exceeds|exceeds the output limit/.test(error.message)
+      )
+        throw Error("Decoded G-code exceeds 1 GiB.");
+      throw error;
     });
+    sourceBytes += gcode.byteLength;
     bytes = gcode;
     palette.set(settings.filament_colour);
     palette.set(settings.extruder_colour, true);
   }
-  return { model: parse(bytes, palette) };
+  report?.(sourceBytes);
+  return { model: parse(bytes, palette, report, sourceBytes) };
 }
 
 export type PrintPath = {
@@ -140,6 +165,8 @@ function* roundedWall(points: Station[]) {
 export function parse(
   input: Uint8Array | Iterable<PrintPath>,
   palette = new Palette(),
+  report?: ReportMemory,
+  sourceBytes = 0,
 ): Model {
   const chunks: Float32Array[] = [],
     layers: number[] = [],
@@ -173,6 +200,13 @@ export function parse(
   let ox = 0,
     oy = 0,
     oz = 0;
+  function reportPaths(segments: number) {
+    // GPU upload temporarily doubles the storage for the path buffers.
+    report?.(
+      sourceBytes + 2 * segments * stride * Float32Array.BYTES_PER_ELEMENT,
+      segments,
+    );
+  }
   function segment(
     a: number,
     b: number,
@@ -186,14 +220,14 @@ export function parse(
     endH = h,
   ) {
     if (Math.hypot(u - a, v - b) < 0.0001) return;
-    if (count >= 4000000)
-      throw Error("Over 4 million path segments. Try a smaller print.");
+
     if (!count || next || (!marker && d > level + 0.5 * h)) {
       layers.push(count);
       level = d;
       next = false;
     }
     if (count % chunkSize === 0) {
+      reportPaths(count);
       buffer = new Float32Array(chunkSize * stride);
       chunks.push(buffer);
     }
@@ -276,8 +310,7 @@ export function parse(
     const len = Math.hypot(u - a, v - b);
     if (len < 0.0001) return;
     if (!wall.length) wall.push({ x: a, y: b, z: c, w, h, s: 0 });
-    if (wall.length + count > 4000000)
-      throw Error("Over 4 million path segments. Try a smaller print.");
+    if (wall.length % chunkSize === 0) reportPaths(count + wall.length);
     wall.push({ x: u, y: v, z: d, w, h, s: wall.at(-1)!.s + len });
   }
   function finish() {
@@ -505,6 +538,7 @@ export function parse(
   finish();
   if (!count)
     throw Error("No extrusion paths found. Choose a sliced G-code file.");
+  reportPaths(count);
   if (count % chunkSize)
     chunks[chunks.length - 1] = buffer.slice(0, (count % chunkSize) * stride);
   return {

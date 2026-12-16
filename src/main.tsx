@@ -52,7 +52,14 @@ import {
   standardSizes,
 } from "./turntable";
 import { renderer } from "./gpu";
-import type { Model } from "./path";
+import { stride, type Model } from "./path";
+import { memoryWarning } from "./memory";
+import {
+  hasPreview,
+  restorePreview,
+  savePreview,
+  type Preview,
+} from "./previewCache";
 import { demos, type Demo } from "./demo";
 import {
   names,
@@ -416,13 +423,20 @@ function AppSettings() {
             <ShieldCheck />
             {t("Files stay on your device.")}
           </div>
+          <p>
+            {t(
+              "This browser keeps your last file preview. You can reopen or delete it from the demo screen.",
+            )}
+          </p>
           <p className="render-note">{t(renderWarning)}</p>
           <h3>{t("Limitations")}</h3>
           <ul>
             <li>{t("ColorMix is not supported.")}</li>
             <li>{t("No printability checks or G-code export.")}</li>
             <li>
-              {t("Requires WebGPU. Files up to 200 MiB, memory permitting.")}
+              {t(
+                "Requires WebGPU. G-code and BGCode up to 1 GiB, other files up to 200 MiB.",
+              )}
             </li>
           </ul>
           <p>{t("Not affiliated with Prusa Research or Printables.")}</p>
@@ -699,8 +713,18 @@ function App() {
   const canvas = useRef<HTMLCanvasElement>(null),
     input = useRef<HTMLInputElement>(null);
   const gpu = useRef<Awaited<ReturnType<typeof renderer>> | null>(null);
+  const [previous, setPrevious] = useState<{
+    model: Model;
+    name: string;
+    plate: string;
+    view: View;
+    slot: number;
+  }>();
+  const [canReopen, setCanReopen] = useState(false);
+  const restoring = useRef<Promise<Preview | undefined> | null>(null);
+  const [saving, setSaving] = useState<Model>();
   const [model, setModel] = useState<Model>(),
-    [file, setFile] = useState<File>(),
+    [file, setFile] = useState<string>(),
     [plates, setPlates] = useState<string[]>([]),
     [plate, setPlate] = useState("");
   const [state, set] = useState<View>(() => ({
@@ -789,6 +813,14 @@ function App() {
         updateExportSize(c);
     });
     resize.observe(canvas.current!);
+    const cached =
+      linkedDemo || sharedLaunch || saved("lastView") === "demo"
+        ? null
+        : restorePreview().catch(() => undefined);
+    if (!cached)
+      hasPreview()
+        .then(setCanReopen)
+        .catch(() => {});
     const incoming = sharedLaunch ? claimShare().catch(() => null) : null;
     renderer(canvas.current!, (reason) => {
       recording.current?.abort();
@@ -796,9 +828,10 @@ function App() {
       fail(reason);
     })
       .then(async (r) => {
-        const shared = await incoming;
+        const [shared, preview] = await Promise.all([incoming, cached]);
         if (disposed) return r.destroy();
         gpu.current = r;
+        if (preview) return displaySaved(preview);
         if (sharedLaunch && !shared) {
           load();
           notify("Could not open the share. Share one file or use Open file.");
@@ -827,7 +860,13 @@ function App() {
     }
   }, [message]);
   const worker = useRef<Worker | null>(null);
+  function warnLarge() {
+    notify(
+      "This print may use a lot of memory. Your browser may slow down or close the tab.",
+    );
+  }
   function stopLoad() {
+    restoring.current = null;
     worker.current?.terminate();
     worker.current = null;
     setSliceFile(undefined);
@@ -856,6 +895,7 @@ function App() {
       if (!model && !worker.current) load();
       return notify("Open STL, OBJ, STEP, 3MF, G-code or BGCode.");
     }
+    restoring.current = null;
     worker.current?.terminate();
     setSliceFile(undefined);
     setProgress("Reading paths…");
@@ -879,11 +919,13 @@ function App() {
         model: Model;
         progress?: string;
         needsSettings?: boolean;
+        warning?: boolean;
         error?: string;
         plates?: string[];
       };
     }) => {
       if (job !== worker.current) return;
+      if (data.warning) return warnLarge();
       if (data.needsSettings && source) return setSliceFile(source.name);
       if (data.progress) return setProgress(data.progress);
       stopLoad();
@@ -893,40 +935,7 @@ function App() {
         setPlates(data.plates);
         return;
       }
-      const m = data.model;
-      gpu.current!.load(m);
-      if (source && m.sliceSettings) setOptions(m.sliceSettings);
-      select(0);
-      setModel(m);
-      setFile(source);
-      if (!source) {
-        setDemo(example);
-        remember("demo", example.id);
-        if (example.id !== demo.id) {
-          const url = new URL(location.href);
-          url.searchParams.set("demo", example.id);
-          history.replaceState(null, "", url);
-        }
-      }
-      setPlate(path ?? "");
-      set((s) => ({
-        ...s,
-        cam: initialCamera(source ? undefined : example),
-        bg: source ? s.bg : demoBackground(example),
-        hidden: 0,
-        banana: false,
-        layer: m.layers.length,
-        materials: m.tools.map((t, i) => {
-          if (!source) {
-            if (m.tools.length === 1) return first(example);
-            const custom = demoMaterials.current.get(t);
-            if (custom) return custom;
-            if (example.id === "benchy-indx-8t") return benchyMaterials[t];
-          }
-          return material(0, m.colors[t] || swatches[i % swatches.length]);
-        }),
-      }));
-      expand(false);
+      showModel(data.model, source?.name, path, example);
     };
     job.postMessage({
       file: source,
@@ -935,6 +944,114 @@ function App() {
       plate: path,
       settings: source ? null : defaults,
     });
+  }
+  function displaySaved(preview: Preview) {
+    const bytes = preview.model.chunks.reduce((n, c) => n + c.byteLength, 0);
+    memoryWarning(warnLarge)(
+      2 * bytes,
+      bytes / (stride * Float32Array.BYTES_PER_ELEMENT),
+    );
+    loading(false);
+    setCanReopen(true);
+    showModel(preview.model, preview.name, preview.plate, demo, true);
+  }
+  function returnToFile() {
+    if (!previous) return;
+    spin(false);
+    notify("");
+    setPlates([]);
+    showModel(previous.model, previous.name, previous.plate, demo, true);
+    set(previous.view);
+    select(previous.slot);
+  }
+  async function reopen() {
+    spin(false);
+    loading(true);
+    setProgress("Restoring preview…");
+    notify("");
+    setPlates([]);
+    const request = restorePreview();
+    restoring.current = request;
+    const preview = await request.catch(() => undefined);
+    if (restoring.current !== request) return;
+    restoring.current = null;
+    if (preview) return displaySaved(preview);
+    loading(false);
+    setCanReopen(false);
+    notify("Could not restore the preview. Open the file again.");
+  }
+  function showModel(
+    m: Model,
+    source: string | undefined,
+    path: string | undefined,
+    example: Demo,
+    restored = false,
+  ) {
+    // The renderer releases its CPU buffers after upload.
+    const chunks = m.chunks;
+    try {
+      gpu.current!.load(m, !source);
+    } catch {
+      if (restored) {
+        load();
+        return;
+      }
+      fail("Cannot process the file. Try a smaller print.");
+      return;
+    }
+    if (source) setPrevious(undefined);
+    else if (file && model)
+      setPrevious({ model, name: file, plate, view: latest.current, slot });
+    if (source && !restored) {
+      setSaving(m);
+      savePreview({ name: source, plate: path ?? "", model: { ...m, chunks } })
+        .then(() => setCanReopen(true))
+        .catch(() =>
+          notify("Could not save this preview. Check browser storage."),
+        )
+        .finally(() =>
+          setSaving((current) => (current === m ? undefined : current)),
+        );
+    }
+    remember("lastView", source ? "file" : "demo");
+    if (source && new URLSearchParams(location.search).has("demo")) {
+      const url = new URL(location.href);
+      url.searchParams.delete("demo");
+      history.replaceState(null, "", url);
+    }
+    pending.current = undefined;
+    if (source && m.sliceSettings) setOptions(m.sliceSettings);
+    select(0);
+    setModel(m);
+    setFile(source);
+    if (!source) {
+      setDemo(example);
+      remember("demo", example.id);
+      if (example.id !== demo.id) {
+        const url = new URL(location.href);
+        url.searchParams.set("demo", example.id);
+        history.replaceState(null, "", url);
+      }
+    }
+    setPlate(path ?? "");
+    set((s) => ({
+      ...s,
+      cam: initialCamera(source ? undefined : example),
+      bg: source ? s.bg : demoBackground(example),
+      hidden: 0,
+      banana: false,
+      layer: m.layers.length,
+      materials: m.tools.map((t, i) => {
+        if (!source) {
+          if (m.tools.length === 1) return first(example);
+          const custom = demoMaterials.current.get(t);
+          if (custom) return custom;
+          if (example.id === "benchy-indx-8t") return benchyMaterials[t];
+        }
+        return material(0, m.colors[t] || swatches[i % swatches.length]);
+      }),
+    }));
+    expand(false);
   }
   const pending = useRef<File | undefined>(undefined);
   function change(patch: Partial<View>) {
@@ -1023,7 +1140,7 @@ function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
-  const basename = file?.name.replace(/\.[^.]+$/, "") || demo.id;
+  const basename = file?.replace(/\.[^.]+$/, "") || demo.id;
   const buildLayers = timelapse && state.layer > 1;
   const canExport = png || turntable || buildLayers;
   function openExport(type: "png" | "video") {
@@ -1391,7 +1508,7 @@ function App() {
           <div>
             <Box />
             {file ? (
-              file.name
+              file
             ) : (
               <>
                 <label className="demo-picker">
@@ -1451,6 +1568,7 @@ function App() {
               )}
             </p>
           )}
+          {saving && saving === model && <p>{t("Saving preview…")}</p>}
           {!file && (
             <details className="credits" key={demo.id}>
               <summary>{t("Credits")}</summary>
@@ -1470,21 +1588,47 @@ function App() {
               {t("Preview only. Original file unchanged.")}
             </p>
           )}
-          {file && (
-            <button
-              onClick={() => {
-                if (
-                  window.confirm(
-                    t(
-                      "Close the current preview and return to the demo? Your original file will stay unchanged.",
-                    ),
-                  )
-                )
-                  load();
-              }}
-            >
-              {t("Back to demo")}
-            </button>
+          {file ? (
+            <button onClick={() => load()}>{t("Back to demo")}</button>
+          ) : (
+            (previous || canReopen) &&
+            model && (
+              <>
+                <button
+                  disabled={busy || (!previous && !!saving) || !!exportType}
+                  onClick={previous ? returnToFile : reopen}
+                >
+                  {t(previous ? "Return to file" : "Reopen last file")}
+                </button>
+                {canReopen && (
+                  <button
+                    disabled={busy || !!saving}
+                    onClick={async () => {
+                      if (
+                        !window.confirm(
+                          t(
+                            "Delete the saved preview? Your original file will stay unchanged.",
+                          ),
+                        )
+                      )
+                        return;
+                      gpu.current!.discardFile();
+                      setPrevious(undefined);
+                      try {
+                        await savePreview(undefined);
+                        setCanReopen(false);
+                      } catch {
+                        notify(
+                          "Could not clear the saved preview. Check browser storage.",
+                        );
+                      }
+                    }}
+                  >
+                    {t("Delete saved preview")}
+                  </button>
+                )}
+              </>
+            )
           )}
         </div>
         <div className="tools">
@@ -1565,7 +1709,7 @@ function App() {
           )
         )}
         {message && (
-          <div role="status" className="status">
+          <div role="status" className={busy ? "status notice" : "status"}>
             {t(message)}
             <button onClick={() => notify("")}>
               <X />
@@ -1901,7 +2045,7 @@ function App() {
               </p>
               <p>
                 {t(
-                  "Open STL, OBJ, STEP, 3MF, G-code or BGCode up to 200 MiB. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.",
+                  "Open STL, OBJ, STEP, 3MF, G-code or BGCode. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.",
                 )}
               </p>
             </>

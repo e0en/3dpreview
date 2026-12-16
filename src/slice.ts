@@ -1,6 +1,6 @@
 import init, { type CrossSection, type SimplePolygon } from "manifold-3d";
 import wasm from "manifold-3d/manifold.wasm?url";
-import { parse, type PrintPath } from "./path.ts";
+import { parse, type PrintPath, type ReportMemory } from "./path.ts";
 import { painted } from "./paint.ts";
 import { solid, type Volume } from "./solid.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
@@ -187,7 +187,11 @@ export async function sliceModel(
   settings: SliceSettings,
   progress?: (message: string) => void,
   mtl = "",
+  report?: ReportMemory,
 ) {
+  // Account for the input, mesh data and working copies in WASM.
+  const meshBytes = bytes.byteLength * 8;
+  report?.(meshBytes);
   const api = await init({ locateFile: () => wasm });
   api.setup();
   const { volumes, palette, repair } = await solid(
@@ -200,7 +204,12 @@ export async function sliceModel(
   const bounds = volumes.map((v) => v.body.boundingBox());
   const min = [0, 1, 2].map((i) => Math.min(...bounds.map((b) => b.min[i])));
   const max = [0, 1, 2].map((i) => Math.max(...bounds.map((b) => b.max[i])));
-  const model = parse(paths(volumes, min, max, settings, progress), palette);
+  const model = parse(
+    paths(volumes, min, max, settings, progress),
+    palette,
+    report,
+    meshBytes,
+  );
   model.sliceSettings = settings;
   model.repair = repair;
   // The source bounds include the wall thickness and exclude the seam lift.

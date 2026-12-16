@@ -5,6 +5,17 @@ const labels: Record<string, string> = {
   Language: "언어",
   Automatic: "자동",
   Settings: "설정",
+  "This print may use a lot of memory. Your browser may slow down or close the tab.":
+    "메모리를 많이 사용하는 출력물입니다. 브라우저가 느려지거나 탭이 닫힐 수 있습니다.",
+  "This browser keeps your last file preview. You can reopen or delete it from the demo screen.":
+    "이 브라우저에 마지막 파일의 미리보기가 저장됩니다. 데모 화면에서 다시 열거나 삭제할 수 있습니다.",
+  "Saving preview…": "미리보기 저장 중…",
+  "Could not clear the saved preview. Check browser storage.":
+    "저장된 미리보기를 삭제하지 못했습니다. 브라우저 저장 공간을 확인하세요.",
+  "Could not save this preview. Check browser storage.":
+    "미리보기를 저장하지 못했습니다. 브라우저 저장 공간을 확인하세요.",
+  "File exceeds the 1 GiB limit.": "파일 크기가 1 GiB를 초과합니다.",
+  "Decoded G-code exceeds 1 GiB.": "디코딩한 G-code가 1 GiB를 초과합니다.",
   Appearance: "테마",
   System: "시스템 설정",
   Light: "라이트",
@@ -28,8 +39,8 @@ const labels: Record<string, string> = {
   "ColorMix is not supported.": "ColorMix는 지원하지 않습니다.",
   "No printability checks or G-code export.":
     "출력 가능 여부 확인과 G-code 내보내기는 지원하지 않습니다.",
-  "Requires WebGPU. Files up to 200 MiB, memory permitting.":
-    "WebGPU가 필요합니다. 파일 한도는 200 MiB이며, 메모리가 부족하면 더 작은 파일도 열리지 않을 수 있습니다.",
+  "Requires WebGPU. G-code and BGCode up to 1 GiB, other files up to 200 MiB.":
+    "WebGPU가 필요합니다. G-code와 BGCode는 최대 1 GiB, 그 외 파일은 최대 200 MiB까지 열 수 있습니다.",
   "Not affiliated with Prusa Research or Printables.":
     "Prusa Research나 Printables의 공식 앱이 아닙니다.",
   "Created by e0en": "만든 이 e0en",
@@ -116,8 +127,14 @@ const labels: Record<string, string> = {
   "Auto-closed a small mesh gap": "모델의 작은 틈을 자동으로 메웠습니다",
   "Preview only. Original file unchanged.":
     "미리보기에만 적용되며 원본은 그대로입니다.",
-  "Close the current preview and return to the demo? Your original file will stay unchanged.":
-    "현재 미리보기를 닫고 데모로 돌아갈까요? 원본 파일은 그대로 유지됩니다.",
+  "Delete the saved preview? Your original file will stay unchanged.":
+    "저장된 미리보기를 삭제할까요? 원본 파일은 그대로 유지됩니다.",
+  "Return to file": "이전 파일로 돌아가기",
+  "Reopen last file": "마지막 파일 다시 열기",
+  "Delete saved preview": "저장된 미리보기 삭제",
+  "Restoring preview…": "미리보기 복원 중…",
+  "Could not restore the preview. Open the file again.":
+    "미리보기를 복원하지 못했습니다. 파일을 다시 여세요.",
   "Back to demo": "데모로 돌아가기",
   "Fit view (0)": "화면에 맞추기 (0)",
   "Zoom in (+)": "확대 (+)",
@@ -181,8 +198,8 @@ const labels: Record<string, string> = {
   "Banana for scale": "크기 비교용 바나나",
   "Drag to rotate. Pinch or scroll to zoom. To pan, tap once, then immediately drag with one finger, or Shift-drag with a mouse.":
     "드래그하면 회전하고 두 손가락이나 마우스 휠로 확대·축소합니다. 한 번 탭한 직후 한 손가락으로 드래그하거나 Shift를 누른 채 드래그하면 이동합니다.",
-  "Open STL, OBJ, STEP, 3MF, G-code or BGCode up to 200 MiB. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.":
-    "최대 200 MiB의 STL, OBJ, STEP, 3MF, G-code, BGCode 파일을 열 수 있습니다. 슬라이싱 설정에서 노즐 직경, 레이어 높이, 인필을 조절하거나 화병 모드를 켜세요. 다색 출력물은 필라멘트 탭에서 툴별로 색상과 질감을 바꿀 수 있습니다.",
+  "Open STL, OBJ, STEP, 3MF, G-code or BGCode. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.":
+    "STL, OBJ, STEP, 3MF, G-code, BGCode 파일을 열 수 있습니다. 슬라이싱 설정에서 노즐 직경, 레이어 높이, 인필을 조절하거나 화병 모드를 켜세요. 다색 출력물은 필라멘트 탭에서 툴별로 색상과 질감을 바꿀 수 있습니다.",
   "Technical details": "기술 정보",
   "Starting WebGPU…": "WebGPU 시작 중…",
   "Reading paths…": "출력 경로 읽는 중…",
@@ -247,8 +264,6 @@ const labels: Record<string, string> = {
     "화병 모드에서는 각 레이어의 외벽이 한 줄로 이어져야 합니다. 구멍이나 분리된 부품, 너무 얇은 벽이 있는지 확인하세요.",
   "Layer is too complex.": "레이어가 너무 복잡합니다.",
   "Plate is too large.": "플레이트가 너무 큽니다.",
-  "Over 4 million path segments. Try a smaller print.":
-    "출력 경로가 너무 복잡합니다(선분 400만 개 초과). 더 작은 모델을 사용하세요.",
   "Up to 32 filaments are supported.": "필라멘트는 최대 32개까지 지원합니다.",
   "Invalid coordinate.": "좌표가 올바르지 않습니다.",
   "Invalid arc.": "원호가 올바르지 않습니다.",

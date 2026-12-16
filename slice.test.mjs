@@ -5,7 +5,8 @@ import { test } from "node:test";
 import { zipSync, strToU8 } from "fflate";
 import { chromium } from "playwright-core";
 import init from "manifold-3d";
-import { parse, read, stride } from "./src/path.ts";
+import { memoryWarning } from "./src/memory.ts";
+import { checkFileSize, parse, read, stride } from "./src/path.ts";
 import { preview } from "vite";
 import {
   fps,
@@ -97,6 +98,36 @@ test("standard video frames preserve pan and short-side zoom across aspect ratio
       );
     }
   }
+});
+
+test("G-code and BGCode can open up to 1 GiB without changing settings", () => {
+  for (const name of ["print.gcode", "print.BGCODE"]) {
+    checkFileSize(name, 1024 ** 3);
+    assert.throws(() => checkFileSize(name, 1024 ** 3 + 1), /1 GiB/);
+  }
+  for (const name of ["model.stl", "model.3mf", "model.obj", "model.step"])
+    assert.throws(() => checkFileSize(name, 200 * 1024 ** 2 + 1), /200 MiB/);
+});
+
+test("memory and path thresholds warn once per load without interrupting parsing", () => {
+  let warnings = 0;
+  const warn = () => warnings++;
+  const report = memoryWarning(warn, 2);
+  report(512 * 1024 ** 2 - 1, 4_000_000);
+  assert.equal(warnings, 0);
+  report(512 * 1024 ** 2);
+  report(1024 ** 3, 5_000_000);
+  assert.equal(warnings, 1);
+  memoryWarning(warn, 8)(0, 4_000_001);
+  assert.equal(warnings, 2);
+  const model = parse(
+    strToU8("M83\nG1 X1 E1\nG1 X2 E1"),
+    undefined,
+    memoryWarning(warn, 2),
+    512 * 1024 ** 2 - 1,
+  );
+  assert.equal(model.chunks[0].length, stride * 2);
+  assert.equal(warnings, 3);
 });
 
 test("8T deck and roof corners use only their assigned tools", async () => {

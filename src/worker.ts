@@ -1,5 +1,6 @@
+import { memoryWarning } from "./memory.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
-import { read, limit } from "./path.ts";
+import { read, checkFileSize } from "./path.ts";
 import { demos, vase, type Demo } from "./demo.ts";
 
 // Keep the file in this worker while the user chooses settings for an unsliced model.
@@ -28,8 +29,7 @@ self.onmessage = async ({
       if (!response.ok) throw Error("Cannot open the demo model.");
       file = new File([await response.blob()], path.slice(1));
     }
-    if (file && file.size + (mtl?.size ?? 0) > limit)
-      throw Error("File exceeds the 200 MiB limit.");
+    if (file) checkFileSize(file.name, file.size + (mtl?.size ?? 0));
     const bytes = file
       ? new Uint8Array(await file.arrayBuffer())
       : new TextEncoder().encode(vase());
@@ -40,6 +40,7 @@ self.onmessage = async ({
       (progress) => self.postMessage({ progress }),
       settings === null ? requestSettings : settings,
       await mtl?.text(),
+      memoryWarning(() => self.postMessage({ warning: true })),
     );
     self.postMessage(result, {
       transfer:

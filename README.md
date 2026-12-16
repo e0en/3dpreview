@@ -29,9 +29,12 @@ The link beside a demo copies its model selection without local files or custom 
 
 Let the first online load finish before using the app offline.
 
+The viewer reopens your last successful preview on this browser. It saves the filename, selected plate, processed paths and slicing settings in IndexedDB so you can resume without slicing again. The original file stays outside the cache. Returning to a demo keeps the saved file preview. Choose Return to file to resume the same layer and camera view in the current tab. The viewer opens the last demo on your next visit. From there, choose Reopen last file or Delete saved preview. Demo links and shared files take priority. Storage limits or clearing site data can prevent recovery.
+
 ## Limitations
 
-- Requires WebGPU. Files are limited to 200 MiB and available memory.
+- Requires WebGPU. G-code and BGCode support up to 1 GiB, including decoded G-code. Other input files are limited to 200 MiB.
+- A warning appears once per load above 4 million segments or when estimated memory use reaches a quarter of device memory. The estimate uses 4 GiB when the browser does not report memory. Large prints may exceed available RAM or GPU memory.
 - Video export requires a compatible browser encoder. The app uses MP4 (H.264) when available and falls back to WebM (VP9 or VP8).
 - Colors and finishes are approximate. ColorMix is unsupported.
 - The built-in slicer does not generate supports. The app does not check printability or export G-code.

@@ -271,6 +271,11 @@ strong {
   max-width: 85%;
   overflow-wrap: anywhere;
 }
+.status.notice {
+  top: auto;
+  bottom: 12px;
+  transform: translateX(-50%);
+}
 .failure details {
   margin-top: 10px;
   font-size: 12px;

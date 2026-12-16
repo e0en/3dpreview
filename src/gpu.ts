@@ -462,12 +462,22 @@ export async function renderer(
   const peelVertices = upload(banana.vertices),
     peelIndices = upload(banana.indices),
     peelMass = upload(banana.mass);
-  function load(m: Model) {
-    buffers.forEach((b) => b.destroy());
+  // Keep one uploaded file while browsing demos. Returning to it needs no
+  // disk read, parsing, or second GPU upload.
+  let fileBuffers: { model: Model; buffers: GPUBuffer[] } | undefined;
+  function discardFile() {
+    fileBuffers?.buffers.forEach((b) => b.destroy());
+    fileBuffers = undefined;
+  }
+  function load(m: Model, demo = false) {
+    if (buffers !== fileBuffers?.buffers) buffers.forEach((b) => b.destroy());
+    if (!demo && fileBuffers?.model !== m) discardFile();
     model = m;
     volumeKey = "";
     quality = new MotionQuality();
-    buffers = m.chunks.map(upload);
+    buffers =
+      fileBuffers?.model === m ? fileBuffers.buffers : m.chunks.map(upload);
+    if (!demo) fileBuffers = { model: m, buffers };
     m.chunks = [];
   }
   let quality = new MotionQuality(),
@@ -832,6 +842,7 @@ export async function renderer(
   }
   return {
     load,
+    discardFile,
     draw,
     exportTarget,
     prepareWatermark: () => icon.decode(),
