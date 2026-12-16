@@ -1,0 +1,504 @@
+import {
+  defaults,
+  validSettings,
+  type SliceSettings,
+} from "./sliceSettings.ts";
+import { prepareSeam, type Station } from "./seam.ts";
+import { openBgcode } from "@chestnutlabs/gcode-bgcode";
+import { unzipSync } from "fflate";
+
+import {
+  Palette,
+  projectPalette,
+  projectSettings,
+  plateSettings,
+  prusaSettings,
+} from "./palette.ts";
+
+export const limit = 200 * 1024 ** 2;
+export const stride = 15;
+export const chunkSize = 65536;
+export type Model = {
+  chunks: Float32Array[];
+  layers: number[];
+  low: number[];
+  high: number[];
+  tools: number[];
+  colors: string[];
+  sliceSettings?: SliceSettings;
+};
+const decode = new TextDecoder();
+export async function read(
+  bytes: Uint8Array,
+  name: string,
+  plate?: string,
+  progress?: (message: string) => void,
+  settings: SliceSettings | (() => Promise<SliceSettings>) = defaults,
+) {
+  async function slice() {
+    const options =
+      typeof settings === "function" ? await settings() : settings;
+    if (!validSettings(options))
+      throw Error("Invalid nozzle diameter or layer height.");
+    progress?.("Preparing model…");
+    const { sliceModel } = await import("./slice.ts");
+    return { model: await sliceModel(bytes, name, options, progress) };
+  }
+  if (/\.(stl|step|stp)$/i.test(name)) return slice();
+  let palette = new Palette();
+  if (name.toLowerCase().endsWith(".3mf")) {
+    const plates: string[] = [];
+    unzipSync(bytes, {
+      filter: (f) => {
+        if (/\.b?gcode$/i.test(f.name)) plates.push(f.name);
+        return false;
+      },
+    });
+    if (!plates.length) return slice();
+    if (!plate && plates.length > 1) return { plates };
+    const path = plate || plates[0];
+    const settings = [projectSettings, plateSettings, prusaSettings];
+    let total = 0;
+    const files = unzipSync(bytes, {
+      filter: (f) => {
+        if (f.name !== path && !settings.includes(f.name)) return false;
+        total += f.originalSize;
+        if (total > limit || (f.name !== path && f.originalSize > 2 ** 22))
+          throw Error("Plate is too large.");
+        return true;
+      },
+    });
+    palette = projectPalette(files, path);
+    bytes = files[path];
+    name = path;
+  }
+  if (/\.bgcode$/i.test(name)) {
+    const { gcode, settings } = await openBgcode(bytes, {
+      metadata: true,
+      maxOutputBytes: limit,
+    });
+    bytes = gcode;
+    palette.set(settings.filament_colour);
+    palette.set(settings.extruder_colour, true);
+  }
+  return { model: parse(bytes, palette) };
+}
+
+export type PrintPath = {
+  points: [number, number][];
+  z: number;
+  height: number;
+  width: number;
+  closed: boolean;
+  tool: number;
+};
+
+// A moving average across two straight moves traces a quadratic bend.
+// Limit its reach to keep adjacent corners separate on short walls.
+function* roundedWall(points: Station[]) {
+  const last = points.length - 1;
+  // Preserve the seam profile and the ends of open paths.
+  yield points[0];
+  for (let i = 1; i < last; i++) {
+    const p = points[i];
+    const a = points[i - 1],
+      b = points[i + 1];
+    const ax = a.x - p.x,
+      ay = a.y - p.y,
+      bx = b.x - p.x,
+      by = b.y - p.y;
+    const before = Math.hypot(ax, ay),
+      after = Math.hypot(bx, by);
+    const radius = Math.min(1.25 * p.w, 0.45 * before, 0.45 * after);
+    const turn = Math.atan2(Math.abs(ax * by - ay * bx), -ax * bx - ay * by);
+    if (turn < Math.PI / 12 || turn > (2 * Math.PI) / 3 || radius < 0.5 * p.w) {
+      yield p;
+      continue;
+    }
+    const steps = Math.ceil(turn / (Math.PI / 12));
+    for (let j = 0; j <= steps; j++) {
+      const t = j / steps;
+      const u = (radius * (1 - t) ** 2) / before,
+        v = (radius * t ** 2) / after;
+      const q = t < 0.5 ? a : b;
+      const f = (radius * Math.abs(2 * t - 1)) / (t < 0.5 ? before : after);
+      yield {
+        x: p.x + u * ax + v * bx,
+        y: p.y + u * ay + v * by,
+        z: p.z + f * (q.z - p.z),
+        w: p.w + f * (q.w - p.w),
+        h: p.h + f * (q.h - p.h),
+      };
+    }
+  }
+  yield points[last];
+}
+
+export function parse(
+  input: Uint8Array | Iterable<PrintPath>,
+  palette = new Palette(),
+): Model {
+  const chunks: Float32Array[] = [],
+    layers: number[] = [],
+    tools: number[] = [];
+  const low = [Infinity, Infinity, Infinity],
+    high = low.map((v) => -v);
+  let x = 0,
+    y = 0,
+    z = 0,
+    e = 0,
+    w = 0.45,
+    h = 0.2,
+    tool = 0,
+    role = 0,
+    rel = false,
+    relE = false,
+    marker = false,
+    next = false,
+    flush = false,
+    wipe = false;
+  let run = -1,
+    along = 0,
+    lastX = NaN,
+    lastY = NaN,
+    lastZ = NaN,
+    lastTool = -1;
+  let count = 0,
+    buffer = new Float32Array(0),
+    level = -Infinity,
+    slot = 0;
+  let ox = 0,
+    oy = 0,
+    oz = 0;
+  function segment(
+    a: number,
+    b: number,
+    c: number,
+    u: number,
+    v: number,
+    d: number,
+    startW = w,
+    startH = h,
+    endW = w,
+    endH = h,
+  ) {
+    if (Math.hypot(u - a, v - b) < 0.0001) return;
+    if (count >= 4000000)
+      throw Error("Over 4 million path segments. Try a smaller print.");
+    if (!count || next || (!marker && d > level + 0.5 * h)) {
+      layers.push(count);
+      level = d;
+      next = false;
+    }
+    if (count % chunkSize === 0) {
+      buffer = new Float32Array(chunkSize * stride);
+      chunks.push(buffer);
+    }
+    if (tools[slot] !== tool) {
+      slot = tools.indexOf(tool);
+      if (slot < 0) {
+        if (tools.length === 32)
+          throw Error("Up to 32 filaments are supported.");
+        slot = tools.push(tool) - 1;
+      }
+    }
+    const i = (count % chunkSize) * stride;
+    const angle = Math.atan2(v - b, u - a);
+    // Unwrap each continuous extrusion into millimetres for stable inclusions.
+    const joined =
+      a === lastX && b === lastY && c === lastZ && lastTool === tool;
+    if (!joined) {
+      run++;
+      along = 0;
+    }
+    buffer.set(
+      [
+        a,
+        b,
+        c,
+        u,
+        v,
+        d,
+        startW,
+        startH,
+        slot + role * 32,
+        angle,
+        angle,
+        along,
+        run,
+        endW,
+        endH,
+      ],
+      i,
+    );
+    along += Math.hypot(u - a, v - b, d - c);
+    lastX = u;
+    lastY = v;
+    lastZ = d;
+    lastTool = tool;
+    if (joined) {
+      const prior = i ? buffer : chunks[chunks.length - 2];
+      const j = (i || prior.length) - stride + 10;
+      // Adjacent sweeps share an identical ring, including across chunk boundaries.
+      buffer[i + 9] = prior[j] = bisector(prior[j], angle);
+      buffer[i + 6] = prior[j + 3];
+      buffer[i + 7] = prior[j + 4];
+    }
+    low[0] = Math.min(low[0], a, u);
+    low[1] = Math.min(low[1], b, v);
+    low[2] = Math.min(low[2], c - startH, d - endH);
+    high[0] = Math.max(high[0], a, u);
+    high[1] = Math.max(high[1], b, v);
+    high[2] = Math.max(high[2], c, d);
+    count++;
+    layers[layers.length - 1] = count;
+  }
+  function bisector(incoming: number, outgoing: number) {
+    const turn = outgoing - incoming;
+    if (Math.cos(turn) < -0.999999) return outgoing;
+    return outgoing - 0.5 * Math.atan2(Math.sin(turn), Math.cos(turn));
+  }
+  let stopped = false,
+    perimeter = false;
+  let wall: Station[] = [];
+  function extrude(
+    a: number,
+    b: number,
+    c: number,
+    u: number,
+    v: number,
+    d: number,
+  ) {
+    if (!perimeter) return segment(a, b, c, u, v, d);
+    const len = Math.hypot(u - a, v - b);
+    if (len < 0.0001) return;
+    if (!wall.length) wall.push({ x: a, y: b, z: c, w, h, s: 0 });
+    if (wall.length + count > 4000000)
+      throw Error("Over 4 million path segments. Try a smaller print.");
+    wall.push({ x: u, y: v, z: d, w, h, s: wall.at(-1)!.s + len });
+  }
+  function finish() {
+    stopped = false;
+    if (!wall.length) {
+      lastTool = -1;
+      return;
+    }
+    const closed = prepareSeam(wall);
+    const first = count;
+    let a: Omit<Station, "s"> | undefined;
+    for (const b of roundedWall(closed ?? wall)) {
+      if (a) segment(a.x, a.y, a.z, b.x, b.y, b.z, a.w, a.h, b.w, b.h);
+      a = b;
+    }
+    if (closed) {
+      const begin = chunks[Math.floor(first / chunkSize)],
+        end = chunks[Math.floor((count - 1) / chunkSize)];
+      const l = (first % chunkSize) * stride + 9,
+        r = ((count - 1) % chunkSize) * stride + 10;
+      begin[l] = end[r] = bisector(end[r], begin[l]);
+    }
+    wall = [];
+    lastTool = -1;
+  }
+  function line(raw: string) {
+    const s = raw.trim();
+    if (!s) return;
+    if (s.startsWith(";")) {
+      if (/^;\s*(LAYER_CHANGE|CHANGE_LAYER|LAYER:)/i.test(s)) {
+        finish();
+        marker = next = true;
+      } else if (/^;\s*(WIDTH|LINE_WIDTH):/i.test(s)) w = dimension(s, w);
+      else if (/^;\s*(HEIGHT|LAYER_HEIGHT):/i.test(s)) h = dimension(s, h);
+      else if (/^;\s*(FEATURE|TYPE):/i.test(s)) {
+        finish();
+        perimeter =
+          /perimeter|(?:inner|outer|overhang) wall|wall-(?:inner|outer)/i.test(
+            s,
+          );
+        role = /support/i.test(s)
+          ? 1
+          : /tower/i.test(s)
+            ? 2
+            : /skirt|brim/i.test(s)
+              ? 4
+              : /custom|flush/i.test(s)
+                ? 8
+                : 0;
+      } else if (/^;\s*V?FLUSH_START/.test(s)) flush = true;
+      else if (/^;\s*V?FLUSH_END/.test(s)) flush = false;
+      else if (/^;\s*V?WIPE_START/.test(s)) wipe = true;
+      else if (/^;\s*V?WIPE_END/.test(s)) {
+        finish();
+        wipe = false;
+      } else palette.comment(s);
+      return;
+    }
+    const cmd = s
+      .split(";", 1)[0]
+      .toUpperCase()
+      .replace(/^N\d+\s*/, "")
+      .trimEnd();
+    const change = cmd.match(
+      /^(?:T|M1020\s+S|M621\s+S|MMU_CHANGE_TOOL\s+TOOL=|ACTIVATE_EXTRUDER\s+EXTRUDER=EXTRUDER)(\d+)A?(?=\s|\*|$)/,
+    );
+    if (
+      change ||
+      cmd === "ACTIVATE_EXTRUDER EXTRUDER=EXTRUDER" ||
+      cmd === "T-1"
+    ) {
+      const n = change ? Number(change[1]) : cmd === "T-1" ? -1 : 0;
+      finish();
+      tool = n < 255 ? n : -1;
+      lastTool = -1;
+      return;
+    }
+    const op = cmd.match(/^[GMT]\d+/)?.[0];
+    if (!op) return;
+    if (op === "G90" || op === "G91") {
+      rel = op === "G91";
+      return;
+    }
+    if (op === "M82" || op === "M83") {
+      relE = op === "M83";
+      return;
+    }
+    if (!["G0", "G1", "G2", "G3", "G92"].includes(op)) return;
+    let X = x,
+      Y = y,
+      Z = z,
+      E = e,
+      I = 0,
+      J = 0,
+      R = 0;
+    const re = /([XYZEIJR])\s*([+-]?(?:\d+\.?\d*|\.\d+))/g;
+    let m;
+    while ((m = re.exec(cmd))) {
+      const n = +m[2];
+      if (!Number.isFinite(n) || Math.abs(n) > 1e9)
+        throw Error("Invalid coordinate.");
+      if (op === "G92") {
+        if (m[1] === "E") E = n;
+        if (m[1] === "X") ox = x - n;
+        if (m[1] === "Y") oy = y - n;
+        if (m[1] === "Z") oz = z - n;
+        continue;
+      }
+      switch (m[1]) {
+        case "X":
+          X = (rel ? x : ox) + n;
+          break;
+        case "Y":
+          Y = (rel ? y : oy) + n;
+          break;
+        case "Z":
+          Z = (rel ? z : oz) + n;
+          break;
+        case "E":
+          E = (relE ? e : 0) + n;
+          break;
+        case "I":
+          I = n;
+          break;
+        case "J":
+          J = n;
+          break;
+        case "R":
+          R = n;
+      }
+    }
+    if (tool >= 0 && E > e && op !== "G92" && !flush && !wipe && role !== 8) {
+      if (stopped) finish();
+      if (op === "G2" || op === "G3") {
+        const sign = op === "G2" ? -1 : 1,
+          dx = X - x,
+          dy = Y - y;
+        if (R) {
+          const k =
+            sign *
+            Math.sign(R) *
+            Math.sqrt(Math.max(0, (R * R) / (dx * dx + dy * dy) - 0.25));
+          I = dx / 2 - k * dy;
+          J = dy / 2 + k * dx;
+        }
+        const radius = Math.hypot(I, J);
+        if (!radius || !Number.isFinite(radius)) throw Error("Invalid arc.");
+        const start = Math.atan2(-J, -I);
+        let sweep = Math.atan2(dy - J, dx - I) - start;
+        if (sweep * sign <= 0) sweep += sign * 2 * Math.PI;
+        const steps = Math.min(
+          4096,
+          Math.ceil(Math.abs(sweep) * Math.sqrt(radius / 0.16)),
+        );
+        let a = x,
+          b = y,
+          c = z;
+        for (let i = 1; i <= steps; i++) {
+          const angle = start + (sweep * i) / steps;
+          const u = i === steps ? X : x + I + radius * Math.cos(angle),
+            v = i === steps ? Y : y + J + radius * Math.sin(angle),
+            d = z + ((Z - z) * i) / steps;
+          extrude(a, b, c, u, v, d);
+          a = u;
+          b = v;
+          c = d;
+        }
+      } else extrude(x, y, z, X, Y, Z);
+    } else if (X !== x || Y !== y || Z !== z || op === "G92") finish();
+    else if (E !== e) stopped = true;
+    x = X;
+    y = Y;
+    z = Z;
+    e = E;
+  }
+  if (!(input instanceof Uint8Array)) {
+    marker = true;
+    let layerZ = -Infinity;
+    for (const { points, z, height, width, closed, tool: active } of input) {
+      tool = active;
+      h = height;
+      w = width;
+      perimeter = closed;
+      if (z !== layerZ) {
+        next = true;
+        layerZ = z;
+      }
+      for (let i = 1; i < points.length + Number(closed); i++) {
+        const a = points[i - 1],
+          b = points[i % points.length];
+        extrude(a[0], a[1], z, b[0], b[1], z);
+      }
+      finish();
+    }
+    if (!count) throw Error("No printable paths. The model may be too thin.");
+  } else {
+    const bytes = input;
+    // Bound the decoded text and line list independently of the file size.
+    let carry = "";
+    for (let i = 0; i < bytes.length; i += 65536) {
+      const parts = (carry + decode.decode(bytes.subarray(i, i + 65536))).split(
+        "\n",
+      );
+      carry = parts.pop()!;
+      if (carry.length > 1048576) throw Error("G-code line too long.");
+      for (const p of parts) line(p);
+    }
+    line(carry);
+  }
+  finish();
+  if (!count)
+    throw Error("No extrusion paths found. Choose a sliced G-code file.");
+  if (count % chunkSize)
+    chunks[chunks.length - 1] = buffer.slice(0, (count % chunkSize) * stride);
+  return {
+    chunks,
+    layers,
+    low,
+    high,
+    tools,
+    colors: palette.resolve(),
+  };
+}
+function dimension(s: string, fallback: number) {
+  const n = parseFloat(s.split(":")[1]);
+  return n > 0 && n <= 20 ? n : fallback;
+}

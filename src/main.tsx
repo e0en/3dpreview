@@ -1,0 +1,1304 @@
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Box,
+  Pipette,
+  Info,
+  ExternalLink,
+  Trash2,
+  Layers,
+  RotateCcw,
+  Minus,
+  Plus,
+  Maximize,
+  Minimize,
+  FolderOpen,
+  Download,
+  SlidersHorizontal,
+  Image as Photo,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  X,
+  ShieldCheck,
+  House,
+  Sun,
+  Moon,
+  Monitor,
+  Star,
+  Grip,
+  LoaderCircle,
+} from "lucide-react";
+import { TouchCamera } from "./touch";
+import { renderer } from "./gpu";
+import type { Model } from "./path";
+import { demos, type Demo } from "./demo";
+import {
+  names,
+  presetColors,
+  matches,
+  restoreMaterial,
+  restorePresets,
+  type CustomPreset,
+  swatches,
+  backgrounds,
+  benchyMaterials,
+  rgb,
+  material,
+  camera,
+  type Material,
+  type View,
+} from "./material";
+import {
+  defaults,
+  nozzles,
+  maxLayerHeight,
+  validSettings,
+  type SliceSettings,
+} from "./sliceSettings";
+import lights from "./studio.json";
+import "./style.css";
+
+function saved(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function remember(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function first() {
+  const last = restoreMaterial(saved("lastMaterial"));
+  if (last) return last;
+  const preset = Number(saved("finish"));
+  const color = saved("color");
+  return material(
+    names[preset] ? preset : 0,
+    color && /^#[\da-f]{6}$/i.test(color) ? color : undefined,
+  );
+}
+function contrast(color: string) {
+  const [r, g, b] = rgb(color);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 0.5 ? "white" : "#191a1c";
+}
+
+function ColorInput({
+  label,
+  color,
+  onChange,
+  favorites,
+  onFavorite,
+}: {
+  label: string;
+  color: string;
+  onChange: (value: string) => void;
+  favorites: string[];
+  onFavorite: (value: string) => void;
+}) {
+  const hex = color.toUpperCase();
+  const starred = favorites.includes(hex);
+  return (
+    <>
+      <div className="row color-row">
+        {label}
+        <div className="hex">
+          <label
+            className="pick"
+            title="Pick a color"
+            style={{ backgroundColor: hex, color: contrast(hex) }}
+          >
+            <Pipette />
+            <input
+              aria-label={label}
+              type="color"
+              value={hex}
+              onChange={(e) => onChange(e.target.value.toUpperCase())}
+            />
+          </label>
+          <input
+            aria-label={"Hex " + label.toLowerCase()}
+            key={hex}
+            defaultValue={hex}
+            spellCheck={false}
+            maxLength={7}
+            pattern="#?([a-fA-F0-9]{3}|[a-fA-F0-9]{6})"
+            title="Enter a 3 or 6 digit hex color"
+            onFocus={(e) => e.target.select()}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") e.currentTarget.value = hex;
+              if (e.key === "Enter" || e.key === "Escape")
+                e.currentTarget.blur();
+            }}
+            onBlur={(e) => {
+              const value = e.target.value.replace(/^#/, "").toUpperCase();
+              const next =
+                value.length === 3 ? value.replace(/./g, "$&$&") : value;
+              e.target.value = hex;
+              if (/^[A-F0-9]{6}$/.test(next) && "#" + next !== hex)
+                onChange("#" + next);
+            }}
+          />
+        </div>
+        <button
+          className="favorite"
+          aria-label="Favorite color"
+          aria-pressed={starred}
+          title={starred ? "Remove favorite" : "Save favorite"}
+          onClick={() => onFavorite(hex)}
+        >
+          <Star fill={starred ? "#ffb330" : "none"} />
+        </button>
+      </div>
+      {favorites.length > 0 && (
+        <div className="favorites" role="group" aria-label="Favorite colors">
+          <Star />
+          {favorites.map((c) => (
+            <Swatch
+              key={c}
+              color={c}
+              selected={c === hex}
+              onChange={onChange}
+            />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Swatch({
+  color,
+  selected,
+  onChange,
+}: {
+  color: string;
+  selected: boolean;
+  onChange: (color: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      title={color}
+      aria-label={color}
+      style={{ backgroundColor: color, color: contrast(color) }}
+      aria-pressed={selected}
+      onClick={() => onChange(color)}
+    >
+      {selected && <Check />}
+    </button>
+  );
+}
+
+function ThemePicker() {
+  const [theme, setTheme] = useState(() => {
+    const choice = saved("theme");
+    return choice === "light" || choice === "dark" ? choice : "system";
+  });
+  useLayoutEffect(() => {
+    const system = matchMedia("(prefers-color-scheme: dark)");
+    const root = document.documentElement;
+    function apply() {
+      root.dataset.theme =
+        theme === "system" ? (system.matches ? "dark" : "light") : theme;
+      document
+        .querySelector('meta[name="theme-color"]')
+        ?.setAttribute("content", getComputedStyle(root).backgroundColor);
+    }
+    apply();
+    if (theme === "system") {
+      system.addEventListener("change", apply);
+      return () => system.removeEventListener("change", apply);
+    }
+  }, [theme]);
+  return (
+    <label className="theme" title="Appearance">
+      {theme === "system" ? (
+        <Monitor />
+      ) : theme === "light" ? (
+        <Sun />
+      ) : (
+        <Moon />
+      )}
+      <select
+        aria-label="Appearance"
+        value={theme}
+        onChange={(e) => {
+          setTheme(e.target.value);
+          remember("theme", e.target.value);
+        }}
+      >
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+    </label>
+  );
+}
+
+function About() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [firstVisit, setFirstVisit] = useState(
+    () => saved("introSeen") !== "1",
+  );
+  useEffect(() => {
+    if (firstVisit) {
+      dialog.current!.showModal();
+      remember("introSeen", "1");
+    }
+  }, [firstVisit]);
+  return (
+    <>
+      <button
+        className="about-button"
+        aria-label="About"
+        title="About"
+        aria-haspopup="dialog"
+        onClick={() => dialog.current!.showModal()}
+      >
+        <Info />
+        <span>About</span>
+      </button>
+      <dialog
+        ref={dialog}
+        className="about-dialog"
+        aria-labelledby="about-title"
+        onKeyDown={(e) => e.stopPropagation()}
+        onClose={() => setFirstVisit(false)}
+      >
+        <form method="dialog">
+          <div className="row">
+            <img src="/icon.svg" alt="" />
+            <h2 id="about-title">3D Print Preview</h2>
+            <button aria-label="Close">
+              <X />
+            </button>
+          </div>
+          <p className="intro">Preview layers, colors and finishes.</p>
+          <p>Open STL, STEP, 3MF, G-code or BGCode.</p>
+          <div className="privacy">
+            <ShieldCheck />
+            Files stay on your device.
+          </div>
+          <h3>Preview limits</h3>
+          <ul>
+            <li>Colors and finishes are approximate.</li>
+            <li>Built-in slicing uses 15% infill and no supports.</li>
+            <li>ColorMix is not supported.</li>
+            <li>No printability checks or G-code export.</li>
+            <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
+          </ul>
+          <h3>Open source</h3>
+          <p>
+            AGPL v3 or later. Built with Manifold, Open CASCADE and React. Oak
+            texture by Jenelle van Heerden (Poly Haven, CC0).
+          </p>
+          <div className="row actions">
+            <div className="license-links">
+              <a
+                href="https://github.com/e0en/3dpreview"
+                target="_blank"
+                rel="noopener"
+              >
+                View on GitHub <ExternalLink />
+              </a>
+              {import.meta.env.PROD ? (
+                <a href="/source/" target="_blank" rel="noopener">
+                  Source code <ExternalLink />
+                </a>
+              ) : (
+                <a href="/agpl.txt" target="_blank" rel="noopener">
+                  AGPL v3 <ExternalLink />
+                </a>
+              )}
+              <a href="/licenses.txt" target="_blank" rel="noopener">
+                Third-party licenses <ExternalLink />
+              </a>
+            </div>
+            <button className="primary">
+              {firstVisit ? "Get started" : "Done"}
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </>
+  );
+}
+
+function SliceDialog({
+  initial,
+  filename,
+  apply,
+  close,
+}: {
+  initial: SliceSettings;
+  filename: string;
+  apply: (settings: SliceSettings) => void;
+  close: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [nozzle, setNozzle] = useState(initial.nozzle);
+  const [height, setHeight] = useState(initial.layerHeight.toFixed(2));
+  const max = maxLayerHeight(nozzle);
+  const settings = { nozzle, layerHeight: Number(height) };
+  const valid = validSettings(settings);
+  const slider = Math.min(max, Math.max(0.05, settings.layerHeight));
+  useLayoutEffect(() => {
+    dialog.current!.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="slice-dialog"
+      aria-labelledby="slice-title"
+      onClose={close}
+      onKeyDown={(e) => e.stopPropagation()}
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (valid) apply(settings);
+        }}
+      >
+        <div className="row">
+          <h2 id="slice-title">Slice settings</h2>
+          <button type="button" aria-label="Close" onClick={close}>
+            <X />
+          </button>
+        </div>
+        <p>{filename}</p>
+        <label className="row">
+          Nozzle diameter
+          <select
+            value={nozzle}
+            onChange={(e) => {
+              const size = Number(e.target.value);
+              setNozzle(size);
+              if (settings.layerHeight > maxLayerHeight(size))
+                setHeight(maxLayerHeight(size).toFixed(2));
+            }}
+          >
+            {nozzles.map((n) => (
+              <option key={n} value={n}>
+                {n} mm
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          Layer height (mm)
+          <input
+            type="number"
+            min="0.05"
+            max={max}
+            step="0.01"
+            required
+            value={height}
+            onChange={(e) => setHeight(e.target.value)}
+          />
+        </label>
+        <input
+          type="range"
+          aria-label="Adjust layer height"
+          min="0.05"
+          max={max}
+          step="0.01"
+          value={slider}
+          style={{
+            backgroundSize: ((slider - 0.05) / (max - 0.05)) * 100 + "% 100%",
+          }}
+          onChange={(e) => setHeight(Number(e.target.value).toFixed(2))}
+        />
+        <div className="row">
+          <output>0.05 mm</output>
+          <output>{max.toFixed(2)} mm</output>
+        </div>
+        {!valid && (
+          <p role="alert">
+            Enter a height from 0.05 to {max.toFixed(2)} mm in 0.01 mm steps.
+          </p>
+        )}
+        <div className="row actions">
+          <button
+            type="button"
+            className="reset"
+            onClick={() => {
+              setNozzle(defaults.nozzle);
+              setHeight(defaults.layerHeight.toFixed(2));
+            }}
+          >
+            <RotateCcw />
+            Reset
+          </button>
+          <button className="primary" disabled={!valid}>
+            Slice
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function initialCamera(example?: Demo) {
+  return example?.id === "gridfinity"
+    ? { ...camera, el: 38, zoom: 0.86 }
+    : camera;
+}
+
+function App() {
+  const [demo, setDemo] = useState<Demo>(
+    () => demos.find((d) => d.id === saved("demo")) ?? demos[0],
+  );
+  const demoMaterials = useRef(new Map<number, Material>());
+  const [options, setOptions] = useState(defaults);
+  const [sliceFile, setSliceFile] = useState<string>();
+  const canvas = useRef<HTMLCanvasElement>(null),
+    input = useRef<HTMLInputElement>(null);
+  const gpu = useRef<Awaited<ReturnType<typeof renderer>> | null>(null);
+  const [model, setModel] = useState<Model>(),
+    [file, setFile] = useState<File>(),
+    [plates, setPlates] = useState<string[]>([]),
+    [plate, setPlate] = useState("");
+  const [state, set] = useState<View>(() => ({
+    cam: camera,
+    layer: 1,
+    materials: [first()],
+    bg: backgrounds.findIndex((b) => b.floor === "mat"),
+    light: 0,
+    customColor: "#BAD4EF",
+    hidden: 0,
+    banana: false,
+  }));
+  const home = initialCamera(file ? undefined : demo);
+  const [slot, select] = useState(0),
+    [scene, showScene] = useState(false),
+    [open, expand] = useState(false),
+    [wide, focus] = useState(false);
+  const [fatal, fail] = useState(""),
+    [progress, setProgress] = useState("Reading paths…"),
+    [busy, loading] = useState(true),
+    [message, notify] = useState(""),
+    [drag, drop] = useState(false);
+  const [custom, setCustom] = useState(() =>
+    restorePresets(saved("filamentPresets")),
+  );
+  const [draft, setDraft] = useState<string | null>(null);
+  function storePresets(next: CustomPreset[]) {
+    if (!remember("filamentPresets", JSON.stringify(next))) {
+      notify("Could not save presets. Check browser storage.");
+      return false;
+    }
+    setCustom(next);
+    return true;
+  }
+  const [favorite, fav] = useState(() =>
+    Array.from(
+      new Set(
+        saved("favorites")
+          ?.toUpperCase()
+          .split(",")
+          .filter((c) => /^#[0-9A-F]{6}$/.test(c)),
+      ),
+    ).slice(0, 10),
+  );
+  const current = state.materials[slot],
+    cam = state.cam;
+  const latest = useRef(state);
+  latest.current = state;
+  const frame = useRef(0),
+    timeout = useRef(0);
+  const touches = useRef(new TouchCamera());
+  const mouse = useRef<PointerEvent<HTMLCanvasElement> | null>(null);
+  function render(moving: boolean) {
+    cancelAnimationFrame(frame.current);
+    clearTimeout(timeout.current);
+    frame.current = requestAnimationFrame(() =>
+      gpu.current?.draw(latest.current, moving),
+    );
+    if (moving) timeout.current = window.setTimeout(() => render(false), 160);
+  }
+  useEffect(() => {
+    let disposed = false;
+    const resize = new ResizeObserver(() => render(false));
+    resize.observe(canvas.current!);
+    renderer(canvas.current!, fail)
+      .then((r) => {
+        if (disposed) return r.destroy();
+        gpu.current = r;
+        load();
+      })
+      .catch((e) => fail(e.message));
+    return () => {
+      disposed = true;
+      resize.disconnect();
+      worker.current?.terminate();
+      cancelAnimationFrame(frame.current);
+      clearTimeout(timeout.current);
+      gpu.current?.destroy();
+    };
+  }, []);
+  useEffect(() => {
+    if (model) render(true);
+  }, [state, model]);
+  useEffect(() => {
+    if (message) {
+      const id = setTimeout(() => notify(""), 5000);
+      return () => clearTimeout(id);
+    }
+  }, [message]);
+  const worker = useRef<Worker | null>(null);
+  function stopLoad() {
+    worker.current?.terminate();
+    worker.current = null;
+    setSliceFile(undefined);
+    loading(false);
+  }
+  function load(source?: File, path?: string, example = demo) {
+    if (!gpu.current) return;
+    if (source && !/\.(gcode|bgcode|3mf|stl|step|stp)$/i.test(source.name))
+      return notify("Open STL, STEP, 3MF, G-code or BGCode.");
+    worker.current?.terminate();
+    setSliceFile(undefined);
+    setProgress("Reading paths…");
+    loading(true);
+    notify("");
+    setPlates([]);
+    const job = new Worker(new URL("./worker.ts", import.meta.url), {
+      type: "module",
+    });
+    worker.current = job;
+
+    job.onerror = () => {
+      if (job !== worker.current) return;
+      stopLoad();
+      notify("Cannot process the file. Try a smaller print.");
+    };
+    job.onmessage = ({
+      data,
+    }: {
+      data: {
+        model: Model;
+        progress?: string;
+        needsSettings?: boolean;
+        error?: string;
+        plates?: string[];
+      };
+    }) => {
+      if (job !== worker.current) return;
+      if (data.needsSettings && source) return setSliceFile(source.name);
+      if (data.progress) return setProgress(data.progress);
+      stopLoad();
+      if (data.error) return notify(data.error);
+      if (data.plates) {
+        pending.current = source;
+        setPlates(data.plates);
+        return;
+      }
+      const m = data.model;
+      gpu.current!.load(m);
+      if (m.sliceSettings) setOptions(m.sliceSettings);
+      select(0);
+      setModel(m);
+      setFile(source);
+      if (!source) {
+        setDemo(example);
+        remember("demo", example.id);
+      }
+      setPlate(path ?? "");
+      set((s) => ({
+        ...s,
+        cam: initialCamera(source ? undefined : example),
+        hidden: 0,
+        banana: false,
+        layer: m.layers.length,
+        materials: m.tools.map((t, i) => {
+          if (!source) {
+            if (m.tools.length === 1) return first();
+            const custom = demoMaterials.current.get(t);
+            if (custom) return custom;
+            if (example.id === "benchy-indx-8t") return benchyMaterials[t];
+          }
+          return material(0, m.colors[t] || swatches[i % swatches.length]);
+        }),
+      }));
+      expand(false);
+    };
+    job.postMessage({
+      file: source,
+      demo: source ? undefined : example.id,
+      plate: path,
+      settings: source ? null : options,
+    });
+  }
+  const pending = useRef<File | undefined>(undefined);
+  function change(patch: Partial<View>) {
+    set((s) => ({ ...s, ...patch }));
+  }
+  function edit(patch: Partial<Material>) {
+    const next = { ...current, ...patch };
+    if (!file && model && model.tools.length > 1)
+      demoMaterials.current.set(model.tools[slot], next);
+    else remember("lastMaterial", JSON.stringify(next));
+    change({
+      materials: state.materials.map((m, i) => (i === slot ? next : m)),
+    });
+  }
+  function zoom(f: number) {
+    change({
+      cam: { ...cam, zoom: Math.max(0.25, Math.min(15, cam.zoom * f)) },
+    });
+  }
+  function move(e: PointerEvent<HTMLCanvasElement>) {
+    const { clientWidth, clientHeight } = e.currentTarget;
+    if (e.pointerType === "touch") {
+      const next = touches.current.move(
+        e.nativeEvent,
+        clientWidth,
+        clientHeight,
+      );
+      if (next) change({ cam: next });
+      return;
+    }
+    const prev = mouse.current;
+    if (!prev || prev.pointerId !== e.pointerId) return;
+    mouse.current = e;
+    const dx = e.clientX - prev.clientX,
+      dy = e.clientY - prev.clientY;
+    if (e.shiftKey || e.buttons !== 1) {
+      change({
+        cam: {
+          ...cam,
+          x: cam.x + (2 * dx) / clientWidth,
+          y: cam.y - (2 * dy) / clientHeight,
+        },
+      });
+    } else
+      change({
+        cam: {
+          ...cam,
+          az: (cam.az - dx * 0.45) % 360,
+          el: Math.max(-89, Math.min(89, cam.el + dy * 0.38)),
+        },
+      });
+  }
+  function endPointer(e: PointerEvent<HTMLCanvasElement>) {
+    if (e.pointerType === "touch")
+      touches.current.end(e.nativeEvent, e.type !== "pointerup");
+    else if (mouse.current?.pointerId === e.pointerId) mouse.current = null;
+  }
+  useEffect(() => {
+    function key(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        focus(false);
+        expand(false);
+        setPlates([]);
+      }
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement
+      )
+        return;
+      if (e.key === "0") change({ cam: home });
+      if (e.key === "+" || e.key === "=") zoom(1.2);
+      if (e.key === "-") zoom(1 / 1.2);
+      if (e.key === "ArrowUp" || e.key === "ArrowDown")
+        change({
+          layer: Math.min(
+            model?.layers.length ?? 1,
+            Math.max(1, state.layer + (e.key === "ArrowUp" ? 1 : -1)),
+          ),
+        });
+    }
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  async function output() {
+    try {
+      const blob = await gpu.current?.draw(state, false, true);
+      if (!blob) throw Error("No preview");
+      const name = (file?.name.split(".")[0] || demo.id) + ".png";
+      const a = document.createElement("a");
+      a.download = name;
+      a.href = URL.createObjectURL(blob);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch (e) {
+      if ((e as Error).name !== "AbortError")
+        notify("Unable to export. Check browser permissions.");
+    }
+  }
+  const settings = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!scene && settings.current) settings.current.scrollTop = 0;
+  }, [scene, open]);
+  const choices = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open && scene)
+      choices.current
+        ?.querySelector("[aria-pressed=true]")
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [open, scene, state.bg]);
+  const background = backgrounds[state.bg];
+  const paperColor =
+    background.floor === "paper" ? background.color : state.customColor;
+  function setPaperColor(customColor: string) {
+    change({ bg: backgrounds.findIndex((b) => !b.color), customColor });
+  }
+  const count = model?.layers.length ?? 1;
+  function toggleStar(color: string) {
+    const next = favorite.includes(color)
+      ? favorite.filter((x) => x !== color)
+      : [color, ...favorite].slice(0, 10);
+    remember("favorites", next.join(","));
+    fav(next);
+  }
+  return (
+    <main
+      className={wide ? "wide" : ""}
+      onDragOver={(e) => {
+        e.preventDefault();
+        drop(true);
+      }}
+      onDragLeave={(e) => {
+        if (
+          !(e.relatedTarget instanceof Node) ||
+          !e.currentTarget.contains(e.relatedTarget)
+        )
+          drop(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        drop(false);
+        if (e.dataTransfer.files.length) load(e.dataTransfer.files[0]);
+      }}
+    >
+      <header>
+        <img src="/icon.svg" alt="" />
+        <h1>3D Print Preview</h1>
+        <ThemePicker />
+        <About />
+        <input
+          ref={input}
+          type="file"
+          hidden
+          accept=".stl,.step,.stp,.3mf,.gcode,.bgcode"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) load(f);
+            e.target.value = "";
+          }}
+        />
+        <button
+          className="outline"
+          aria-label="Open file"
+          title="Open STL, STEP, 3MF, G-code or BGCode"
+          onClick={() => input.current?.click()}
+          disabled={!!fatal || (!model && busy)}
+        >
+          <FolderOpen />
+          <span>Open file</span>
+        </button>
+        <button
+          className="primary"
+          aria-label="Save PNG"
+          title="Save PNG"
+          disabled={!model}
+          onClick={output}
+        >
+          <Download />
+          <span>Save PNG</span>
+        </button>
+      </header>
+      {sliceFile && (
+        <SliceDialog
+          initial={options}
+          filename={sliceFile}
+          close={stopLoad}
+          apply={(settings) => {
+            setSliceFile(undefined);
+            worker.current?.postMessage({ settings });
+          }}
+        />
+      )}
+      <section className="viewport">
+        <canvas
+          ref={canvas}
+          data-zoom={cam.zoom.toFixed(3)}
+          aria-label="3D print. Drag to rotate. Pinch or scroll to zoom. Tap then drag, or Shift-drag, to pan."
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={(e) => {
+            if (e.pointerType === "touch")
+              touches.current.down(e.nativeEvent, cam);
+            else mouse.current = e;
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerUp={endPointer}
+          onPointerCancel={endPointer}
+          onLostPointerCapture={endPointer}
+          onPointerMove={move}
+          onWheel={(e) => zoom(Math.exp(-e.deltaY * 0.0015))}
+        />
+        <div className="caption">
+          <div>
+            <Box />
+            {file ? (
+              file.name
+            ) : (
+              <>
+                <label className="demo-picker">
+                  {demo.name} <ChevronDown />
+                  <select
+                    aria-label="Demo model"
+                    value={demo.id}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const choice = demos.find((d) => d.id === e.target.value);
+                      if (choice) load(undefined, undefined, choice);
+                    }}
+                  >
+                    {demos.map((d) => (
+                      <option value={d.id} key={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <small>DEMO</small>
+              </>
+            )}
+          </div>
+          {model && (
+            <p>
+              {model.high
+                .map((n, i) => (n - model.low[i]).toFixed(1))
+                .join(" × ")}{" "}
+              mm {plate}
+              {model.sliceSettings && (
+                <>
+                  <br />
+                  {model.sliceSettings.nozzle} mm nozzle ·{" "}
+                  {model.sliceSettings.layerHeight.toFixed(2)} mm layers
+                </>
+              )}
+            </p>
+          )}
+          {file && <button onClick={() => load()}>Back to demo</button>}
+        </div>
+        <div className="tools">
+          <button title="Fit view (0)" onClick={() => change({ cam: home })}>
+            <House />
+          </button>
+          <button title="Zoom in (+)" onClick={() => zoom(1.2)}>
+            <Plus />
+          </button>
+          <button title="Zoom out (-)" onClick={() => zoom(1 / 1.2)}>
+            <Minus />
+          </button>
+          <button
+            title={wide ? "Exit full view" : "Full view"}
+            onClick={() => focus(!wide)}
+          >
+            {wide ? <Minimize /> : <Maximize />}
+          </button>
+        </div>
+        <div className="layer">
+          <Layers />
+          <strong>Layer</strong>
+          <input
+            aria-label="Layer"
+            type="range"
+            min={1}
+            max={count}
+            value={state.layer}
+            style={{
+              backgroundSize:
+                (count === 1 ? 100 : (100 * (state.layer - 1)) / (count - 1)) +
+                "% 100%",
+            }}
+            onChange={(e) => change({ layer: +e.target.value })}
+          />
+          <b>
+            {state.layer} <em>/ {count}</em>
+          </b>
+        </div>
+        {fatal ? (
+          <div className="status failure" role="alert">
+            {fatal.length <= 300 ? (
+              fatal
+            ) : (
+              <>
+                <strong>WebGPU could not render this scene.</strong>
+                <details>
+                  <summary>Technical details</summary>
+                  {fatal}
+                </details>
+              </>
+            )}
+          </div>
+        ) : (
+          busy &&
+          !sliceFile && (
+            <div className="status">
+              <LoaderCircle />
+              {gpu.current ? progress : "Starting WebGPU…"}{" "}
+              {model && <button onClick={stopLoad}>Cancel</button>}
+            </div>
+          )
+        )}
+        {message && (
+          <div role="status" className="status">
+            {message}
+            <button onClick={() => notify("")}>
+              <X />
+            </button>
+          </div>
+        )}
+        {drag && (
+          <div className="drop">Drop STL, STEP, 3MF, G-code or BGCode</div>
+        )}
+        {plates.length > 0 && (
+          <div className="status choose">
+            <strong>Select a plate</strong>
+            {plates.map((p) => (
+              <button key={p} onClick={() => load(pending.current, p)}>
+                {p}
+              </button>
+            ))}
+            <button onClick={() => setPlates([])}>Cancel</button>
+          </div>
+        )}
+      </section>
+      <aside className={open ? "expanded" : ""}>
+        <nav>
+          <button
+            aria-pressed={!scene}
+            onClick={() => {
+              showScene(false);
+              expand(true);
+            }}
+          >
+            <SlidersHorizontal />
+            Filament
+          </button>
+          <button
+            aria-pressed={scene}
+            onClick={() => {
+              showScene(true);
+              expand(true);
+            }}
+          >
+            <Photo />
+            Scene
+          </button>
+          <button
+            className="mobile"
+            aria-label="Toggle settings"
+            aria-expanded={open}
+            onClick={() => expand(!open)}
+          >
+            {open ? <ChevronDown /> : <ChevronUp />}
+          </button>
+        </nav>
+        <div
+          ref={settings}
+          className={scene ? "settings" : "settings filament"}
+        >
+          {!scene ? (
+            <>
+              {model && model.tools.length > 1 && (
+                <div
+                  className="filament-slots"
+                  role="group"
+                  aria-label="Filament slot"
+                >
+                  {model.tools.map((n, i) => (
+                    <button
+                      key={n}
+                      aria-pressed={i === slot}
+                      title={state.materials[i].color}
+                      style={{ order: n }}
+                      onClick={() => select(i)}
+                    >
+                      <i
+                        style={{ backgroundColor: state.materials[i].color }}
+                      />
+                      T{n}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="library">
+                <div className="row">
+                  Material presets
+                  <button
+                    className="reset"
+                    onClick={() =>
+                      edit(
+                        !file && demo.id === "benchy-indx-8t" && model
+                          ? benchyMaterials[model.tools[slot]]
+                          : material(
+                              0,
+                              model?.colors[model.tools[slot]] ||
+                                swatches[slot % swatches.length],
+                            ),
+                      )
+                    }
+                  >
+                    <RotateCcw /> Reset
+                  </button>
+                </div>
+                <div className="presets">
+                  {[0, 1, 2, 3, 5, 6, 7, 4].map((i) => {
+                    const value = material(
+                      i,
+                      presetColors[names[i]] ?? current.color,
+                    );
+                    return (
+                      <button
+                        key={i}
+                        aria-pressed={matches(current, value)}
+                        onClick={() => edit(value)}
+                      >
+                        <i
+                          className={`orb o${i}`}
+                          style={{ backgroundColor: value.color }}
+                        />
+                        {names[i]}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="row personal">
+                  My presets
+                  <button className="reset" onClick={() => setDraft("")}>
+                    <Plus /> Save preset
+                  </button>
+                </div>
+                {draft !== null && (
+                  <form
+                    className="savePreset"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const name = draft.trim();
+                      if (
+                        name &&
+                        storePresets([
+                          { name, settings: current },
+                          ...custom.filter((p) => p.name !== name),
+                        ])
+                      )
+                        setDraft(null);
+                    }}
+                  >
+                    <input
+                      required
+                      autoFocus
+                      maxLength={48}
+                      placeholder="Preset name"
+                      aria-label="Preset name"
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                    />
+                    <button disabled={!draft.trim()}>
+                      {custom.some((p) => p.name === draft.trim())
+                        ? "Update"
+                        : "Save"}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Cancel"
+                      onClick={() => setDraft(null)}
+                    >
+                      <X />
+                    </button>
+                  </form>
+                )}
+                {custom.map(({ name, settings }) => (
+                  <div key={name} className="customPreset">
+                    <button
+                      aria-pressed={matches(current, settings)}
+                      title={name}
+                      onClick={() => edit(settings)}
+                    >
+                      <i
+                        className={`orb o${settings.preset}`}
+                        style={{ backgroundColor: settings.color }}
+                      />
+                      <span>{name}</span>
+                      <small>{names[settings.preset]}</small>
+                    </button>
+                    <button
+                      aria-label={"Delete " + name}
+                      onClick={() => {
+                        if (window.confirm("Delete “" + name + "”?"))
+                          storePresets(custom.filter((p) => p.name !== name));
+                      }}
+                    >
+                      <Trash2 />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <hr />
+              <ColorInput
+                label="Color"
+                color={current.color}
+                onChange={(color) => edit({ color })}
+                favorites={favorite}
+                onFavorite={toggleStar}
+              />
+              <div className="colors" role="group" aria-label="Filament colors">
+                {swatches.map((c) => (
+                  <Swatch
+                    key={c}
+                    color={c}
+                    selected={c === current.color.toUpperCase()}
+                    onChange={(color) => edit({ color })}
+                  />
+                ))}
+              </div>
+              {(["rough", "clear"] as const).map((k) => (
+                <label key={k}>
+                  <span className="row">
+                    {k === "rough" ? "Roughness" : "Transparency"}
+                    <output>{current[k]}%</output>
+                  </span>
+                  <input
+                    type="range"
+                    value={current[k]}
+                    style={{ backgroundSize: current[k] + "% 100%" }}
+                    onChange={(e) => edit({ [k]: +e.target.value })}
+                  />
+                </label>
+              ))}
+              <hr />
+              {(["Silk", "Particles", "Glitter"] as const).map((n, i) => {
+                const k = n.toLowerCase() as "silk" | "particles" | "glitter";
+                return (
+                  <button
+                    key={k}
+                    className="row switch"
+                    role="switch"
+                    aria-checked={current[k]}
+                    onClick={() => edit({ [k]: !current[k] })}
+                  >
+                    {[<Sun />, <Grip />, <Star />][i]}
+                    {n}
+                    <i />
+                  </button>
+                );
+              })}
+            </>
+          ) : (
+            <>
+              <div className="row">Lighting</div>
+              <div className="lights" role="group" aria-label="Lighting">
+                {lights.map(({ name }, i) => (
+                  <button
+                    key={name}
+                    aria-pressed={state.light === i}
+                    onClick={() => change({ light: i })}
+                  >
+                    <i />
+                    {name}
+                  </button>
+                ))}
+              </div>
+              <ColorInput
+                label="Background color"
+                color={paperColor}
+                onChange={setPaperColor}
+                favorites={favorite}
+                onFavorite={toggleStar}
+              />
+              <div className="backgrounds" ref={choices}>
+                {backgrounds.map(({ name, color, floor }, i) => {
+                  const paper = floor === "paper" || floor === "flat";
+                  const shade = color ?? state.customColor;
+                  return (
+                    <button
+                      key={name}
+                      title={name}
+                      aria-pressed={state.bg === i}
+                      className={paper ? "paper-choice" : "surface-choice"}
+                      onClick={() => {
+                        change({ bg: i });
+                        if (!color) expand(true);
+                      }}
+                    >
+                      <b
+                        style={{
+                          backgroundColor: shade,
+                          color: contrast(shade),
+                        }}
+                        className={floor}
+                      >
+                        {state.bg === i ? <Check /> : !color && <Pipette />}
+                      </b>
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+              <hr />
+              <div className="row">Visible paths</div>
+              {["Support", "Wipe tower", "Skirt & brim"].map((n, i) => (
+                <button
+                  className="row switch"
+                  key={n}
+                  role="switch"
+                  aria-checked={!(state.hidden & (1 << i))}
+                  onClick={() => change({ hidden: state.hidden ^ (1 << i) })}
+                >
+                  {n}
+                  <i />
+                </button>
+              ))}
+              <hr />
+              <button
+                className="row switch"
+                role="switch"
+                aria-checked={state.banana}
+                onClick={() => change({ banana: !state.banana, cam: home })}
+              >
+                Banana for scale
+                <i />
+              </button>
+              <p>
+                Drag to rotate. Pinch or scroll to zoom. To pan, tap once, then
+                immediately drag with one finger, or Shift-drag with a mouse.
+              </p>
+              <p>
+                Open STL, STEP, 3MF, G-code or BGCode up to 200 MiB. Use Slice
+                settings to adjust the nozzle and layer height. Models use 15%
+                infill. Select a tool to edit its filament. Appearance and
+                transparency are approximate.
+              </p>
+            </>
+          )}
+        </div>
+        <footer>
+          <ShieldCheck />
+          Files stay on your device
+        </footer>
+      </aside>
+    </main>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
+if (import.meta.env.PROD && "serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => {
+    // A local HTTPS preview may support WebGPU without offline caching.
+  });

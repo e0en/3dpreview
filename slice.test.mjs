@@ -1,0 +1,638 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { test } from "node:test";
+import { zipSync, strToU8 } from "fflate";
+import { chromium } from "playwright-core";
+import init from "manifold-3d";
+import { parse, read, stride } from "./src/path.ts";
+import { preview } from "vite";
+
+test("8T deck and roof corners use only their assigned tools", async () => {
+  const name = "benchy-indx-8t.bgcode";
+  const { model } = await read(readFileSync("public/" + name), name);
+  const deck = new Set(),
+    roof = new Set();
+  for (const chunk of model.chunks) {
+    for (let i = 0; i < chunk.length; i += stride) {
+      // Sample the sloping bow deck and the aft roof in model coordinates.
+      const x = (chunk[i] + chunk[i + 3]) / 2 - 125;
+      const y = (chunk[i + 1] + chunk[i + 4]) / 2 - 110;
+      const z = chunk[i + 2];
+      const tool = model.tools[chunk[i + 8] % 32];
+      if (
+        x > 15 &&
+        x < 24 &&
+        Math.abs(y) < 4 &&
+        Math.abs(z - 11.43 - 0.3 * x) < 0.35
+      )
+        deck.add(tool);
+      if (x < -7.5 && z > 36.9 + 0.097 * x && z < 38) roof.add(tool);
+    }
+  }
+  assert.deepEqual([...deck], [1]);
+  assert.deepEqual([...roof], [5]);
+});
+
+test(
+  "public build works offline in Chromium",
+  { timeout: 30000 },
+  async (t) => {
+    const policies = readFileSync("dist/_headers", "utf8").split(
+      "/assets/worker-slicer-*",
+    );
+    assert.equal(policies.length, 2);
+    assert.doesNotMatch(policies[0], /'unsafe-eval'/);
+    const workerPolicy = policies[1].match(/Content-Security-Policy: (.+)/)[1];
+    const server = await preview({
+      preview: { host: "127.0.0.1", port: 0 },
+      plugins: [
+        {
+          name: "slicer-policy-test",
+          configurePreviewServer({ middlewares }) {
+            middlewares.use((req, res, next) => {
+              if (req.url.startsWith("/assets/worker-slicer-"))
+                res.setHeader("Content-Security-Policy", workerPolicy);
+              next();
+            });
+          },
+        },
+      ],
+    });
+    t.after(() => server.close());
+    await t.test(
+      "source downloads stay outside the offline cache",
+      async () => {
+        const base = server.resolvedUrls.local[0];
+        for (const file of readdirSync("dist", { recursive: true })) {
+          assert.ok(statSync("dist/" + file).size <= 25 * 1024 * 1024, file);
+        }
+        const html = await (await fetch(new URL("/source/", base))).text();
+        assert.ok(html.includes('href="https://github.com/e0en/3dpreview"'));
+        for (const name of ["web", "importer", "occt"]) {
+          const filename = name + ".tar.gz";
+          assert.ok(html.includes('href="' + filename + '"'));
+          const res = await fetch(new URL("/source/" + filename, base), {
+            method: "HEAD",
+          });
+          assert.equal(res.status, 200);
+          assert.ok(Number(res.headers.get("content-length")) > 100000);
+        }
+        assert.doesNotMatch(
+          readFileSync("dist/sw.js", "utf8"),
+          /\.tar\.gz|StackableLabeledBin/,
+        );
+        assert.match(
+          readFileSync("dist/licenses.txt", "utf8"),
+          /Open CASCADE exception/,
+        );
+        assert.match(
+          readFileSync("dist/agpl.txt", "utf8"),
+          /GNU AFFERO GENERAL PUBLIC LICENSE/,
+        );
+      },
+    );
+    const browser = await chromium.launch({
+      executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
+    });
+    t.after(() => browser.close());
+    await t.test(
+      "first visit shows About and the menu reopens it offline",
+      async () => {
+        const intro = await browser.newPage({
+          viewport: { width: 375, height: 812 },
+        });
+        await intro.goto(server.resolvedUrls.local[0]);
+        assert.equal(
+          await intro
+            .locator("header")
+            .getByRole("button", { name: "Slice settings" })
+            .count(),
+          0,
+        );
+        const dialog = intro.getByRole("dialog", { name: "3D Print Preview" });
+        await dialog.getByRole("button", { name: "Get started" }).click();
+        await intro.evaluate(async () => {
+          await navigator.serviceWorker.ready;
+        });
+        await intro.context().setOffline(true);
+        await intro.reload();
+        const about = intro.getByRole("button", { name: "About" });
+        await about.waitFor();
+        assert.equal(await dialog.isVisible(), false);
+        await about.click();
+        await dialog.getByText("Preview limits").waitFor();
+        await dialog
+          .getByRole("listitem")
+          .filter({ hasText: "ColorMix" })
+          .waitFor();
+        assert.equal(
+          await dialog
+            .locator(".intro")
+            .evaluate(
+              (p) =>
+                p.clientHeight <=
+                Math.ceil(parseFloat(getComputedStyle(p).lineHeight)),
+            ),
+          true,
+        );
+        await dialog.getByText("Open source").waitFor();
+        assert.equal(
+          await dialog
+            .getByRole("link", { name: "View on GitHub" })
+            .getAttribute("href"),
+          "https://github.com/e0en/3dpreview",
+        );
+        assert.equal(
+          await dialog
+            .getByRole("link", { name: "Source code" })
+            .getAttribute("href"),
+          "/source/",
+        );
+        const [licenses] = await Promise.all([
+          intro.waitForEvent("popup"),
+          dialog.getByRole("link", { name: "Third-party licenses" }).click(),
+        ]);
+        assert.match(await licenses.locator("body").innerText(), /manifold-3d/);
+        await licenses.close();
+        await intro.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await intro.close();
+      },
+    );
+    await t.test(
+      "appearance follows the system until explicitly set",
+      async () => {
+        const page = await browser.newPage({ colorScheme: "dark" });
+        await page.goto(server.resolvedUrls.local[0]);
+        await page.getByText("Get started").click();
+        const picker = page.getByLabel("Appearance");
+        const expectTheme = async (theme) => {
+          await page.waitForFunction(
+            (value) =>
+              getComputedStyle(document.documentElement).colorScheme === value,
+            theme,
+          );
+        };
+        await expectTheme("dark");
+        await page.emulateMedia({ colorScheme: "light" });
+        await expectTheme("light");
+        await picker.selectOption("dark");
+        await page.reload();
+        await expectTheme("dark");
+        await picker.selectOption("system");
+        await expectTheme("light");
+        await page.close();
+      },
+    );
+    await t.test(
+      "filament and paper share favorite colors but keep separate selections",
+      async () => {
+        const page = await browser.newPage({
+          viewport: { width: 375, height: 812 },
+        });
+        await page.goto(server.resolvedUrls.local[0]);
+        const click = (name) =>
+          page.getByRole("button", { name, exact: true }).click();
+        await click("Get started");
+        await click("Filament");
+        await click("Matte");
+        await click("Glossy");
+        const filament = page.getByLabel("Hex color", { exact: true });
+        await filament.fill("#abc");
+        await filament.press("Enter");
+        assert.equal(await filament.inputValue(), "#AABBCC");
+        await click("Favorite color");
+        await click("Scene");
+        assert.equal(
+          await page
+            .getByRole("button", { name: "White", exact: true })
+            .count(),
+          0,
+        );
+        await click("Charcoal");
+        const paper = page.getByLabel("Hex background color");
+        assert.equal(await paper.inputValue(), "#303239");
+        await click("#AABBCC");
+        assert.equal(await paper.inputValue(), "#AABBCC");
+        assert.equal(
+          await page.locator(".backgrounds [aria-pressed=true]").innerText(),
+          "Custom",
+        );
+        await paper.fill("ffffff");
+        await paper.press("Enter");
+        assert.equal(await paper.inputValue(), "#FFFFFF");
+        await paper.fill("123");
+        await paper.press("Escape");
+        assert.equal(await paper.inputValue(), "#FFFFFF");
+        await click("Filament");
+        assert.equal(await filament.inputValue(), "#AABBCC");
+        await page.close();
+      },
+    );
+    await t.test(
+      "lighting choices are independent of the background",
+      async () => {
+        const view = await browser.newPage();
+        await view.goto(server.resolvedUrls.local[0]);
+        await view.getByText("Get started").click();
+        await view.getByRole("button", { name: "Scene", exact: true }).click();
+        const lights = view.getByRole("group", { name: "Lighting" });
+        const selected = lights.locator('[aria-pressed="true"]');
+        assert.equal(await selected.innerText(), "Studio");
+        for (const name of ["Softbox", "Side light", "Studio"]) {
+          await lights.getByRole("button", { name }).click();
+          assert.equal(await selected.innerText(), name);
+          assert.equal(
+            await view
+              .locator('.backgrounds [aria-pressed="true"]')
+              .innerText(),
+            "Cutting mat",
+          );
+        }
+        await view.close();
+      },
+    );
+    const page = await browser.newPage();
+    await page.goto(
+      new URL("/licenses.txt", server.resolvedUrls.local[0]).href,
+    );
+    await page.evaluate(async () => {
+      await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+    });
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await page.context().setOffline(true);
+    const worker = readdirSync("dist/assets").find((name) =>
+      /^worker-slicer-.*\.js$/.test(name),
+    );
+    const read = (name, data, plate, settings, demo) =>
+      page.evaluate(
+        ({ worker, name, data, plate, stride, settings, demo }) =>
+          new Promise((resolve, reject) => {
+            const job = new Worker("/assets/" + worker, { type: "module" });
+            job.onerror = (e) => reject(Error(e.message));
+            let prompted = false;
+            job.onmessage = ({
+              data: { model, progress, needsSettings, ...result },
+            }) => {
+              if (needsSettings) {
+                prompted = true;
+                job.postMessage({
+                  settings: { nozzle: 0.6, layerHeight: 0.25 },
+                });
+                return;
+              }
+              if (progress) return;
+              job.terminate();
+              if (!model) return resolve(result);
+              const { layers, low, high, chunks } = model;
+              resolve({
+                prompted,
+                layers: layers.length,
+                settings: model.sliceSettings,
+                width: chunks[0][(layers[0] - 1) * stride + 6],
+                height: chunks[0][(layers[0] - 1) * stride + 7],
+                tools: model.tools,
+                colors: model.colors,
+                low,
+                high,
+                first: layers[0],
+                middle: layers[5] - layers[4],
+                crossesCenter: chunks.some((chunk) => {
+                  for (let i = 0; i < chunk.length; i += stride) {
+                    const x = (chunk[i] + chunk[i + 3]) / 2,
+                      y = (chunk[i + 1] + chunk[i + 4]) / 2;
+                    if (Math.abs(x) < 3 && Math.abs(y) < 3) return true;
+                  }
+                  return false;
+                }),
+                finite: chunks.every((c) => c.every(Number.isFinite)),
+              });
+            };
+            job.postMessage({
+              file: demo ? undefined : new File([new Uint8Array(data)], name),
+              demo,
+              plate,
+              settings,
+            });
+          }),
+        { worker, name, data: Array.from(data), plate, stride, settings, demo },
+      );
+    await t.test("the Gridfinity Bin G-code loads offline", async () => {
+      const bin = await read("", [], undefined, undefined, "gridfinity");
+      assert.equal(bin.settings, undefined);
+      assert.equal(bin.layers, 231);
+      assert.deepEqual(
+        bin.high.map((x, i) => +(x - bin.low[i]).toFixed(1)),
+        [41.2, 41.2, 46.2],
+      );
+      assert.ok(bin.finite);
+    });
+    await t.test(
+      "the cached Benchy demos load with their own tool maps",
+      async () => {
+        const demo = (id) => read("", [], undefined, undefined, id);
+        const single = await demo("benchy");
+        assert.deepEqual(single.tools, [0]);
+        const multi = await demo("benchy-indx-8t");
+        assert.equal(multi.layers, 240);
+        assert.deepEqual(multi.tools.sort(), [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert.deepEqual(multi.colors, [
+          "#20212B",
+          "#C4C6CE",
+          "#FAF9F6",
+          "#FF8B16",
+          "#FFEB08",
+          "#F31A2B",
+          "#0086DB",
+          "#68D638",
+        ]);
+        assert.equal(multi.settings, undefined);
+      },
+    );
+    const bytes = readFileSync("test/cube.stl");
+    const cube = await read("cube.STL", bytes);
+    assert.equal(cube.layers, 100);
+    assert.deepEqual(
+      cube.high.map((v, i) => v - cube.low[i]),
+      [20, 20, 20],
+    );
+    assert.ok(cube.finite && cube.first > cube.middle && cube.middle > 8);
+    assert.ok(cube.crossesCenter);
+    assert.deepEqual(cube.settings, { nozzle: 0.4, layerHeight: 0.2 });
+    const coarse = await read("cube.stl", bytes, undefined, {
+      nozzle: 0.8,
+      layerHeight: 0.4,
+    });
+    assert.equal(coarse.layers, 50);
+    assert.equal(coarse.width, Math.fround(0.9));
+    assert.equal(coarse.height, Math.fround(0.4));
+    assert.ok(coarse.first < cube.first && coarse.middle < cube.middle);
+    const fine = await read("cube.stl", bytes, undefined, {
+      nozzle: 0.25,
+      layerHeight: 0.1,
+    });
+    assert.equal(fine.layers, 200);
+    assert.equal(fine.width, 0.28125);
+    for (const layerHeight of [0, 0.19, 0.125]) {
+      const result = await read("cube.stl", bytes, undefined, {
+        nozzle: 0.25,
+        layerHeight,
+      });
+      assert.match(result.error, /layer height/);
+    }
+    assert.match(
+      (
+        await read("cube.stl", bytes, undefined, {
+          nozzle: 0,
+          layerHeight: 0.1,
+        })
+      ).error,
+      /nozzle/,
+    );
+    const fixed = await read(
+      "fixed.gcode",
+      strToU8(";WIDTH:0.5\n;HEIGHT:0.15\nG1 Z0.15\nG1 X10 E1"),
+      undefined,
+      coarse.settings,
+    );
+    assert.equal(fixed.settings, undefined);
+    assert.equal(fixed.width, 0.5);
+    assert.equal(fixed.height, Math.fround(0.15));
+    const api = await init();
+    api.setup();
+    const frame = api.Manifold.cube([20, 20, 2], true)
+      .subtract(api.Manifold.cube([6, 6, 4], true))
+      .getMesh();
+    const lines = ["solid frame"];
+    for (let i = 0; i < frame.triVerts.length; i += 3) {
+      lines.push("facet normal 0 0 0", "outer loop");
+      for (const index of frame.triVerts.subarray(i, i + 3)) {
+        lines.push(
+          "vertex " +
+            frame.vertProperties.subarray(index * 3, index * 3 + 3).join(" "),
+        );
+      }
+      lines.push("endloop", "endfacet");
+    }
+    lines.push("endsolid frame");
+    const hollow = await read("frame.stl", strToU8(lines.join("\n")));
+    assert.equal(hollow.layers, 10);
+    assert.equal(hollow.crossesCenter, false);
+    const step = readFileSync(
+      "node_modules/occt-import-js/test/testfiles/cube-10x10mm/Cube 10x10.stp",
+    );
+    assert.equal(
+      (await read("cube.step", step, undefined, coarse.settings)).layers,
+      25,
+    );
+    const tetra = `<mesh><vertices>
+    <vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/>
+    <vertex x="0" y="1" z="0"/><vertex x="0" y="0" z="1"/>
+  </vertices><triangles>
+    <triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
+    <triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/>
+  </triangles></mesh>`;
+    const files = {
+      "3D/3dmodel.model": strToU8(`<model unit="centimeter"><resources>
+    <object id="1">${tetra}</object>
+    <object id="2"><components><component objectid="1"/></components></object>
+    </resources><build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 2 0 0"/></build></model>`),
+    };
+    await t.test(
+      "only unsliced imports request nozzle and layer settings",
+      async () => {
+        for (const [name, data] of [
+          ["cube.stl", bytes],
+          ["cube.stp", step],
+          ["part.3mf", zipSync(files)],
+        ]) {
+          const sliced = await read(name, data, undefined, null);
+          assert.equal(sliced.prompted, true, name);
+          assert.deepEqual(sliced.settings, { nozzle: 0.6, layerHeight: 0.25 });
+        }
+        const paths = strToU8("G1 Z0.2\nG1 X10 E1");
+        for (const [name, data] of [
+          ["part.gcode", paths],
+          ["plate.3mf", zipSync({ ...files, "plate.gcode": paths })],
+        ]) {
+          const saved = await read(name, data, undefined, null);
+          assert.equal(saved.prompted, false, name);
+          assert.equal(saved.layers, 1);
+        }
+      },
+    );
+    const model = await read("part.3mf", zipSync(files));
+    const thin = await read(
+      "part.3mf",
+      zipSync(files),
+      undefined,
+      fine.settings,
+    );
+    assert.ok(thin.layers > model.layers);
+    assert.deepEqual(thin.settings, fine.settings);
+    assert.ok(model.finite && model.low[0] >= 20 && model.high[0] > 28);
+    // A single missing face at the clipped tip, as in the goldfish export.
+    const clipped = (gap) =>
+      zipSync({
+        "3D/3dmodel.model":
+          strToU8(`<model><resources><object id="1"><mesh><vertices>
+      <vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/>
+      <vertex x="0" y="0" z="10"/><vertex x="${gap}" y="0" z="10"/><vertex x="0" y="${gap}" z="10"/>
+    </vertices><triangles>
+      <triangle v1="0" v2="2" v3="1"/>
+      <triangle v1="0" v2="1" v3="4"/><triangle v1="4" v2="3" v3="0"/>
+      <triangle v1="1" v2="2" v3="5"/><triangle v1="5" v2="4" v3="1"/>
+      <triangle v1="2" v2="0" v3="3"/><triangle v1="3" v2="5" v3="2"/>
+    </triangles></mesh></object></resources><build><item objectid="1"/></build></model>`),
+      });
+    assert.ok((await read("sliver.3mf", clipped(0.1))).finite);
+    assert.match((await read("open.3mf", clipped(1))).error, /mesh/);
+    const paint = tetra.replace(
+      'v3="3"',
+      'v3="3" slic3rpe:mmu_segmentation="80C1"',
+    );
+    const painted = await read(
+      "mmu.3mf",
+      zipSync({
+        "3D/3dmodel.model":
+          strToU8(`<model xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06" unit="centimeter"><resources>
+        <object id="1">${paint}</object></resources><build><item objectid="1"/></build></model>`),
+        "Metadata/Slic3r_PE.config": strToU8(
+          "; filament_colour = #FF8000;#FF8000;#FF8000\n; extruder_colour = #000000;#FF3300;#0000FF",
+        ),
+      }),
+    );
+    assert.deepEqual(painted.tools.sort(), [0, 1, 2]);
+    assert.deepEqual(painted.colors, ["#000000", "#FF3300", "#0000FF"]);
+    const assembly = await read(
+      "parts.3mf",
+      zipSync({
+        "3D/3dmodel.model": strToU8(`<model unit="centimeter"><resources>
+        <object id="1">${tetra}</object><object id="2">${tetra}</object>
+        <object id="3"><components><component objectid="1"/><component objectid="2" transform="1 0 0 0 1 0 0 0 1 2 0 0"/></components></object>
+        </resources><build><item objectid="3"/></build></model>`),
+        "Metadata/model_settings.config": strToU8(
+          '<config><object id="3"><metadata key="extruder" value="2"/><part id="2"><metadata key="extruder" value="5"/></part></object></config>',
+        ),
+      }),
+    );
+    assert.deepEqual(assembly.tools, [1, 4]);
+    assert.equal(assembly.layers, model.layers);
+    const plate = await read(
+      "print.gcode.3mf",
+      zipSync({
+        "Metadata/plate_2.gcode": strToU8("M83\nT1\nG1 X5 E1\nT0\nG1 X10 E1"),
+        "Metadata/project_settings.config": strToU8(
+          '{"filament_colour":["#AABBCC","#CCCCCC"]}',
+        ),
+        "Metadata/slice_info.config": strToU8(
+          '<config><plate><metadata key="index" value="1"/><filament id="1" color="#000000"/></plate><plate><metadata key="index" value="2"/><filament id="2" color="#111111"/></plate></config>',
+        ),
+      }),
+    );
+    assert.deepEqual(plate.tools, [1, 0]);
+    assert.deepEqual(plate.colors, ["#AABBCC", "#111111"]);
+    files["a.gcode"] = files["b.gcode"] = strToU8("G1 Z0.2\nG1 X10 E1");
+    const sliced = zipSync(files);
+    assert.deepEqual((await read("part.3mf", sliced)).plates.sort(), [
+      "a.gcode",
+      "b.gcode",
+    ]);
+    assert.equal((await read("part.3mf", sliced, "b.gcode")).layers, 1);
+    assert.match((await read("broken.stl", new Uint8Array())).error, /mesh/);
+  },
+);
+
+test("MMU and toolchanger moves keep sparse tool IDs, palette and tower roles", () => {
+  const model = parse(
+    strToU8(`M83
+;TYPE:External perimeter
+T3 S1 L0 D0
+G1 X1 E1
+T-1 ; park
+G1 X2 E1
+T0
+;FLUSH_START
+G1 X3 E1
+;FLUSH_END
+G1 X4 E1
+;TYPE:Wipe tower
+M1020 S5 H1
+G1 X5 E1
+T255
+G1 X6 E1
+M621 S3A
+G1 X7 E1
+MMU_CHANGE_TOOL TOOL=5
+G1 X8 E1
+ACTIVATE_EXTRUDER EXTRUDER=extruder
+G1 X9 E1
+; filament_colour = #111111;#222222;#333333;#444444
+; extruder_colour = #FF0000;;;#00FF00
+`),
+  );
+  assert.deepEqual(model.tools, [3, 0, 5]);
+  assert.deepEqual(model.colors, ["#FF0000", "#222222", "#333333", "#00FF00"]);
+  assert.deepEqual(model.layers, [6]);
+  assert.deepEqual(
+    Array.from(model.chunks[0]).filter((_, i) => i % stride === 8),
+    [0, 1, 66, 64, 66, 65],
+  );
+});
+
+test("a rounded perimeter shares every ring, including the closing seam", () => {
+  const {
+    chunks: [data],
+  } = parse([
+    {
+      points: [
+        [0, 0],
+        [10, 0],
+        [10, 10],
+        [0, 10],
+      ],
+      z: 0.2,
+      height: 0.2,
+      width: 0.45,
+      tool: 0,
+      closed: true,
+    },
+  ]);
+  let rounded = false;
+  for (let i = 0; i < data.length; i += stride) {
+    const j = (i + stride) % data.length;
+    assert.deepEqual(data.slice(i + 3, i + 6), data.slice(j, j + 3));
+    assert.deepEqual(data.slice(i + 13, i + 15), data.slice(j + 6, j + 8));
+    assert.equal(data[i + 10], data[j + 9]);
+    if (data[i] > 9.5 && data[i] < 10 && data[i + 1] > 0 && data[i + 1] < 0.5)
+      rounded = true;
+  }
+  assert.ok(rounded);
+});
+
+test("sharp turns share a ring but travel, retraction and tool changes separate runs", () => {
+  const {
+    chunks: [data],
+  } = parse(
+    strToU8(`M83
+G1 X10 E1
+;WIDTH:0.6
+G1 Y10 E1
+G0 X11
+G0 X10
+G1 X20 E1
+G1 E-1
+G1 E1
+G1 Y20 E1
+T1
+G1 X30 E1`),
+  );
+  assert.equal(data[10], Math.fround(Math.PI / 4));
+  assert.equal(data[10], data[stride + 9]);
+  assert.equal(data[13], data[stride + 6]);
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((i) => data[i * stride + 12]),
+    [0, 0, 1, 2, 3],
+  );
+});

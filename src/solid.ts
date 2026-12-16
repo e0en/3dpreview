@@ -1,0 +1,392 @@
+import type { Manifold, ManifoldToplevel, Mat4 } from "manifold-3d";
+import { SaxesParser } from "saxes";
+import { unzipSync } from "fflate";
+import occtUrl from "occt-import-js/dist/occt-import-js.wasm?url";
+import { Matrix4, Vector3 } from "three";
+import { surfacePaint, type Surface, type Paint } from "./paint.ts";
+import {
+  Palette,
+  projectPalette,
+  projectSettings,
+  prusaSettings,
+} from "./palette.ts";
+import { limit } from "./path.ts";
+
+const maxFaces = 2_000_000;
+const tooLarge = "Model exceeds 2 million triangles.";
+const invalid = "Cannot slice this mesh. Check for open or overlapping faces.";
+
+// Some indexed 3MF exports omit a sliver smaller than one layer. Only
+// close a single triangular boundary, then let Manifold recheck the solid.
+function patchSliver(
+  vertices: Float32Array,
+  faces: Uint32Array,
+  transform: Matrix4,
+) {
+  const count = vertices.length / 3;
+  const boundary = new Set<number>();
+  for (let i = 0; i < faces.length; i++) {
+    const a = faces[i],
+      b = faces[i % 3 === 2 ? i - 2 : i + 1];
+    if (!boundary.delete(b * count + a)) boundary.add(a * count + b);
+  }
+  if (boundary.size !== 3) return;
+  const [edge] = boundary,
+    a = Math.floor(edge / count),
+    b = edge % count;
+  const next = [...boundary].find((e) => Math.floor(e / count) === b);
+  if (next === undefined) return;
+  const c = next % count;
+  if (!boundary.has(c * count + a)) return;
+  const vertex = (i: number) =>
+    new Vector3().fromArray(vertices, i * 3).applyMatrix4(transform);
+  for (const e of boundary) {
+    if (vertex(Math.floor(e / count)).distanceTo(vertex(e % count)) > 0.2)
+      return;
+  }
+  const patched = new Uint32Array(faces.length + 3);
+  patched.set(faces);
+  patched.set([c, b, a], faces.length);
+  return patched;
+}
+
+function mesh(
+  api: ManifoldToplevel,
+  vertices: ArrayLike<number>,
+  faces?: number[],
+  transform?: Matrix4,
+) {
+  const count = faces ? faces.length / 3 : vertices.length / 9;
+  if (!count || !Number.isInteger(count)) throw Error(invalid);
+  if (count > maxFaces) throw Error(tooLarge);
+  const vertProperties =
+    vertices instanceof Float32Array ? vertices : new Float32Array(vertices);
+  if (
+    !vertProperties.every(Number.isFinite) ||
+    faces?.some(
+      (i) => !Number.isInteger(i) || i < 0 || i >= vertices.length / 3,
+    )
+  )
+    throw Error(invalid);
+  const triVerts = faces
+    ? new Uint32Array(faces)
+    : new Uint32Array(count * 3).map((_, i) => i);
+  const data = new api.Mesh({ numProp: 3, vertProperties, triVerts });
+  try {
+    return new api.Manifold(data.merge());
+  } catch {
+    const patched =
+      transform &&
+      count % 2 === 1 &&
+      patchSliver(vertProperties, triVerts, transform);
+    if (patched)
+      return new api.Manifold(
+        new api.Mesh({ numProp: 3, vertProperties, triVerts: patched }),
+      );
+    throw Error(invalid);
+  }
+}
+
+function stl(api: ManifoldToplevel, bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const count = bytes.length >= 84 ? view.getUint32(80, true) : 0;
+  if (count && 84 + 50 * count <= bytes.length) {
+    if (count > maxFaces) throw Error(tooLarge);
+    const vertices = new Float32Array(count * 9);
+    for (let i = 0; i < count; i++)
+      for (let j = 0; j < 9; j++)
+        vertices[i * 9 + j] = view.getFloat32(96 + i * 50 + j * 4, true);
+    return mesh(api, vertices);
+  }
+  const vertices: number[] = [];
+  const text = new TextDecoder().decode(bytes);
+  for (const [, x, y, z] of text.matchAll(
+    /\bvertex\s+(\S+)\s+(\S+)\s+(\S+)/gi,
+  )) {
+    if (vertices.length >= maxFaces * 9) throw Error(tooLarge);
+    vertices.push(+x, +y, +z);
+  }
+  return mesh(api, vertices);
+}
+
+type Instance = { key: string; transform?: Mat4 };
+
+type Part = Omit<Surface, "transform"> & {
+  components: Instance[];
+  tool?: number;
+  id: string;
+};
+export type Volume = { body: Manifold; tool: number; paint?: Paint };
+const modelSettings = [
+  "Metadata/Slic3r_PE_model.config",
+  "Metadata/model_settings.config",
+];
+
+function assignments(files: Record<string, Uint8Array>) {
+  const tools = new Map<string, number>();
+  const ranges = new Map<
+    string,
+    { start: number; end: number; tool: number }[]
+  >();
+  for (const path of modelSettings) {
+    if (!files[path]) continue;
+    const parser = new SaxesParser();
+    let object = "",
+      part = "",
+      range: number[] | undefined;
+    parser.on("opentag", ({ name, attributes: a }) => {
+      if (name === "object") object = a.id;
+      if (name === "part") part = a.id;
+      if (name === "volume") range = [+a.firstid, +a.lastid + 1];
+      if (name !== "metadata" || a.key !== "extruder") return;
+      const tool = Number(a.value) - 1;
+      if (!Number.isInteger(tool) || tool < 0 || tool >= 255) return;
+      if (range) {
+        const list = ranges.get(object) ?? [];
+        list.push({ start: range[0], end: range[1], tool });
+        ranges.set(object, list);
+      } else tools.set(part ? object + "/" + part : object, tool);
+    });
+    parser.on("closetag", ({ name }) => {
+      if (name === "volume") range = undefined;
+      if (name === "part") part = "";
+    });
+    parser.write(new TextDecoder().decode(files[path])).close();
+  }
+  return { tools, ranges };
+}
+
+function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
+  let total = 0;
+  const files = unzipSync(bytes, {
+    filter: (f) => {
+      if (!/\.model$/i.test(f.name)) {
+        if (
+          ![projectSettings, prusaSettings, ...modelSettings].includes(f.name)
+        )
+          return false;
+        if (f.originalSize > 2 ** 22) throw Error("3MF settings too large.");
+      }
+      total += f.originalSize;
+      if (total > limit) throw Error("Unpacked 3MF exceeds 200 MiB.");
+      return true;
+    },
+  });
+  const palette = projectPalette(files);
+  const { tools, ranges } = assignments(files);
+  const parts = new Map<string, Part>();
+  const build: Instance[] = [];
+  const units = new Map(
+    Object.entries({
+      micron: 0.001,
+      millimeter: 1,
+      centimeter: 10,
+      inch: 25.4,
+      foot: 304.8,
+      meter: 1000,
+    }),
+  );
+  let scale = 1,
+    vertices = 0,
+    faces = 0;
+  for (const [file, data] of Object.entries(files)) {
+    if (!/\.model$/i.test(file)) continue;
+    let part: Part | undefined;
+    let group = "",
+      index = 0;
+    const materials = new Map<string, number>();
+    const path = "/" + file.replace(/^\//, "");
+    const parser = new SaxesParser();
+    parser.on("opentag", ({ name, attributes: a }) => {
+      switch (name.split(":").pop()) {
+        case "model":
+          if (a.unit) scale = units.get(a.unit) ?? NaN;
+          break;
+        case "basematerials":
+        case "colorgroup":
+          group = a.id;
+          index = 0;
+          break;
+        case "base":
+        case "color": {
+          const slot = materials.size;
+          if (slot >= 255) throw Error("Too many 3MF materials.");
+          materials.set(group + "/" + index++, slot);
+          if (!palette.colors[slot])
+            palette.color(slot, a.displaycolor || a.color);
+          break;
+        }
+        case "object":
+          part = {
+            id: a.id,
+            vertices: [],
+            faces: [],
+            components: [],
+            paint: [],
+            tool: materials.get(a.pid + "/" + a.pindex),
+          };
+          parts.set(path + "#" + a.id, part);
+          break;
+        case "vertex":
+          if (++vertices > 3 * maxFaces) throw Error(tooLarge);
+          part?.vertices.push(+a.x, +a.y, +a.z);
+          break;
+        case "triangle":
+          if (++faces > maxFaces) throw Error(tooLarge);
+          if (part) {
+            const paint =
+              a["slic3rpe:mmu_segmentation"] ||
+              a.paint_color ||
+              materials.get(a.pid + "/" + a.p1);
+            if (paint !== undefined) part.paint[part.faces.length / 3] = paint;
+            part.faces.push(+a.v1, +a.v2, +a.v3);
+          }
+          break;
+        case "item":
+        case "component": {
+          if (a.printable === "0" || a.printable === "false") break;
+          const target = a["p:path"] || path;
+          const ref: Instance = { key: target + "#" + a.objectid };
+          if (a.transform) {
+            const t = a.transform.trim().split(/\s+/).map(Number);
+            if (t.length !== 12 || !t.every(Number.isFinite))
+              throw Error("Invalid 3MF transform.");
+            ref.transform = [
+              t[0],
+              t[1],
+              t[2],
+              0,
+              t[3],
+              t[4],
+              t[5],
+              0,
+              t[6],
+              t[7],
+              t[8],
+              0,
+              t[9],
+              t[10],
+              t[11],
+              1,
+            ];
+          }
+          if (name.endsWith("item")) build.push(ref);
+          else part?.components.push(ref);
+        }
+      }
+    });
+    parser.write(new TextDecoder().decode(data)).close();
+  }
+  let instances = 0,
+    expanded = 0;
+  const groups = new Map<number, { solids: Manifold[]; surfaces: Surface[] }>();
+  function place(
+    { key, transform }: Instance,
+    parent: Matrix4,
+    parentId = "",
+    inherited?: number,
+    depth = 0,
+  ) {
+    const part = parts.get(key);
+    if (!part || depth > 64 || ++instances > 10000)
+      throw Error("Invalid or too complex 3MF assembly.");
+    const matrix = transform
+      ? parent.clone().multiply(new Matrix4().fromArray(transform))
+      : parent;
+    const tool =
+      tools.get(parentId + "/" + part.id) ??
+      (!parentId ? tools.get(part.id) : undefined) ??
+      part.tool ??
+      inherited ??
+      0;
+    if (part.components.length) {
+      for (const child of part.components)
+        place(child, matrix, part.id, tool, depth + 1);
+      return;
+    }
+    const { vertices, faces, paint } = part;
+    if ((expanded += faces.length / 3) > maxFaces) throw Error(tooLarge);
+    function add(slot: number, start: number, end: number) {
+      if (end === start) return;
+      const group = groups.get(slot) ?? { solids: [], surfaces: [] };
+      const indices =
+        start === 0 && end === faces.length / 3
+          ? faces
+          : faces.slice(start * 3, end * 3);
+      group.solids.push(
+        mesh(api, vertices, indices, matrix).transform(
+          matrix.toArray() as Mat4,
+        ),
+      );
+      group.surfaces.push({
+        vertices,
+        faces: indices,
+        paint: paint.slice(start, end),
+        transform: matrix,
+      });
+      groups.set(slot, group);
+    }
+    let start = 0;
+    for (const range of ranges.get(part.id) ?? []) {
+      if (
+        !Number.isInteger(range.start) ||
+        !Number.isInteger(range.end) ||
+        range.start < start ||
+        range.end <= range.start ||
+        range.end > faces.length / 3
+      )
+        throw Error("Invalid 3MF volume.");
+      add(tool, start, range.start);
+      add(range.tool, range.start, range.end);
+      start = range.end;
+    }
+    add(tool, start, faces.length / 3);
+  }
+  if (!build.length || !Number.isFinite(scale))
+    throw Error("No printable 3MF model found.");
+  const root = new Matrix4().makeScale(scale, scale, scale);
+  for (const item of build) place(item, root);
+  const volumes: Volume[] = [];
+  for (const [tool, { solids, surfaces }] of groups) {
+    volumes.push({
+      tool,
+      body: api.Manifold.union(solids),
+      paint: surfacePaint(surfaces, tool),
+    });
+  }
+  return { palette, volumes };
+}
+
+export async function solid(
+  api: ManifoldToplevel,
+  bytes: Uint8Array,
+  name: string,
+) {
+  const single = (body: Manifold) => ({
+    palette: new Palette(),
+    volumes: [{ body, tool: 0 }],
+  });
+  if (/\.stl$/i.test(name)) return single(stl(api, bytes));
+  if (/\.3mf$/i.test(name)) return threeMF(api, bytes);
+  const { default: init } = await import("occt-import-js");
+  const occt = await init({ locateFile: () => occtUrl });
+  const result = occt.ReadStepFile(bytes, {
+    linearUnit: "millimeter",
+    linearDeflectionType: "absolute_value",
+    linearDeflection: 0.03,
+    angularDeflection: 0.3,
+  });
+  if (!result.success || !result.meshes.length)
+    throw Error("No solids found in STEP file.");
+  if (
+    result.meshes.reduce((n, m) => n + m.index.array.length / 3, 0) > maxFaces
+  )
+    throw Error(tooLarge);
+  return single(
+    api.Manifold.union(
+      result.meshes.map((m) =>
+        mesh(api, m.attributes.position.array, m.index.array),
+      ),
+    ),
+  );
+}

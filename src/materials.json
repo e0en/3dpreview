@@ -1,0 +1,22 @@
+[
+  {
+    "roughness": 75,
+    "transmission": 3,
+    "color": "#000000",
+    "diameter": 0.31,
+    "density": 3.8,
+    "variation": 0.68,
+    "opacity": 0.23,
+    "softness": 0.32
+  },
+  {
+    "roughness": 40,
+    "transmission": 0,
+    "color": "#D6D8DC",
+    "diameter": 0.06,
+    "density": 3,
+    "variation": 0.46,
+    "opacity": 0.85,
+    "softness": 0.16
+  }
+]

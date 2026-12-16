@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Source code · 3D Print Preview</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      font: 16px/1.55 system-ui;
+    }
+    body {
+      max-width: 44rem;
+      margin: 3rem auto;
+      padding: 0 1.2rem;
+    }
+    h1,
+    h2 {
+      line-height: 1.2;
+    }
+    pre {
+      padding: 1rem;
+      background: #8882;
+      overflow-x: auto;
+    }
+    a {
+      text-underline-offset: 3px;
+    }
+  </style>
+  <a href="/">3D Print Preview</a>
+  <h1>Source code</h1>
+  <p>
+    The web app is free software under the
+    <a href="/agpl.txt">GNU AGPL v3 or later</a>. It comes without warranty.
+    Third-party code and assets retain their own
+    <a href="/licenses.txt">licenses</a>.
+  </p>
+  <p>
+    <a href="https://github.com/e0en/3dpreview">View on GitHub</a> for the
+    latest code and issue tracker. Download the archives below to rebuild this
+    deployed version.
+  </p>
+  <ul>
+    <li><a href="web.tar.gz" download>Web app source and build scripts</a></li>
+    <li>
+      <a href="importer.tar.gz" download>occt-import-js 0.0.23</a> (LGPL 2.1)
+    </li>
+    <li>
+      <a href="occt.tar.gz" download>Open CASCADE Technology 7.6.1</a> (LGPL 2.1
+      with the OCCT exception)
+    </li>
+  </ul>
+  <h2>Build the app</h2>
+  <p>
+    Download all three archives to one directory. Use Node.js 24, npm, GNU tar
+    and curl. The OCCT archive omits sample data, tests, examples and
+    documentation. The two library archives supply the sources for the STEP
+    importer. The app uses the prebuilt WebAssembly module by default.
+  </p>
+  <pre>
+tar -xzf web.tar.gz
+mkdir -p build/source-cache
+cp importer.tar.gz occt.tar.gz build/source-cache/
+
+npm ci
+npm run build</pre>
+  <h2>Replace the STEP importer</h2>
+  <p>
+    From the web directory, use CMake with Make and an activated Emscripten
+    3.1.69 SDK. Edit the extracted library sources before running CMake. The
+    upstream Windows build scripts are in importer/tools.
+  </p>
+  <pre>
+mkdir -p importer/occt
+tar -xzf importer.tar.gz -C importer --strip-components=1
+tar -xzf occt.tar.gz -C importer/occt --strip-components=1
+emcmake cmake -S importer -B wasm-build -G "Unix Makefiles" \
+  -DEMSCRIPTEN=1 -DCMAKE_BUILD_TYPE=Release
+emmake make -C wasm-build
+cp wasm-build/Release/occt-import-js.{js,wasm} node_modules/occt-import-js/dist/
+npm run build</pre>
+  <p>
+    Run the commands in Bash. Serve dist over HTTPS or run
+    <code>npm run preview</code> and open a STEP file. If you distribute a
+    modified build, update the source archives and checksums in sources.mjs to
+    match your changes.
+  </p>
+</html>

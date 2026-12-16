@@ -1,0 +1,732 @@
+import { bananaMesh } from "./banana";
+import oakURL from "../assets/oak-veneer.jpg?url";
+import { densityGrid, gridSize } from "./density";
+import { MotionQuality } from "./quality";
+import studioURL from "./studio.bin?url";
+import profiles from "./materials.json";
+import lights from "./studio.json";
+
+import scene from "./scene.wgsl?raw";
+import shader from "./print.wgsl?raw";
+import { backgrounds, rgb, shaderFeatures, type View } from "./material";
+import { stride, type Model } from "./path";
+
+// Seven camera and framing vectors, five studio directions and two inclusion profiles.
+const header = 28 + 5 * 4 + 2 * 8;
+const uniformFloats = header + 32 * 8 + 8;
+export async function renderer(
+  canvas: HTMLCanvasElement,
+  onError: (message: string) => void,
+) {
+  if (!window.isSecureContext)
+    throw Error(
+      "WebGPU requires a secure connection. Open this page over trusted HTTPS or localhost.",
+    );
+  if (!navigator.gpu)
+    throw Error(
+      "This browser does not expose WebGPU. Open the link directly in an up-to-date browser with WebGPU support.",
+    );
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter)
+    throw Error(
+      "WebGPU found no compatible graphics adapter. Check hardware acceleration or try another device.",
+    );
+  const ctx = canvas.getContext("webgpu");
+  if (!ctx)
+    throw Error(
+      "The browser could not create a WebGPU canvas. Close other graphics tabs and reload.",
+    );
+  const device = await adapter.requestDevice();
+  device.addEventListener(
+    "uncapturederror",
+    ({ error }) => onError("WebGPU: " + error.message),
+    { once: true },
+  );
+  device.lost.then((info) => {
+    if (info.reason !== "destroyed")
+      onError("The graphics device disconnected. Reload to try again.");
+  });
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: "opaque" });
+  const module = device.createShaderModule({ code: scene + shader });
+  const errors = (await module.getCompilationInfo()).messages.filter(
+    (x) => x.type === "error",
+  );
+  if (errors.length)
+    throw Error(errors.map((e) => e.lineNum + " " + e.message).join("\n"));
+  const uniforms = device.createBuffer({
+    size: uniformFloats * 4,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  const layout = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT,
+        buffer: {},
+      },
+    ],
+  });
+  const group = device.createBindGroup({
+    layout,
+    entries: [{ binding: 0, resource: { buffer: uniforms } }],
+  });
+  const [probe, oakImage] = await Promise.all([
+    fetch(studioURL).then((r) => r.arrayBuffer()),
+    fetch(oakURL)
+      .then((r) => r.blob())
+      .then((blob) =>
+        createImageBitmap(blob, {
+          resizeWidth: 1024,
+          resizeHeight: 1024,
+          resizeQuality: "high",
+        }),
+      ),
+  ]);
+  const oak = device.createTexture({
+    size: [1024, 1024],
+    mipLevelCount: 11,
+    format: "rgba8unorm-srgb",
+    usage:
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_DST |
+      GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+  let bitmap = oakImage;
+  for (let mipLevel = 0; mipLevel <= 10; mipLevel++) {
+    const size = 1024 >> mipLevel;
+    device.queue.copyExternalImageToTexture(
+      { source: bitmap },
+      { texture: oak, mipLevel },
+      [size, size],
+    );
+    const previous = bitmap;
+    if (size > 1)
+      bitmap = await createImageBitmap(previous, {
+        resizeWidth: size / 2,
+        resizeHeight: size / 2,
+        resizeQuality: "high",
+      });
+    previous.close();
+  }
+  let offset = 0;
+  function texture(
+    width: number,
+    height: number,
+    layers: number,
+    levels: number,
+  ) {
+    const t = device.createTexture({
+      size: [width, height, layers],
+      format: "rgba16float",
+      mipLevelCount: levels,
+      usage: GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    for (let i = 0; i < levels; i++) {
+      const w = width >> i,
+        h = height >> i;
+      device.queue.writeTexture(
+        { texture: t, mipLevel: i },
+        probe,
+        { offset, bytesPerRow: w * 8, rowsPerImage: h },
+        [w, h, layers],
+      );
+      offset += w * h * layers * 8;
+    }
+    return t.createView();
+  }
+  const probes = lights.map(() => ({
+    irradiance: texture(64, 32, 5, 1),
+    environment: texture(512, 256, 1, 7),
+  }));
+  const sampler = device.createSampler({
+    addressModeU: "repeat",
+    magFilter: "linear",
+    minFilter: "linear",
+    mipmapFilter: "linear",
+  });
+  const volume = await densityGrid(device, scene, uniforms);
+  const lighting = device.createBindGroupLayout({
+    entries: [
+      {
+        binding: 0,
+        texture: { viewDimension: "2d-array" },
+        visibility: GPUShaderStage.FRAGMENT,
+      },
+      { binding: 1, texture: {}, visibility: GPUShaderStage.FRAGMENT },
+      { binding: 2, sampler: {}, visibility: GPUShaderStage.FRAGMENT },
+      {
+        binding: 3,
+        texture: { viewDimension: "3d" },
+        visibility: GPUShaderStage.FRAGMENT,
+      },
+      { binding: 7, texture: {}, visibility: GPUShaderStage.FRAGMENT },
+      { binding: 6, texture: {}, visibility: GPUShaderStage.FRAGMENT },
+      { binding: 4, sampler: {}, visibility: GPUShaderStage.FRAGMENT },
+      {
+        binding: 5,
+        texture: { sampleType: "depth" },
+        visibility: GPUShaderStage.FRAGMENT,
+      },
+    ],
+  });
+
+  let normals: GPUTexture,
+    cameraDepth: GPUTexture,
+    lightGroups: GPUBindGroup[] = [],
+    shadowLight = -1,
+    volumeKey = "";
+  const pipelineLayout = device.createPipelineLayout({
+    bindGroupLayouts: [layout, lighting],
+  });
+  const attributes: GPUVertexAttribute[] = [
+    "float32x3",
+    "float32x3",
+    "float32x2",
+    "float32",
+    "float32x2",
+    "float32x2",
+    "float32x2",
+  ].map((f, i) => ({
+    shaderLocation: i,
+    format: f as GPUVertexFormat,
+    offset: [0, 12, 24, 32, 36, 44, 52][i],
+  }));
+  const vertex: GPUVertexState = {
+    module,
+    entryPoint: "path",
+    buffers: [{ arrayStride: stride * 4, stepMode: "instance", attributes }],
+  };
+  const primitive: GPUPrimitiveState = { topology: "triangle-strip" };
+  const depthStencil: GPUDepthStencilState = {
+    format: "depth24plus",
+    depthWriteEnabled: true,
+    depthCompare: "less",
+  };
+  const surfacePass = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+    vertex,
+    fragment: {
+      module,
+      entryPoint: "surfaceNormal",
+      targets: [{ format: "rgba8unorm" }],
+    },
+    primitive,
+    depthStencil,
+  });
+  const groundLayout = device.createBindGroupLayout({
+    entries: [0, 1].map((binding) => ({
+      binding,
+      texture: {},
+      visibility: GPUShaderStage.FRAGMENT,
+    })),
+  });
+  const surfaceLayout = device.createPipelineLayout({
+    bindGroupLayouts: [layout, lighting, groundLayout],
+  });
+  const msaaDepth: GPUDepthStencilState = {
+    ...depthStencil,
+    format: "depth24plus-stencil8",
+  };
+  const surfacePipeline: GPURenderPipelineDescriptor = {
+    layout: surfaceLayout,
+    vertex,
+    primitive,
+    depthStencil: msaaDepth,
+    fragment: {
+      module,
+      entryPoint: "shade",
+      targets: [{ format: "rgba16float" }],
+    },
+    multisample: { count: 4 },
+  };
+  // The single-sample normal pass cannot resolve visibility at MSAA edges.
+  const pathDepth = device.createRenderPipeline({
+    ...surfacePipeline,
+    fragment: {
+      module,
+      entryPoint: "surfaceNormal",
+      targets: [{ format: "rgba16float", writeMask: 0 }],
+    },
+  });
+  // At equal depth preserve the first strand, as with the original less test.
+  const firstSample: GPUStencilFaceState = {
+    compare: "equal",
+    passOp: "increment-clamp",
+  };
+  const pathDescriptor: GPURenderPipelineDescriptor = {
+    ...surfacePipeline,
+    depthStencil: {
+      ...msaaDepth,
+      depthCompare: "equal",
+      depthWriteEnabled: false,
+      stencilFront: firstSample,
+      stencilBack: firstSample,
+    },
+  };
+  const fullPath = device.createRenderPipeline(pathDescriptor);
+  // Five switches give at most 32 pipelines, independent of colors and slider values.
+  const pathsByEffect = new Map<string, GPURenderPipeline>();
+  function materialPipeline(materials: View["materials"]) {
+    const constants = shaderFeatures(materials);
+    const key = Object.values(constants).join("");
+    const cached = pathsByEffect.get(key);
+    if (cached) return cached;
+    pathsByEffect.set(key, fullPath);
+    if (!Object.values(constants).every(Boolean)) {
+      device
+        .createRenderPipelineAsync({
+          ...pathDescriptor,
+          label: "Filament " + key,
+          fragment: { ...pathDescriptor.fragment!, constants },
+        })
+        .then(
+          (pipeline) => pathsByEffect.set(key, pipeline),
+          (error) => console.warn("Using full filament shader", error),
+        );
+    }
+    return fullPath;
+  }
+  const peel = device.createRenderPipeline({
+    ...surfacePipeline,
+    primitive: { topology: "triangle-list" },
+    vertex: {
+      module,
+      entryPoint: "banana",
+      buffers: [{ arrayStride: 24, attributes: attributes.slice(0, 2) }],
+    },
+  });
+  const floor = device.createRenderPipeline({
+    layout: surfaceLayout,
+    vertex: { module, entryPoint: "screen" },
+    primitive,
+    depthStencil: { ...msaaDepth, depthWriteEnabled: false },
+    fragment: {
+      module,
+      entryPoint: "floorColor",
+      targets: [{ format: "rgba16float" }],
+    },
+    multisample: { count: 4 },
+  });
+  const display = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module, entryPoint: "screen" },
+    primitive,
+    fragment: { module, entryPoint: "display", targets: [{ format }] },
+  });
+  let hdr: GPUTexture, displayGroup: GPUBindGroup;
+  const floorLight = device.createRenderPipeline({
+    layout: pipelineLayout,
+    vertex: { module, entryPoint: "screen" },
+    primitive,
+    fragment: {
+      module,
+      entryPoint: "floorLight",
+      targets: [{ format: "rgba8unorm" }],
+    },
+  });
+  const mirror = device.createRenderPipeline({
+    layout: pipelineLayout,
+    vertex: { module, entryPoint: "screen" },
+    primitive,
+    fragment: {
+      module,
+      entryPoint: "reflectionColor",
+      targets: [{ format: "rgba8unorm" }],
+    },
+  });
+  const blurPipelines = [0, 1].map((verticalBlur) =>
+    device.createRenderPipeline({
+      layout: surfaceLayout,
+      vertex: { module, entryPoint: "screen" },
+      primitive,
+      fragment: {
+        module,
+        entryPoint: "blurReflection",
+        constants: { verticalBlur },
+        targets: [{ format: "rgba8unorm" }],
+      },
+    }),
+  );
+  const imageTarget = (width: number, height: number) =>
+    device.createTexture({
+      size: [width, height],
+      format: "rgba8unorm",
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+  // Keep the shadow map in model space so camera moves reuse it.
+  const shadowMap = imageTarget(gridSize * 3, gridSize * 3);
+  function groundBindings(texture: GPUTexture) {
+    return device.createBindGroup({
+      layout: groundLayout,
+      entries: [shadowMap, texture].map((tex, binding) => ({
+        binding,
+        resource: tex.createView(),
+      })),
+    });
+  }
+  let reflection: GPUTexture, groundGroup: GPUBindGroup;
+  let scratch: GPUTexture, scratchGroup: GPUBindGroup;
+  let depth: GPUTexture, msaa: GPUTexture;
+  let buffers: GPUBuffer[] = [],
+    model: Model;
+  function upload(data: Float32Array | Uint16Array) {
+    const b = device.createBuffer({
+      size: data.byteLength,
+      usage:
+        data instanceof Uint16Array
+          ? GPUBufferUsage.INDEX
+          : GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE,
+      mappedAtCreation: true,
+    });
+    new Uint8Array(b.getMappedRange()).set(
+      new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
+    );
+    b.unmap();
+    return b;
+  }
+  const banana = bananaMesh();
+  const peelVertices = upload(banana.vertices),
+    peelIndices = upload(banana.indices),
+    peelMass = upload(banana.mass);
+  function load(m: Model) {
+    buffers.forEach((b) => b.destroy());
+    model = m;
+    volumeKey = "";
+    quality = new MotionQuality();
+    buffers = m.chunks.map(upload);
+    m.chunks = [];
+  }
+  let quality = new MotionQuality(),
+    busy = false,
+    lastView: View | undefined;
+  function draw(v: View, moving = false, exporting = false) {
+    if (!model || (moving && busy)) return;
+    const { clientWidth: w, clientHeight: h } = canvas;
+    if (!w || !h) return;
+    const start = performance.now();
+    const scale =
+      Math.min(
+        Math.max(devicePixelRatio, 1.5),
+        Math.sqrt(3500000 / (w * h)),
+        device.limits.maxTextureDimension2D / Math.max(w, h),
+      ) * quality.scale(moving, start);
+    const width = Math.max(1, Math.round(w * scale)),
+      height = Math.max(1, Math.round(h * scale));
+    if (
+      !exporting &&
+      v === lastView &&
+      width === canvas.width &&
+      height === canvas.height
+    )
+      return;
+    lastView = v;
+    if (width !== canvas.width || height !== canvas.height || !depth) {
+      canvas.width = width;
+      canvas.height = height;
+      msaa?.destroy();
+      depth?.destroy();
+      normals?.destroy();
+      normals = imageTarget(width, height);
+      cameraDepth?.destroy();
+      const target = (format: GPUTextureFormat) =>
+        device.createTexture({
+          size: [width, height],
+          sampleCount: 4,
+          format,
+          usage: GPUTextureUsage.RENDER_ATTACHMENT,
+        });
+      depth = target(msaaDepth.format);
+      msaa = target("rgba16float");
+      hdr?.destroy();
+      hdr = device.createTexture({
+        size: [width, height],
+        format: "rgba16float",
+        usage:
+          GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      displayGroup = device.createBindGroup({
+        layout: display.getBindGroupLayout(0),
+        entries: [{ binding: 1, resource: hdr.createView() }],
+      });
+      cameraDepth = device.createTexture({
+        size: [width, height],
+        format: "depth24plus",
+        usage:
+          GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      lightGroups = probes.map(({ irradiance, environment }) =>
+        device.createBindGroup({
+          layout: lighting,
+          entries: [
+            irradiance,
+            environment,
+            sampler,
+            volume.view,
+            volume.sampler,
+            cameraDepth.createView(),
+            oak.createView(),
+            normals.createView(),
+          ].map((resource, binding) => ({ resource, binding })),
+        }),
+      );
+    }
+    const lightGroup = lightGroups[v.light];
+    const { directions, floorRGB, softness } = lights[v.light];
+    const surface = backgrounds[v.bg].floor;
+    const glass = surface === "glass";
+    const reflect =
+      v.cam.el > 0 && (glass || surface === "paper" || surface === "flat");
+    const divisor = Math.max(
+      glass ? 4 : 8,
+      Math.max(width, height) / (glass ? 480 : 240),
+    );
+    const rw = reflect ? Math.ceil(width / divisor) : 1,
+      rh = reflect ? Math.ceil(height / divisor) : 1;
+    if (!reflection || reflection.width !== rw || reflection.height !== rh) {
+      reflection?.destroy();
+      reflection = imageTarget(rw, rh);
+      groundGroup = groundBindings(reflection);
+      scratch?.destroy();
+      scratch = imageTarget(rw, rh);
+      scratchGroup = groundBindings(scratch);
+    }
+    const { layers } = model;
+    const low = [...model.low],
+      high = [...model.high];
+    const placement = [
+      high[0] + 6 - banana.low[0],
+      (low[1] + high[1] - banana.low[1] - banana.high[1]) / 2,
+      low[2] - banana.low[2],
+    ];
+    if (v.banana) {
+      for (let i = 0; i < 3; i++) {
+        low[i] = Math.min(low[i], placement[i] + banana.low[i]);
+        high[i] = Math.max(high[i], placement[i] + banana.high[i]);
+      }
+    }
+    const center = low.map((x, i) => (high[i] + x) / 2);
+    const [dx, dy, dz] = high.map((x, i) => Math.max(1, x - low[i]));
+    const { az, el, x, y, zoom } = v.cam;
+    const a = (az * Math.PI) / 180,
+      b = (el * Math.PI) / 180;
+    const ca = Math.cos(a),
+      sa = Math.sin(a),
+      ce = Math.cos(b),
+      se = Math.sin(b);
+    const span = Math.max(dx, dy, dz);
+    const half = (span * (h < 380 ? 0.91 : 0.772)) / zoom;
+    const sides = 8;
+    const u = new Float32Array(uniformFloats);
+    u.set(placement, uniformFloats - 8);
+    u[uniformFloats - 4] = softness;
+    u.set([
+      -sa,
+      ca,
+      0,
+      half * Math.max(1, w / h),
+      -ca * se,
+      -sa * se,
+      ce,
+      half * Math.max(1, h / w),
+      ca * ce,
+      sa * ce,
+      se,
+      span * 5,
+      ...center,
+      (span + 4) / (gridSize - 6),
+      x,
+      y,
+      v.hidden,
+      Math.max(1, scale / devicePixelRatio),
+      ...rgb(backgrounds[v.bg].color ?? v.customColor),
+      { flat: 0, paper: 1, mat: 2, oak: 3, glass: 4, stone: 5 }[surface],
+      width,
+      height,
+      dz / 2,
+      gridSize,
+    ]);
+    for (let i = 0; i < 5; i++)
+      u.set(directions.slice(3 * i, 3 * i + 3), 28 + 4 * i);
+    for (let i = 0; i < 3; i++) u[31 + 4 * i] = floorRGB[i];
+    u[43] = rw;
+    u[47] = rh;
+    profiles.forEach((p, i) =>
+      u.set(
+        [
+          ...rgb(p.color),
+          p.diameter,
+          p.density,
+          p.variation,
+          p.opacity,
+          p.softness,
+        ],
+        48 + i * 8,
+      ),
+    );
+    v.materials.forEach((m, i) =>
+      u.set(
+        [
+          ...rgb(m.color),
+          m.rough / 100,
+          m.clear / 100,
+          +m.silk,
+          +m.particles,
+          +m.glitter + (m.preset === 7 ? 2 : 0),
+        ],
+        header + i * 8,
+      ),
+    );
+    device.queue.writeBuffer(uniforms, 0, u);
+    const cmd = device.createCommandEncoder();
+    const target = ctx!.getCurrentTexture().createView();
+    const left = layers[v.layer - 1] ?? layers.at(-1)!;
+    let remaining = left;
+    const counts = buffers.map((buffer) => {
+      const n = buffer.size / (4 * stride);
+
+      const count = Math.min(remaining, n);
+      remaining -= count;
+      return count;
+    });
+    function paths(pass: GPURenderPassEncoder) {
+      counts.forEach((count, i) => {
+        if (count > 0) {
+          pass.setVertexBuffer(0, buffers[i]);
+          pass.draw((sides + 1) * 2, count);
+        }
+      });
+    }
+    const key = [left, v.hidden, v.banana].join("/");
+    if (volumeKey !== key) {
+      if (v.banana)
+        volume.rebuild(
+          cmd,
+          [...buffers, peelMass],
+          [...counts, banana.mass.length / stride],
+        );
+      else volume.rebuild(cmd, buffers, counts);
+      shadowLight = -1;
+      volumeKey = key;
+    }
+    if (shadowLight !== v.light) {
+      const bake = cmd.beginRenderPass({
+        colorAttachments: [
+          { view: shadowMap.createView(), loadOp: "clear", storeOp: "store" },
+        ],
+      });
+      bake.setPipeline(floorLight);
+      bake.setBindGroup(0, group);
+      bake.setBindGroup(1, lightGroup);
+      bake.draw(3);
+      bake.end();
+      shadowLight = v.light;
+    }
+    if (reflect) {
+      const reflected = cmd.beginRenderPass({
+        colorAttachments: [
+          { view: reflection.createView(), loadOp: "clear", storeOp: "store" },
+        ],
+      });
+      reflected.setPipeline(mirror);
+      reflected.setBindGroup(0, group);
+      reflected.setBindGroup(1, lightGroup);
+      reflected.draw(3);
+      reflected.end();
+      if (!glass) {
+        // First write the horizontal pass to scratch, then filter back into the mirror.
+        for (const [axis, pipeline] of blurPipelines.entries()) {
+          const target = axis === 0 ? scratch : reflection;
+          const blur = cmd.beginRenderPass({
+            colorAttachments: [
+              { view: target.createView(), loadOp: "clear", storeOp: "store" },
+            ],
+          });
+          blur.setPipeline(pipeline);
+          blur.setBindGroup(0, group);
+          blur.setBindGroup(1, lightGroup);
+          blur.setBindGroup(2, axis === 0 ? groundGroup : scratchGroup);
+          blur.draw(3);
+          blur.end();
+        }
+      }
+    }
+    const prepass = cmd.beginRenderPass({
+      colorAttachments: [
+        { view: normals.createView(), loadOp: "clear", storeOp: "store" },
+      ],
+      depthStencilAttachment: {
+        view: cameraDepth.createView(),
+        depthClearValue: 1,
+        depthLoadOp: "clear",
+        depthStoreOp: "store",
+      },
+    });
+    prepass.setPipeline(surfacePass);
+    prepass.setBindGroup(0, group);
+    paths(prepass);
+    prepass.end();
+    const pass = cmd.beginRenderPass({
+      colorAttachments: [
+        {
+          view: msaa.createView(),
+          resolveTarget: hdr.createView(),
+          loadOp: "clear",
+          storeOp: "discard",
+        },
+      ],
+      depthStencilAttachment: {
+        view: depth.createView(),
+        depthClearValue: 1,
+        depthLoadOp: "clear",
+        depthStoreOp: "discard",
+        stencilClearValue: 0,
+        stencilLoadOp: "clear",
+        stencilStoreOp: "discard",
+      },
+    });
+    pass.setBindGroup(0, group);
+    pass.setBindGroup(1, lightGroup);
+    pass.setBindGroup(2, groundGroup);
+    pass.setPipeline(pathDepth);
+    paths(pass);
+    pass.setPipeline(materialPipeline(v.materials));
+    paths(pass);
+    if (v.banana) {
+      pass.setPipeline(peel);
+      pass.setVertexBuffer(0, peelVertices);
+      pass.setIndexBuffer(peelIndices, "uint16");
+      pass.drawIndexed(banana.indices.length);
+    }
+    pass.setPipeline(floor);
+    pass.draw(3);
+    pass.end();
+    const output = cmd.beginRenderPass({
+      colorAttachments: [{ view: target, loadOp: "clear", storeOp: "store" }],
+    });
+    output.setPipeline(display);
+    output.setBindGroup(0, displayGroup);
+    output.draw(3);
+    output.end();
+    device.queue.submit([cmd.finish()]);
+    if (moving) {
+      busy = true;
+      const measurement = quality;
+      device.queue.onSubmittedWorkDone().then(
+        () => {
+          busy = false;
+          measurement.sample(start, performance.now() - start);
+        },
+        (error) => onError("WebGPU submission failed. " + String(error)),
+      );
+    }
+    if (exporting)
+      return new Promise<Blob>((resolve, reject) =>
+        canvas.toBlob((b) =>
+          b ? resolve(b) : reject(Error("Export failed.")),
+        ),
+      );
+  }
+  return { load, draw, destroy: () => device.destroy() };
+}

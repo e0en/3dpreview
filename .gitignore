@@ -1,0 +1,10 @@
+/node_modules/
+/dist/
+/build/
+/.wrangler/
+.env*
+.dev.vars*
+/src/studio.bin
+/src/studio.json
+/public/licenses.txt
+/public/agpl.txt

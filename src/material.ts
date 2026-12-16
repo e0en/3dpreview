@@ -1,0 +1,145 @@
+import profiles from "./materials.json" with { type: "json" };
+export const names = [
+  "PLA",
+  "Matte",
+  "Glossy",
+  "Silk",
+  "Galaxy",
+  "Marble",
+  "Clear",
+  "Carbon Fiber",
+];
+export const presetColors: Record<string, string | undefined> = {
+  Marble: "#F4F1E9",
+  Clear: "#EFF9FF",
+  "Carbon Fiber": "#363B42",
+  Galaxy: "#20212B",
+};
+export const swatches = [
+  "#EF663D",
+  "#F6B83D",
+  "#69A980",
+  "#419DCF",
+  "#4651AF",
+  "#AA7ACC",
+  "#E37494",
+  "#F4F1E9",
+  "#91959A",
+  "#363B42",
+];
+export function material(preset = 0, color = swatches[0]) {
+  return {
+    preset,
+    color,
+    rough: [
+      45,
+      88,
+      23,
+      27,
+      profiles[1].roughness,
+      profiles[0].roughness,
+      14,
+      70,
+    ][preset],
+    clear: preset === 6 ? 90 : preset === 5 ? profiles[0].transmission : 0,
+    silk: preset === 3,
+    particles: preset === 5,
+    glitter: preset === 4,
+  };
+}
+export type Material = ReturnType<typeof material>;
+
+// Prusa INDX 8T tool numbers differ from the order of first extrusion.
+export const benchyMaterials = [
+  material(4, presetColors.Galaxy), // hull
+  { ...material(0, "#C4C6CE"), glitter: true }, // deck
+  material(0, "#FAF9F6"), // cargo box
+  material(0, "#FF8B16"), // chimney and window frames
+  material(0, "#FFEB08"), // gunwale and door trim
+  material(0, "#F31A2B"), // roof
+  material(0, "#0086DB"), // portholes
+  material(0, "#68D638"), // cabin
+];
+
+// A single draw can contain strands from every slot. Only omit effects absent from all slots.
+export function shaderFeatures(materials: readonly Material[]) {
+  return {
+    useTransmission: +materials.some((m) => m.clear > 0),
+    useSilk: +materials.some((m) => m.silk),
+    useParticles: +materials.some((m) => m.particles),
+    useGlitter: +materials.some((m) => m.glitter),
+    useCarbon: +materials.some((m) => m.preset === 7),
+  };
+}
+
+export type CustomPreset = { name: string; settings: Material };
+export function matches(a: Material, b: Material) {
+  return (
+    a.preset === b.preset &&
+    a.color.toUpperCase() === b.color.toUpperCase() &&
+    a.rough === b.rough &&
+    a.clear === b.clear &&
+    a.silk === b.silk &&
+    a.particles === b.particles &&
+    a.glitter === b.glitter
+  );
+}
+function validMaterial(value: unknown): value is Material {
+  if (!value || typeof value !== "object") return false;
+  const m = value as Material;
+  return (
+    Number.isInteger(m.preset) &&
+    !!names[m.preset] &&
+    typeof m.color === "string" &&
+    /^#[\da-f]{6}$/i.test(m.color) &&
+    [m.rough, m.clear].every((n) => Number.isFinite(n) && n >= 0 && n <= 100) &&
+    [m.silk, m.glitter, m.particles].every((b) => typeof b === "boolean")
+  );
+}
+export function restoreMaterial(data: string | null) {
+  if (!data) return;
+  try {
+    const value: unknown = JSON.parse(data);
+    if (validMaterial(value)) return value;
+  } catch {}
+}
+export function restorePresets(data: string | null): CustomPreset[] {
+  if (!data) return [];
+  try {
+    const list = JSON.parse(data);
+    if (Array.isArray(list))
+      return list.filter(
+        (p) =>
+          typeof p?.name === "string" &&
+          p.name.trim() &&
+          validMaterial(p.settings),
+      );
+  } catch {}
+  return [];
+}
+export const backgrounds = [
+  { name: "Studio", color: "#EDEEEF", floor: "paper" },
+  { name: "Ivory", color: "#F5EDDD", floor: "paper" },
+  { name: "Sage", color: "#C1D1C4", floor: "paper" },
+  { name: "Slate", color: "#A2B7CB", floor: "paper" },
+  { name: "Charcoal", color: "#303239", floor: "paper" },
+  { name: "Custom", color: null, floor: "flat" },
+  { name: "Cutting mat", color: "#326050", floor: "mat" },
+  { name: "Marble stone", color: "#AAA5A1", floor: "stone" },
+  { name: "Glass", color: "#DCD9D0", floor: "glass" },
+  { name: "Oak desk", color: "#BE966B", floor: "oak" },
+] as const;
+export function rgb(hex: string) {
+  return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+}
+export const camera = { az: -60, el: 22, zoom: 1, x: 0, y: 0 };
+export type View = {
+  cam: typeof camera;
+  layer: number;
+  materials: Material[];
+  bg: number;
+  light: number;
+  customColor: string;
+  hidden: number;
+  banana: boolean;
+};
