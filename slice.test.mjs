@@ -1,3 +1,4 @@
+import { infill } from "./src/infill.ts";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
@@ -349,7 +350,12 @@ test(
               if (needsSettings) {
                 prompted = true;
                 job.postMessage({
-                  settings: { nozzle: 0.6, layerHeight: 0.25 },
+                  settings: {
+                    nozzle: 0.6,
+                    layerHeight: 0.25,
+                    infillPattern: "Grid",
+                    infillDensity: 25,
+                  },
                 });
                 return;
               }
@@ -370,6 +376,26 @@ test(
                 high,
                 first: layers[0],
                 middle: layers[5] - layers[4],
+                axes:
+                  name.toLowerCase() === "cube.stl"
+                    ? [0, 1].map((axis) => {
+                        // Only count long strokes through the cube interior, excluding walls.
+                        for (
+                          let i = layers[4] * stride;
+                          i < layers[5] * stride;
+                          i += stride
+                        ) {
+                          const chunk = chunks[0];
+                          if (
+                            Math.abs(chunk[i + axis + 3] - chunk[i + axis]) >
+                              10 &&
+                            Math.abs(chunk[i + 1 - axis]) < 8
+                          )
+                            return true;
+                        }
+                        return false;
+                      })
+                    : undefined,
                 crossesCenter: chunks.some((chunk) => {
                   for (let i = 0; i < chunk.length; i += stride) {
                     const x = (chunk[i] + chunk[i + 3]) / 2,
@@ -432,7 +458,12 @@ test(
     );
     assert.ok(cube.finite && cube.first > cube.middle && cube.middle > 8);
     assert.ok(cube.crossesCenter);
-    assert.deepEqual(cube.settings, { nozzle: 0.4, layerHeight: 0.2 });
+    assert.deepEqual(cube.settings, {
+      nozzle: 0.4,
+      layerHeight: 0.2,
+      infillPattern: "Cubic",
+      infillDensity: 15,
+    });
     await t.test(
       "STL winding repair preserves closed shells and rejects holes",
       async () => {
@@ -457,7 +488,55 @@ test(
         assert.match((await read("open.stl", open)).error, /mesh/);
       },
     );
+    await t.test(
+      "infill changes the core while keeping solid skins",
+      async () => {
+        const slice = (overrides) =>
+          read("cube.stl", bytes, undefined, {
+            ...cube.settings,
+            ...overrides,
+          });
+        const hollow = await slice({ infillDensity: 0 });
+        const solid = await slice({ infillDensity: 100 });
+        const dense = await slice({ infillDensity: 45 });
+        assert.ok(
+          hollow.middle < cube.middle &&
+            cube.middle < dense.middle &&
+            dense.middle < solid.middle,
+        );
+        assert.equal(hollow.first, solid.first);
+        assert.equal(hollow.first, cube.first);
+        const grid = await slice({ infillPattern: "Grid" });
+        const aligned = await slice({ infillPattern: "Aligned" });
+        assert.deepEqual(grid.axes, [true, true]);
+        assert.deepEqual(aligned.axes, [false, true]);
+        const rectilinear = await slice({ infillPattern: "Rectilinear" });
+        assert.deepEqual(rectilinear.axes, [true, false]);
+        assert.deepEqual(hollow.axes, [false, false]);
+        for (const infillPattern of [
+          "Triangles",
+          "Stars",
+          "Cubic",
+          "Concentric",
+          "Gyroid",
+        ]) {
+          const model = await slice({ infillPattern });
+          assert.ok(
+            model.finite && model.middle > hollow.middle,
+            infillPattern,
+          );
+          assert.equal(model.first, cube.first);
+        }
+        for (const infillDensity of [-1, 1.5, 101])
+          assert.match((await slice({ infillDensity })).error, /infill/);
+        assert.match(
+          (await slice({ infillPattern: "unknown" })).error,
+          /pattern/,
+        );
+      },
+    );
     const coarse = await read("cube.stl", bytes, undefined, {
+      ...cube.settings,
       nozzle: 0.8,
       layerHeight: 0.4,
     });
@@ -466,6 +545,7 @@ test(
     assert.equal(coarse.height, Math.fround(0.4));
     assert.ok(coarse.first < cube.first && coarse.middle < cube.middle);
     const fine = await read("cube.stl", bytes, undefined, {
+      ...cube.settings,
       nozzle: 0.25,
       layerHeight: 0.1,
     });
@@ -473,6 +553,7 @@ test(
     assert.equal(fine.width, 0.28125);
     for (const layerHeight of [0, 0.19, 0.125]) {
       const result = await read("cube.stl", bytes, undefined, {
+        ...cube.settings,
         nozzle: 0.25,
         layerHeight,
       });
@@ -481,6 +562,7 @@ test(
     assert.match(
       (
         await read("cube.stl", bytes, undefined, {
+          ...cube.settings,
           nozzle: 0,
           layerHeight: 0.1,
         })
@@ -516,6 +598,12 @@ test(
     const hollow = await read("frame.stl", strToU8(lines.join("\n")));
     assert.equal(hollow.layers, 10);
     assert.equal(hollow.crossesCenter, false);
+    const frameBytes = strToU8(lines.join("\n"));
+    const gyroid = await read("frame.stl", frameBytes, undefined, {
+      ...cube.settings,
+      infillPattern: "Gyroid",
+    });
+    assert.equal(gyroid.crossesCenter, false);
     const step = readFileSync(
       "node_modules/occt-import-js/test/testfiles/cube-10x10mm/Cube 10x10.stp",
     );
@@ -536,29 +624,31 @@ test(
     <object id="2"><components><component objectid="1"/></components></object>
     </resources><build><item objectid="2" transform="1 0 0 0 1 0 0 0 1 2 0 0"/></build></model>`),
     };
-    await t.test(
-      "only unsliced imports request nozzle and layer settings",
-      async () => {
-        for (const [name, data] of [
-          ["cube.stl", bytes],
-          ["cube.stp", step],
-          ["part.3mf", zipSync(files)],
-        ]) {
-          const sliced = await read(name, data, undefined, null);
-          assert.equal(sliced.prompted, true, name);
-          assert.deepEqual(sliced.settings, { nozzle: 0.6, layerHeight: 0.25 });
-        }
-        const paths = strToU8("G1 Z0.2\nG1 X10 E1");
-        for (const [name, data] of [
-          ["part.gcode", paths],
-          ["plate.3mf", zipSync({ ...files, "plate.gcode": paths })],
-        ]) {
-          const saved = await read(name, data, undefined, null);
-          assert.equal(saved.prompted, false, name);
-          assert.equal(saved.layers, 1);
-        }
-      },
-    );
+    await t.test("only unsliced imports request slicing settings", async () => {
+      for (const [name, data] of [
+        ["cube.stl", bytes],
+        ["cube.stp", step],
+        ["part.3mf", zipSync(files)],
+      ]) {
+        const sliced = await read(name, data, undefined, null);
+        assert.equal(sliced.prompted, true, name);
+        assert.deepEqual(sliced.settings, {
+          nozzle: 0.6,
+          layerHeight: 0.25,
+          infillPattern: "Grid",
+          infillDensity: 25,
+        });
+      }
+      const paths = strToU8("G1 Z0.2\nG1 X10 E1");
+      for (const [name, data] of [
+        ["part.gcode", paths],
+        ["plate.3mf", zipSync({ ...files, "plate.gcode": paths })],
+      ]) {
+        const saved = await read(name, data, undefined, null);
+        assert.equal(saved.prompted, false, name);
+        assert.equal(saved.layers, 1);
+      }
+    });
     const model = await read("part.3mf", zipSync(files));
     const thin = await read(
       "part.3mf",
@@ -734,4 +824,35 @@ G1 X30 E1`),
     [0, 1, 2, 3, 4].map((i) => data[i * stride + 12]),
     [0, 0, 1, 2, 3],
   );
+});
+test("gyroid stays on its periodic surface through both scan directions", async () => {
+  const api = await init();
+  api.setup();
+  const core = api.CrossSection.square([20, 20], true);
+  const spacing = 3,
+    period = 2.45 * spacing;
+  const k = (2 * Math.PI) / period;
+  try {
+    for (let layer = 0; layer < 32; layer++) {
+      const z = (period * layer) / 32;
+      let length = 0;
+      for (const { points } of infill(core, "Gyroid", spacing, layer, z)) {
+        for (let i = 1; i < points.length; i++) {
+          const [x0, y0] = points[i - 1],
+            [x1, y1] = points[i];
+          const x = (k * (x0 + x1)) / 2,
+            y = (k * (y0 + y1)) / 2;
+          length += Math.hypot(x1 - x0, y1 - y0);
+          const error =
+            Math.sin(x) * Math.cos(y) +
+            Math.sin(y) * Math.cos(k * z) +
+            Math.sin(k * z) * Math.cos(x);
+          assert.ok(Math.abs(error) < 0.06, "gyroid drift on layer " + layer);
+        }
+      }
+      assert.ok(length > 90 && length < 180);
+    }
+  } finally {
+    core.delete();
+  }
 });

@@ -1,59 +1,18 @@
-import init, { type CrossSection, type SimplePolygon } from "manifold-3d";
+import init, { type CrossSection } from "manifold-3d";
 import wasm from "manifold-3d/manifold.wasm?url";
 import { parse, type PrintPath } from "./path.ts";
 import { painted } from "./paint.ts";
 import { solid, type Volume } from "./solid.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
 
+import { fill, infill } from "./infill.ts";
 const skins = 3;
-
-// Pair crossings across all contours so holes remain empty.
-function* fill(
-  section: CrossSection,
-  spacing: number,
-  axis: 0 | 1,
-): Generator<SimplePolygon> {
-  const rows = new Map<number, number[]>();
-  let crossings = 0;
-  for (const loop of section.toPolygons()) {
-    let a = loop.at(-1)!;
-    for (const b of loop) {
-      const lo = Math.min(a[axis], b[axis]),
-        hi = Math.max(a[axis], b[axis]);
-      for (let i = Math.ceil(lo / spacing); i * spacing < hi; i++) {
-        if (++crossings > 1_000_000) throw Error("Layer is too complex.");
-        const t = (i * spacing - a[axis]) / (b[axis] - a[axis]);
-        const row = rows.get(i) ?? [];
-        row.push(a[1 - axis] + t * (b[1 - axis] - a[1 - axis]));
-        rows.set(i, row);
-      }
-      a = b;
-    }
-  }
-  for (const [i, row] of rows) {
-    row.sort((a, b) => a - b);
-    const v = i * spacing;
-    for (let j = 1; j < row.length; j += 2) {
-      const a = row[j - 1],
-        b = row[j];
-      yield axis
-        ? [
-            [a, v],
-            [b, v],
-          ]
-        : [
-            [v, a],
-            [v, b],
-          ];
-    }
-  }
-}
 
 function* paths(
   volumes: Volume[],
   min: number[],
   max: number[],
-  { nozzle, layerHeight }: SliceSettings,
+  { nozzle, layerHeight, infillPattern, infillDensity }: SliceSettings,
   progress?: (message: string) => void,
 ): Generator<PrintPath> {
   const width = nozzle * 1.125;
@@ -91,7 +50,7 @@ function* paths(
       }
       const inside = section.offset(-2 * width, "Miter");
       let dense = inside;
-      if (i >= skins && i + skins < count) {
+      if (infillDensity < 100 && i >= skins && i + skins < count) {
         let core = inside;
         for (let j = i - skins; j <= i + skins; j++) {
           if (j === i) continue;
@@ -100,11 +59,19 @@ function* paths(
           core = overlap;
         }
         dense = inside.subtract(core);
-        for (const points of fill(core, width / 0.15, i % 2 ? 1 : 0))
-          yield { points, z, height, width, closed: false, tool };
+        if (infillDensity > 0) {
+          for (const { points, closed } of infill(
+            core,
+            infillPattern,
+            width / (infillDensity / 100),
+            i,
+            z,
+          ))
+            yield { points, z, height, width, closed, tool };
+        }
         core.delete();
       }
-      for (const points of fill(dense, width, i % 2 ? 1 : 0))
+      for (const points of fill(dense.toPolygons(), width, i % 2 ? 1 : 0))
         yield* painted(
           { points, z, height, width, closed: false, tool },
           paint,

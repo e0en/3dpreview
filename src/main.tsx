@@ -62,8 +62,9 @@ import {
 import {
   defaults,
   nozzles,
+  infillPatterns,
   maxLayerHeight,
-  validSettings,
+  settingsError,
   type SliceSettings,
 } from "./sliceSettings";
 import lights from "./studio.json";
@@ -364,9 +365,18 @@ function SliceDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [nozzle, setNozzle] = useState(initial.nozzle);
   const [height, setHeight] = useState(initial.layerHeight.toFixed(2));
+  const [pattern, setPattern] = useState(initial.infillPattern);
+  const [density, setDensity] = useState(String(initial.infillDensity));
   const max = maxLayerHeight(nozzle);
-  const settings = { nozzle, layerHeight: Number(height) };
-  const valid = validSettings(settings);
+  const settings = {
+    nozzle,
+    layerHeight: Number(height),
+
+    infillPattern: pattern,
+    infillDensity: density === "" ? NaN : Number(density),
+  };
+  const error = settingsError(settings);
+  const densitySlider = Math.min(100, Math.max(0, Number(density)));
   const slider = Math.min(max, Math.max(0.05, settings.layerHeight));
   useLayoutEffect(() => {
     dialog.current!.showModal();
@@ -382,7 +392,7 @@ function SliceDialog({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid) apply(settings);
+          if (!error) apply(settings);
         }}
       >
         <div className="row">
@@ -438,24 +448,59 @@ function SliceDialog({
           <output>0.05 mm</output>
           <output>{max.toFixed(2)} mm</output>
         </div>
-        {!valid && (
-          <p role="alert">
-            Enter a height from 0.05 to {max.toFixed(2)} mm in 0.01 mm steps.
-          </p>
-        )}
+        <label className="row">
+          Infill pattern
+          <select
+            value={pattern}
+            disabled={densitySlider === 0 || densitySlider === 100}
+            onChange={(e) => setPattern(infillPatterns[e.target.selectedIndex])}
+          >
+            {infillPatterns.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          Infill density (%)
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="1"
+            required
+            value={density}
+            onChange={(e) => setDensity(e.target.value)}
+          />
+        </label>
+        <input
+          type="range"
+          aria-label="Adjust infill density"
+          min="0"
+          max="100"
+          value={densitySlider}
+          style={{ backgroundSize: densitySlider + "% 100%" }}
+          onChange={(e) => setDensity(e.target.value)}
+        />
+        <div className="row">
+          <output>0%</output>
+          <output>100%</output>
+        </div>
+        {error && <p role="alert">{error}</p>}
         <div className="row actions">
           <button
             type="button"
             className="reset"
             onClick={() => {
               setNozzle(defaults.nozzle);
+              setPattern(defaults.infillPattern);
+              setDensity(String(defaults.infillDensity));
               setHeight(defaults.layerHeight.toFixed(2));
             }}
           >
             <RotateCcw />
             Reset
           </button>
-          <button className="primary" disabled={!valid}>
+          <button className="primary" disabled={!!error}>
             Slice
           </button>
         </div>
@@ -666,7 +711,7 @@ function App() {
       }
       const m = data.model;
       gpu.current!.load(m);
-      if (m.sliceSettings) setOptions(m.sliceSettings);
+      if (source && m.sliceSettings) setOptions(m.sliceSettings);
       select(0);
       setModel(m);
       setFile(source);
@@ -697,7 +742,7 @@ function App() {
       file: source,
       demo: source ? undefined : example.id,
       plate: path,
-      settings: source ? null : options,
+      settings: source ? null : defaults,
     });
   }
   const pending = useRef<File | undefined>(undefined);
@@ -1547,9 +1592,8 @@ function App() {
               </p>
               <p>
                 Open STL, STEP, 3MF, G-code or BGCode up to 200 MiB. Use Slice
-                settings to adjust the nozzle and layer height. Models use 15%
-                infill. Select a tool to edit its filament. Appearance and
-                transparency are approximate.
+                settings to adjust nozzle diameter, layer height and infill.
+                Select a tool to edit its filament.
               </p>
             </>
           )}

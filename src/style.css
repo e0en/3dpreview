@@ -1169,11 +1169,14 @@ footer svg {
 }
 .slice-dialog select,
 .slice-dialog input[type="number"] {
-  width: 110px;
+  width: 126px;
   padding: 8px 10px;
   border-radius: 4px;
   border: 1px solid var(--line);
   background: var(--panel);
+}
+.slice-dialog label.row {
+  margin-top: 12px;
 }
 .slice-dialog input[type="range"] {
   margin: 20px 0 6px;

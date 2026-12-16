@@ -1,6 +1,6 @@
 import {
   defaults,
-  validSettings,
+  settingsError,
   type SliceSettings,
 } from "./sliceSettings.ts";
 import { prepareSeam, type Station } from "./seam.ts";
@@ -39,8 +39,8 @@ export async function read(
   async function slice() {
     const options =
       typeof settings === "function" ? await settings() : settings;
-    if (!validSettings(options))
-      throw Error("Invalid nozzle diameter or layer height.");
+    const error = settingsError(options);
+    if (error) throw Error(error);
     progress?.("Preparing model…");
     const { sliceModel } = await import("./slice.ts");
     return { model: await sliceModel(bytes, name, options, progress) };

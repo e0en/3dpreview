@@ -6,7 +6,7 @@ Preview FDM prints in your browser. Files stay on your device.
 
 ## Features
 
-- Slice STL, STEP, and 3MF models with your choice of nozzle size and layer height.
+- Slice STL, STEP, and 3MF models with your choice of nozzle size, layer height, infill pattern and density.
 - Inspect G-code and BGCode layer by layer, including MMU and toolchanger prints.
 - Adjust filament colors, finishes, and lighting, then save a watermarked PNG.
 - Export a watermarked 30 fps video with a 360° turntable, a timelapse up to the selected layer, or both. Turntable-only videos loop seamlessly.
@@ -18,7 +18,7 @@ Label shared images as renders. Do not present them as photos of physical prints
 - Requires WebGPU. Files are limited to 200 MiB and available memory.
 - Video export requires a compatible browser encoder. The app uses MP4 (H.264) when available and falls back to WebM (VP9 or VP8).
 - Colors and finishes are approximate. ColorMix is unsupported.
-- Built-in slicing uses 15% infill and no supports. The app does not check printability or export G-code.
+- The built-in slicer does not generate supports. The app does not check printability or export G-code.
 
 ## Build
 
