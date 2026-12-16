@@ -166,11 +166,7 @@ canvas:active {
   cursor: grabbing;
 }
 .caption {
-  background: color-mix(in srgb, var(--panel) 94%, transparent);
-  color: var(--ink);
-  border-radius: 6px;
-  padding: 10px 13px;
-  box-shadow: var(--shadow);
+  color: #111110;
   position: absolute;
   top: 26px;
   left: 27px;
@@ -178,11 +174,14 @@ canvas:active {
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+.caption.on-dark {
+  color: white;
+}
 .caption div {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-weight: 650;
+  font-weight: 750;
   letter-spacing: -0.25px;
 }
 small {
@@ -192,7 +191,6 @@ small {
   border-radius: 5px;
   letter-spacing: 0.6px;
 }
-.caption p,
 .settings p,
 footer {
   font-size: 12px;
@@ -200,7 +198,9 @@ footer {
   line-height: 1.65;
 }
 .caption p {
-  color: color-mix(in srgb, var(--ink) 50%, var(--muted));
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.65;
   margin: 4px 0 0 27px;
   font-variant-numeric: tabular-nums;
 }
@@ -1259,16 +1259,16 @@ footer svg {
   font-weight: 600;
   width: fit-content;
 }
-.credits summary:hover {
-  color: var(--action);
+.credits summary:hover,
+.caption button:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .credits p {
   margin-left: 0;
   line-height: 1.45;
 }
 .caption .repair {
-  color: var(--ink);
-  border-top: 1px solid var(--line);
   padding-top: 5px;
 }
 .about-dialog .intro {
@@ -1338,13 +1338,9 @@ a:focus-visible {
   outline-offset: 2px;
 }
 .caption small {
-  border-radius: 3px;
-  background: #fff;
-  color: #49494e;
-  border: 1px solid #0002;
-}
-.caption div {
-  font-weight: 750;
+  background: none;
+  padding: 0;
+  letter-spacing: 1px;
 }
 @media (max-width: 375px) {
   header > img {
@@ -1390,7 +1386,7 @@ dialog,
   width: 15px;
 }
 .demo-picker:focus-within {
-  outline: 2px solid var(--action);
+  outline: 2px solid currentColor;
   outline-offset: 3px;
 }
 .demo-picker select {

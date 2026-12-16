@@ -106,9 +106,15 @@ function demoBackground(example: Demo) {
   return backgrounds.findIndex((b) => b.floor === floor);
 }
 
+function isDark(color: string) {
+  const [r, g, b] = rgb(color).map((c) =>
+    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
+  );
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.18;
+}
+
 function contrast(color: string) {
-  const [r, g, b] = rgb(color);
-  return 0.299 * r + 0.587 * g + 0.114 * b < 0.5 ? "white" : "#191a1c";
+  return isDark(color) ? "white" : "#191a1c";
 }
 
 function ColorInput({
@@ -1252,7 +1258,13 @@ function App() {
           onPointerMove={move}
           onWheel={(e) => zoom(Math.exp(-e.deltaY * 0.0015))}
         />
-        <div className="caption">
+        <div
+          className={
+            isDark(background.color ?? state.customColor)
+              ? "caption on-dark"
+              : "caption"
+          }
+        >
           <div>
             <Box />
             {file ? (

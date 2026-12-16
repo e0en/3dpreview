@@ -354,6 +354,46 @@ test(
       },
     );
     await t.test(
+      "model information stays unboxed and contrasts with custom backgrounds",
+      async () => {
+        const page = await browser.newPage({ colorScheme: "dark" });
+        await page.goto(server.resolvedUrls.local[0]);
+        await page.getByText("Get started").click();
+        await page.getByRole("button", { name: "Scene", exact: true }).click();
+        const paper = page.getByLabel("Hex background color");
+        const caption = page.locator(".caption");
+        assert.equal(
+          await caption.evaluate((el) => getComputedStyle(el).textShadow),
+          "none",
+        );
+        assert.equal(
+          await caption
+            .locator("svg")
+            .first()
+            .evaluate((el) => getComputedStyle(el).filter),
+          "none",
+        );
+        assert.equal(
+          await caption.evaluate((el) => getComputedStyle(el).backgroundColor),
+          "rgba(0, 0, 0, 0)",
+        );
+        for (const [hex, lightText] of [
+          ["0000FF", true],
+          ["00FF00", false],
+        ]) {
+          await paper.fill(hex);
+          await paper.press("Enter");
+          const colors = await caption
+            .locator(".demo-picker, summary")
+            .evaluateAll((els) => els.map((el) => getComputedStyle(el).color));
+          assert.equal(colors.length, 2);
+          for (const color of colors)
+            assert.equal(color === "rgb(255, 255, 255)", lightText);
+        }
+        await page.close();
+      },
+    );
+    await t.test(
       "lighting choices are independent of the background",
       async () => {
         const view = await browser.newPage();
