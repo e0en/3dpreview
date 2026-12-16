@@ -111,6 +111,7 @@ execFileSync("tar", [
   "test/cube.stl",
   "lan.mjs",
   "assets/flecks.svg",
+  "assets/watermark.svg",
   "assets/oak-veneer.jpg",
   "assets/saxes-LICENSE",
   "assets/OCCT_LGPL_EXCEPTION.txt",

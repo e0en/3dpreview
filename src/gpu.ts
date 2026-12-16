@@ -1,3 +1,4 @@
+import watermarkURL from "../assets/watermark.svg?url";
 import { bananaMesh } from "./banana";
 import oakURL from "../assets/oak-veneer.jpg?url";
 import { densityGrid, gridSize } from "./density";
@@ -15,59 +16,70 @@ import { stride, type Model } from "./path";
 const header = 28 + 5 * 4 + 2 * 8;
 const uniformFloats = header + 32 * 8 + 8;
 
-async function watermarkIcon(size: number) {
-  const icon = new Image();
-  icon.src = "/icon.svg";
-  await icon.decode();
-  const stamp = document.createElement("canvas");
-  stamp.width = stamp.height = size;
-  const ctx = stamp.getContext("2d")!;
-  ctx.drawImage(icon, 0, 0, size, size);
-  const pixels = ctx.getImageData(0, 0, size, size);
-  const { data } = pixels;
-  // The orange layers and white lens have high red values. Keep the
-  // magnifier dark and preserve the original antialiased edges.
-  for (let i = 0; i < data.length; i += 4) {
-    data[i] = data[i + 1] = data[i + 2] = (data[i] - 34) * (255 / 206);
-  }
-  ctx.putImageData(pixels, 0, 0);
-  return stamp;
-}
+const icon = new Image();
+icon.src = watermarkURL;
 
-async function exportPng(canvas: HTMLCanvasElement) {
-  const { width, height } = canvas;
-  const image = document.createElement("canvas");
-  image.width = width;
-  image.height = height;
-  const ctx = image.getContext("2d");
-  if (!ctx) throw Error("Canvas unavailable.");
-  ctx.drawImage(canvas, 0, 0);
+const badge = document.createElement("canvas");
+let badgeSize = 0;
 
+function drawBadge(size: number) {
+  const ctx = badge.getContext("2d")!;
+  const font = `600 ${size}px system-ui, sans-serif`;
+  ctx.font = font;
   const label = "Rendered with 3D Print Preview";
-  const size = Math.min(
-    Math.max(13, Math.round(Math.min(width, height) / 56)),
-    width / 23,
-    height / 6,
-  );
-  ctx.font = `600 ${size}px system-ui, sans-serif`;
-  const icon = await watermarkIcon(Math.max(1, Math.round(1.55 * size)));
-  const textOffset = size + icon.width;
+  const side = Math.max(1, Math.round(1.55 * size));
+  const textOffset = size + side;
   const w = textOffset + ctx.measureText(label).width + 0.8 * size;
   const h = 2.25 * size;
-  const x = width - w - size,
-    y = height - h - size;
+  badge.width = Math.ceil(w);
+  badge.height = Math.ceil(h);
+  ctx.font = font;
   ctx.fillStyle = "rgba(15, 17, 22, 0.70)";
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, size * 0.4);
+  ctx.roundRect(0, 0, w, h, size * 0.4);
   ctx.fill();
   ctx.fillStyle = "#fff";
   ctx.textBaseline = "middle";
   ctx.drawImage(
     icon,
-    Math.round(x + size * 0.5),
-    Math.round(y + (h - icon.height) / 2),
+    Math.round(size * 0.5),
+    Math.round((h - side) / 2),
+    side,
+    side,
   );
-  ctx.fillText(label, x + textOffset, y + h / 2);
+  ctx.fillText(label, textOffset, h / 2);
+  badgeSize = size;
+}
+
+function watermark(ctx: CanvasRenderingContext2D) {
+  const { width, height } = ctx.canvas;
+  const size = Math.min(
+    Math.max(13, Math.round(Math.min(width, height) / 56)),
+    width / 23,
+    height / 6,
+  );
+  // Composite the entire badge once so overlapping elements share one opacity.
+  if (badgeSize !== size) drawBadge(size);
+  const inset = Math.round(size);
+  ctx.save();
+  ctx.globalAlpha = 0.5;
+  ctx.drawImage(
+    badge,
+    width - badge.width - inset,
+    height - badge.height - inset,
+  );
+  ctx.restore();
+}
+
+async function exportPng(canvas: HTMLCanvasElement) {
+  const image = document.createElement("canvas");
+  image.width = canvas.width;
+  image.height = canvas.height;
+  const ctx = image.getContext("2d");
+  if (!ctx) throw Error("Canvas unavailable.");
+  ctx.drawImage(canvas, 0, 0);
+  await icon.decode();
+  watermark(ctx);
   return new Promise<Blob>((resolve, reject) =>
     image.toBlob((b) => (b ? resolve(b) : reject(Error("Export failed.")))),
   );
