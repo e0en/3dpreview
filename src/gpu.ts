@@ -472,8 +472,13 @@ export async function renderer(
   let quality = new MotionQuality(),
     busy = false,
     lastView: View | undefined;
-  function draw(v: View, moving = false, exporting = false) {
+  function draw(
+    v: View,
+    moving = false,
+    exporting: boolean | CanvasRenderingContext2D = false,
+  ) {
     if (!model || (moving && busy)) return;
+    const video = typeof exporting === "object" ? exporting : null;
     const { clientWidth: w, clientHeight: h } = canvas;
     if (!w || !h) return;
     const start = performance.now();
@@ -483,8 +488,8 @@ export async function renderer(
         Math.sqrt(3500000 / (w * h)),
         device.limits.maxTextureDimension2D / Math.max(w, h),
       ) * quality.scale(moving, start);
-    const width = Math.max(1, Math.round(w * scale)),
-      height = Math.max(1, Math.round(h * scale));
+    const width = video?.canvas.width ?? Math.max(1, Math.round(w * scale)),
+      height = video?.canvas.height ?? Math.max(1, Math.round(h * scale));
     if (
       !exporting &&
       v === lastView &&
@@ -792,7 +797,15 @@ export async function renderer(
         (error) => onError("WebGPU submission failed. " + String(error)),
       );
     }
-    if (exporting) return exportPng(canvas);
+    if (video) {
+      video.drawImage(canvas, 0, 0);
+      watermark(video);
+    } else if (exporting) return exportPng(canvas);
   }
-  return { load, draw, destroy: () => device.destroy() };
+  return {
+    load,
+    draw,
+    prepareWatermark: () => icon.decode(),
+    destroy: () => device.destroy(),
+  };
 }

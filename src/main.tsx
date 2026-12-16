@@ -7,6 +7,9 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Play,
+  Pause,
+  Video,
   Box,
   Pipette,
   Info,
@@ -36,6 +39,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { TouchCamera } from "./touch";
+import { fps, turnAngle, videoSize } from "./turntable";
 import { renderer } from "./gpu";
 import type { Model } from "./path";
 import { demos, type Demo } from "./demo";
@@ -494,7 +498,26 @@ function initialCamera(example?: Demo) {
     : camera;
 }
 
+function download(blob: Blob, name: string) {
+  const a = document.createElement("a");
+  a.download = name;
+  a.href = URL.createObjectURL(blob);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+
 function App() {
+  const [spinning, spin] = useState(false);
+  const [turntable, setTurntable] = useState(true);
+  const [timelapse, setTimelapse] = useState(false);
+  const [seconds, setSeconds] = useState(8);
+  const [longEdge, setLongEdge] = useState(1280);
+  const videoDialog = useRef<HTMLDialogElement>(null);
+  const recording = useRef<AbortController | null>(null);
+  const [fraction, setFraction] = useState<number | null>(null);
+  const [videoError, setVideoError] = useState("");
+  const [aspect, setAspect] = useState(1);
+  const video = videoSize(aspect, 1, longEdge);
   const [demo, setDemo] = useState<Demo>(
     () => demos.find((d) => d.id === saved("demo")) ?? demos[0],
   );
@@ -558,7 +581,22 @@ function App() {
     timeout = useRef(0);
   const touches = useRef(new TouchCamera());
   const mouse = useRef<PointerEvent<HTMLCanvasElement> | null>(null);
+  useEffect(() => {
+    if (!spinning) return;
+    const start = performance.now(),
+      angle = latest.current.cam.az;
+    let id: number;
+    function tick(now: number) {
+      const az = turnAngle(angle, Math.max(0, now - start) / 1000, seconds);
+      set((s) => ({ ...s, cam: { ...s.cam, az } }));
+      id = requestAnimationFrame(tick);
+    }
+    id = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(id);
+  }, [spinning, seconds]);
+
   function render(moving: boolean) {
+    if (recording.current) return;
     cancelAnimationFrame(frame.current);
     clearTimeout(timeout.current);
     frame.current = requestAnimationFrame(() =>
@@ -568,9 +606,18 @@ function App() {
   }
   useEffect(() => {
     let disposed = false;
-    const resize = new ResizeObserver(() => render(false));
+    const resize = new ResizeObserver(() => {
+      const c = canvas.current;
+      if (videoDialog.current?.open && c && c.clientHeight)
+        setAspect(c.clientWidth / c.clientHeight);
+      render(false);
+    });
     resize.observe(canvas.current!);
-    renderer(canvas.current!, fail)
+    renderer(canvas.current!, (reason) => {
+      recording.current?.abort();
+      spin(false);
+      fail(reason);
+    })
       .then((r) => {
         if (disposed) return r.destroy();
         gpu.current = r;
@@ -579,6 +626,7 @@ function App() {
       .catch((e) => fail(e.message));
     return () => {
       disposed = true;
+      recording.current?.abort();
       resize.disconnect();
       worker.current?.terminate();
       cancelAnimationFrame(frame.current);
@@ -603,7 +651,8 @@ function App() {
     loading(false);
   }
   function load(source?: File, path?: string, example = demo) {
-    if (!gpu.current) return;
+    if (!gpu.current || recording.current) return;
+    spin(false);
     if (source && !/\.(gcode|bgcode|3mf|stl|step|stp)$/i.test(source.name))
       return notify("Open STL, STEP, 3MF, G-code or BGCode.");
     worker.current?.terminate();
@@ -739,7 +788,9 @@ function App() {
   }
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (videoDialog.current?.open) return;
       if (e.key === "Escape") {
+        spin(false);
         focus(false);
         expand(false);
         setPlates([]);
@@ -749,7 +800,10 @@ function App() {
         e.target instanceof HTMLSelectElement
       )
         return;
-      if (e.key === "0") change({ cam: home });
+      if (e.key === "0") {
+        spin(false);
+        change({ cam: home });
+      }
       if (e.key === "+" || e.key === "=") zoom(1.2);
       if (e.key === "-") zoom(1 / 1.2);
       if (e.key === "ArrowUp" || e.key === "ArrowDown")
@@ -763,16 +817,61 @@ function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  const basename = file?.name.replace(/\.[^.]+$/, "") || demo.id;
+  const buildLayers = timelapse && state.layer > 1;
+  const canExport = turntable || buildLayers;
+  async function saveVideo() {
+    const r = gpu.current,
+      target = canvas.current;
+    if (!r || !target || recording.current || !canExport) return;
+    const controller = new AbortController();
+    recording.current = controller;
+    const { signal } = controller;
+    const width = target.clientWidth,
+      height = target.clientHeight;
+    cancelAnimationFrame(frame.current);
+    clearTimeout(timeout.current);
+    setFraction(0);
+    setVideoError("");
+    try {
+      const { encodeVideo } = await import("./video");
+      await r.prepareWatermark();
+      const result = await encodeVideo(
+        video,
+        { turntable, timelapse: buildLayers, az: cam.az, layer: state.layer },
+        seconds,
+        signal,
+        (ctx, { az, layer }) => {
+          if (target.clientWidth !== width || target.clientHeight !== height)
+            throw Error("View resized. Restart the export.");
+          r.draw({ ...state, layer, cam: { ...cam, az } }, false, ctx);
+        },
+        setFraction,
+      );
+      signal.throwIfAborted();
+      const suffix =
+        (turntable ? "-turntable" : "") + (buildLayers ? "-timelapse" : "");
+      download(result.blob, basename + suffix + result.extension);
+      videoDialog.current?.close();
+    } catch (e) {
+      if (signal.aborted) videoDialog.current?.close();
+      else
+        setVideoError(e instanceof Error ? e.message : "Video export failed.");
+    } finally {
+      recording.current = null;
+      setFraction(null);
+      render(false);
+    }
+  }
+  function closeVideo() {
+    if (recording.current) recording.current.abort();
+    else videoDialog.current?.close();
+  }
   async function output() {
     try {
       const blob = await gpu.current?.draw(state, false, true);
       if (!blob) throw Error("No preview");
-      const name = (file?.name.split(".")[0] || demo.id) + ".png";
-      const a = document.createElement("a");
-      a.download = name;
-      a.href = URL.createObjectURL(blob);
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+      download(blob, basename + ".png");
     } catch (e) {
       if ((e as Error).name !== "AbortError")
         notify("Unable to export. Check browser permissions.");
@@ -861,6 +960,105 @@ function App() {
           <span>Save PNG</span>
         </button>
       </header>
+      <dialog
+        className="slice-dialog video-dialog"
+        ref={videoDialog}
+        aria-labelledby="video-title"
+        onCancel={(e) => {
+          e.preventDefault();
+          closeVideo();
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onDragOver={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      >
+        <h2 id="video-title">Export video</h2>
+        <button
+          className="row switch"
+          role="switch"
+          aria-checked={turntable}
+          disabled={fraction !== null}
+          onClick={() => setTurntable(!turntable)}
+        >
+          <RotateCcw /> Turntable <i />
+        </button>
+        <button
+          className="row switch"
+          role="switch"
+          aria-checked={buildLayers}
+          disabled={fraction !== null || state.layer < 2}
+          onClick={() => setTimelapse(!timelapse)}
+        >
+          <Layers /> Timelapse <i />
+        </button>
+        <p aria-live="polite">
+          {buildLayers
+            ? turntable
+              ? `Rotate 360° while building from layer 1 to layer ${state.layer}.`
+              : `Build from layer 1 to layer ${state.layer} with a fixed camera.`
+            : turntable
+              ? "One seamless 360° turn. Enable repeat in your player to loop the video."
+              : "Select at least one animation to export."}
+          {state.layer < 2 && " Select layer 2 or higher to enable Timelapse."}
+        </p>
+        <label className="row">
+          Duration
+          <select
+            value={seconds}
+            disabled={fraction !== null}
+            onChange={(e) => setSeconds(+e.target.value)}
+          >
+            {[4, 8, 12, 20].map((n) => (
+              <option key={n} value={n}>
+                {n} s
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          Resolution
+          <select
+            value={longEdge}
+            disabled={fraction !== null}
+            onChange={(e) => setLongEdge(+e.target.value)}
+          >
+            {[720, 1280, 1920].map((n) => {
+              const { width, height } = videoSize(aspect, 1, n);
+              return (
+                <option key={n} value={n}>
+                  {width} × {height}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+        <p>Watermarked · {fps} fps · MP4 or WebM depending on your browser.</p>
+        {fraction !== null && (
+          <div role="status">
+            <progress value={fraction} aria-label="Export progress" /> Rendering{" "}
+            {Math.floor(fraction * 100)}%
+          </div>
+        )}
+        {videoError && <p role="alert">{videoError}</p>}
+        <div className="row actions">
+          <button className="reset" onClick={closeVideo}>
+            Cancel
+          </button>
+          <button
+            className="primary"
+            disabled={fraction !== null || !canExport}
+            onClick={saveVideo}
+          >
+            <Download />
+            Save video
+          </button>
+        </div>
+      </dialog>
       {sliceFile && (
         <SliceDialog
           initial={options}
@@ -879,6 +1077,7 @@ function App() {
           aria-label="3D print. Drag to rotate. Pinch or scroll to zoom. Tap then drag, or Shift-drag, to pan."
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
+            spin(false);
             if (e.pointerType === "touch")
               touches.current.down(e.nativeEvent, cam);
             else mouse.current = e;
@@ -948,7 +1147,13 @@ function App() {
           {file && <button onClick={() => load()}>Back to demo</button>}
         </div>
         <div className="tools">
-          <button title="Fit view (0)" onClick={() => change({ cam: home })}>
+          <button
+            title="Fit view (0)"
+            onClick={() => {
+              spin(false);
+              change({ cam: home });
+            }}
+          >
             <House />
           </button>
           <button title="Zoom in (+)" onClick={() => zoom(1.2)}>
@@ -956,6 +1161,30 @@ function App() {
           </button>
           <button title="Zoom out (-)" onClick={() => zoom(1 / 1.2)}>
             <Minus />
+          </button>
+          <button
+            title={spinning ? "Pause turntable" : "Play turntable"}
+            aria-label={spinning ? "Pause turntable" : "Play turntable"}
+            aria-pressed={spinning}
+            disabled={!model || busy || !!fatal}
+            onClick={() => spin(!spinning)}
+          >
+            {spinning ? <Pause /> : <Play />}
+          </button>
+          <button
+            title="Export video"
+            aria-label="Export video"
+            aria-haspopup="dialog"
+            disabled={!model || busy || !!fatal}
+            onClick={() => {
+              spin(false);
+              const c = canvas.current!;
+              setAspect(c.clientWidth / c.clientHeight);
+              setVideoError("");
+              videoDialog.current!.showModal();
+            }}
+          >
+            <Video />
           </button>
           <button
             title={wide ? "Exit full view" : "Full view"}

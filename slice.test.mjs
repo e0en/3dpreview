@@ -6,6 +6,54 @@ import { chromium } from "playwright-core";
 import init from "manifold-3d";
 import { parse, read, stride } from "./src/path.ts";
 import { preview } from "vite";
+import { fps, framePose, videoSize } from "./src/turntable.ts";
+
+test("each turntable frame advances one step across the loop boundary", () => {
+  for (const seconds of [4, 8, 12, 20]) {
+    const count = fps * seconds;
+    const angles = Array.from(
+      { length: count },
+      (_, i) =>
+        framePose(
+          { turntable: true, timelapse: false, az: -60, layer: 50 },
+          i,
+          count,
+        ).az,
+    );
+    assert.equal(angles[0], -60);
+    for (let i = 0; i < count; i++) {
+      const step = (angles[(i + 1) % count] - angles[i] + 360) % 360;
+      assert.ok(Math.abs(step - 360 / count) < 1e-8);
+    }
+  }
+});
+
+test("timelapse builds to the selected layer independently of rotation", () => {
+  for (const turntable of [false, true]) {
+    for (const layer of [2, 45, 605]) {
+      const motion = { turntable, timelapse: true, az: 15, layer };
+      const frames = Array.from({ length: 120 }, (_, i) =>
+        framePose(motion, i, 120),
+      );
+      assert.deepEqual(frames[0], { az: 15, layer: 1 });
+      assert.equal(frames.at(-1).layer, layer);
+      for (const [i, frame] of frames.entries()) {
+        assert.equal(frame.az, turntable ? (15 + 3 * i) % 360 : 15);
+        if (i) assert.ok(frame.layer >= frames[i - 1].layer);
+        assert.equal(
+          framePose({ ...motion, timelapse: false }, i, 120).layer,
+          layer,
+        );
+      }
+    }
+  }
+});
+
+test("video exports preserve the viewport shape with even dimensions", () => {
+  assert.deepEqual(videoSize(1600, 900, 1280), { width: 1280, height: 720 });
+  assert.deepEqual(videoSize(390, 622, 720), { width: 452, height: 720 });
+  assert.deepEqual(videoSize(555, 555, 1920), { width: 1920, height: 1920 });
+});
 
 test("8T deck and roof corners use only their assigned tools", async () => {
   const name = "benchy-indx-8t.bgcode";

@@ -1395,3 +1395,27 @@ dialog,
     width: 25px;
   }
 }
+
+.tools button[aria-pressed="true"] {
+  color: var(--action);
+  background: var(--selected);
+}
+.video-dialog select {
+  width: 144px;
+}
+.video-dialog label {
+  margin-bottom: 12px;
+}
+.video-dialog progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.video-dialog [role="alert"] {
+  color: var(--action);
+}
+@media (max-height: 420px) {
+  .tools {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
