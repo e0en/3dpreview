@@ -577,6 +577,9 @@ test(
         const demo = (id) => read("", [], undefined, undefined, id);
         const single = await demo("benchy");
         assert.deepEqual(single.tools, [0]);
+        assert.equal(single.settings, undefined);
+        assert.equal(single.layers, 240);
+        assert.deepEqual(single.colors, ["#EF663D"]);
         const multi = await demo("benchy-indx-8t");
         assert.equal(multi.layers, 240);
         assert.deepEqual(multi.tools.sort(), [0, 1, 2, 3, 4, 5, 6, 7]);

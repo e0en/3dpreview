@@ -48,7 +48,7 @@ This independent project is not affiliated with or endorsed by Prusa Research or
 ## Demo credits
 
 - Twist Vase is generated in the app.
-- 3DBenchy was designed by Daniel Norée at CreativeTools (CC0). The single-color demo is simplified.
+- 3DBenchy was designed by Daniel Norée at CreativeTools (CC0). The single-color demo was sliced locally with PrusaSlicer.
 - Benchy · INDX 8T was painted and sliced independently. Its colors were inspired by Prusa Research’s INDX demo.
 - Gridfinity Bin was modeled by the project author using Zack Freedman’s Gridfinity system.
 

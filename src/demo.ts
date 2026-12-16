@@ -8,8 +8,9 @@ export const demos = [
   {
     id: "benchy",
     name: "3DBenchy",
-    path: "/benchy.3mf",
-    credit: "Daniel Norée, CreativeTools (CC0). Simplified for preview.",
+    path: "/benchy.bgcode",
+    credit:
+      "Daniel Norée, CreativeTools (CC0). Sliced locally with PrusaSlicer.",
   },
   {
     id: "benchy-indx-8t",
