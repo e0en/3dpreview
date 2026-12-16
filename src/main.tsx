@@ -261,8 +261,7 @@ function ThemePicker() {
   );
 }
 
-const renderWarning =
-  "Label shared images as renders. Do not present them as photos of physical prints.";
+const renderWarning = "Never share renders as photos of prints.";
 
 function About() {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -308,18 +307,13 @@ function About() {
             <ShieldCheck />
             Files stay on your device.
           </div>
-          <p className="render-note">
-            <strong>Sharing renders</strong> {renderWarning}
-          </p>
-          <h3>Preview limits</h3>
+          <p className="render-note">{renderWarning}</p>
+          <h3>Limitations</h3>
           <ul>
-            <li>Colors and finishes are approximate.</li>
-            <li>Built-in slicing uses 15% infill and no supports.</li>
             <li>ColorMix is not supported.</li>
             <li>No printability checks or G-code export.</li>
             <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
           </ul>
-          <h3>Open source · AGPL v3 or later</h3>
           <p>
             This independent project is not affiliated with or endorsed by Prusa
             Research or Printables.

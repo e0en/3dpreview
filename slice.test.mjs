@@ -168,7 +168,7 @@ test(
         await about.waitFor();
         assert.equal(await dialog.isVisible(), false);
         await about.click();
-        await dialog.getByText("Preview limits").waitFor();
+        await dialog.getByText("Limitations").waitFor();
         await dialog
           .getByRole("listitem")
           .filter({ hasText: "ColorMix" })
@@ -192,7 +192,13 @@ test(
           await dialog.getByText("Credits", { exact: true }).count(),
           0,
         );
-        await dialog.getByText(/Open source · AGPL/).waitFor();
+        assert.equal(
+          await dialog.getByRole("heading", { name: /Open source/ }).count(),
+          0,
+        );
+        await dialog
+          .getByText(/Never share renders as photos of prints/)
+          .waitFor();
         assert.equal(
           await dialog
             .getByRole("link", { name: "View on GitHub" })

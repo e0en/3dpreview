@@ -1232,10 +1232,6 @@ footer svg {
   padding-left: 10px;
   border-left: 3px solid var(--accent);
 }
-.about-dialog .render-note strong {
-  display: block;
-  color: var(--ink);
-}
 .credits {
   margin: 5px 0 0 27px;
   font-size: 12px;
