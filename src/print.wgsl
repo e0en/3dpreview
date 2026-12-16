@@ -548,40 +548,73 @@ fn noise(p:vec2f)->f32 {
              mix(random01(seed+65537u),random01(seed+65538u),t.x),t.y);
 }
 fn stone(mm:vec2f,blur:f32)->vec3f {
-  let p=mm/38.;
+  let p=vec2f(mm.x+.58*mm.y,mm.y*.66)/44.;
   let cloud=noise(p)+.5*noise(p*3.1)+.25*noise(p*8.2)-.875;
-  let vein=abs(noise(p*1.45+cloud*.64)-.5);
+  let vein=abs(noise(p*1.45+cloud*.64+.055*noise(p*17.))-.5);
   let line=1.-smoothstep(.002,.024+blur*.035,vein);
   let fleck=noise(mm*1.8);
   let grit=(noise(mm*6.)-.5)*.11+(.5-fleck)*.09-.20*(1.-smoothstep(.02,.14,fleck));
   let detail=1.-smoothstep(.2,1.4,blur);
-  let value=.34+.115*cloud-.043*line/(1.+blur*3.)+detail*.54*grit;
+  let value=.34+(.105*cloud-.09*line/(1.+blur*2.))/(1.+blur*.16)+detail*.42*grit;
   return vec3f(1.,.955,.94)*max(.035,value);
 }
 fn desk(p:vec3f,footprint:vec2f)->vec3f {
   let pixel=pixelMM();
   let defocus=.014*max(abs(dot(p,s.eye.xyz))-.14*s.eye.w*.2,0.);
-  let width=max(footprint,sqrt((pixel*pixel+defocus*defocus)*(1.+s.eye.xy*s.eye.xy/max(.001,s.eye.z*s.eye.z))));
-  let blur=max(max(footprint.x,footprint.y),max(pixel,.005*abs(dot(p,s.eye.xyz))));
+  // Use the major axis of the projected footprint so focus does not pulse on orbit.
+  let blur=max(max(footprint.x,footprint.y),sqrt(pixel*pixel+defocus*defocus)/max(.03,abs(s.eye.z)));
   if(s.background.w==3.){
-    let lod=log2(max(1.,max(width.x,width.y)*1024./480.));
+    let lod=log2(max(1.,blur*1024./480.));
     return textureSampleLevel(oak,panoramaSampler,fract(p.yx/480.+vec2f(.52,.37)),lod).rgb;
   }
   if(s.background.w==5.){return stone(p.xy,blur);}
+  let width=max(footprint,sqrt((pixel*pixel+defocus*defocus)*(1.+s.eye.xy*s.eye.xy/max(.001,s.eye.z*s.eye.z))));
   let filterWidth=sqrt(width*width+.18*.18);
   let ink=max(.65*gridCoverage(p.xy,filterWidth,10.,.24),gridCoverage(p.xy,filterWidth,50.,.48));
   return mix(vec3f(.027,.095,.076),vec3f(.22,.31,.24),ink);
+}
+// Measure the disk in the same horizontal plane as the surface texture.
+// Project its radial normal to keep the rim soft even at grazing angles.
+fn tabletop(plane:vec3f,q:vec3f,span:f32)->vec3f {
+  let wood=s.background.w==3.;
+  let eye=s.eye.xyz;
+  // Keep the rim beyond the normal zoom range, even for tall prints.
+  let radius=clamp(600./span,8.,12.);
+  let key=s.directions[0].xy;
+  let plaster=select(vec3f(.30,.31,.33),vec3f(.53,.50,.45),wood);
+  let bounce=select(vec3f(.32,.31,.30),vec3f(.50,.34,.19),wood);
+  let room=plane.xy/span-eye.xy*radius;
+  let daylight=smoothstep(-1.,1.,dot(room/radius,key));
+  let wall=plaster*(.64+.56*daylight+.06*noise(room*.62));
+  if(eye.z<=0.){return wall;}
+
+  let point=q.xy/span;
+  let r=length(point);
+  let slope=dot(point/max(.001,r),eye.xy)/max(.001,eye.z);
+  let edge=(r-radius)*inverseSqrt(1.+slope*slope);
+  let blur=max(.027,1.5*pixelMM()/span);
+  let ambient=mix(wall,bounce,.32*exp(-max(edge,0.)*3.));
+  let rim=1.-.18*exp(-abs(edge)*14.);
+  let visibility=smoothstep(0.,.09,eye.z);
+  if(edge>=blur){return mix(wall,ambient*rim,visibility);}
+  let illumination=1.+.17*clamp(dot(point,key)*.55,-1.,1.);
+  let surface=desk(q,vec2f(0))*1.45*groundLight(q)*illumination;
+  return mix(wall,rim*mix(surface,ambient,smoothstep(-blur,blur,edge)),visibility);
 }
 @fragment fn floorColor(@builtin(position) pos:vec4f)->@location(0) vec4f {
   let uv=pos.xy/s.size.xy;
   let p=(uv*2.-1.-s.pan.xy*vec2f(1,-1))*vec2f(s.right.w,s.up.w);
   let plane=s.right.xyz*p.x-s.up.xyz*p.y;
   let q=plane-s.eye.xyz*((s.size.z+plane.z)/max(.001,s.eye.z));
-  let light=groundLight(q);
   let base=linear(s.background.rgb);
   let kind=s.background.w;
-  let fade=1.035-.065*uv.y;
   let span=.2*s.eye.w;
+  if(kind==3.||kind==5.){
+    if(s.eye.z<=-.10){return vec4f(base,1.);}
+    return vec4f(mix(base,tabletop(plane,q,span),smoothstep(-.10,0.,s.eye.z)),1.);
+  }
+  let light=groundLight(q);
+  let fade=1.035-.065*uv.y;
   // A finite tabletop ends at a softly focused backdrop at low angles.
   let distanceBack=-dot(q.xy,s.eye.xy)/max(.001,length(s.eye.xy))/span;
   let scene=vec2f(p.x,-p.y)/span;
@@ -602,36 +635,9 @@ fn desk(p:vec3f,footprint:vec2f)->vec3f {
       color=mix(table,wall,edge)+.18*glint;
     }else{
       color=desk(q,vec2f(0))*1.45*fade*fade*light;
-      if(kind==3.||kind==5.){
-        // The rear edge is parallel to camera right. Its height depends
-        // only on table depth and elevation, including when panned.
-        let oakDesk=kind==3.;
-        let depth=select(1.055,1.38,oakDesk);
-        let rear=depth*s.eye.z-s.size.z/span*length(s.eye.xy);
-        let visibility=1.-smoothstep(.52,.84,s.eye.z);
-        let softness=max(select(.012,.022,oakDesk),1.5*pixelMM()/span);
-        let y=scene.y-rear;
-        var wall=vec3f(0);
-        if(oakDesk){
-          // Diffuse window light on warm plaster, with a narrow shadow
-          // where the far side of the desk meets the wall.
-          let window=scene.x-.32*y;
-          let daylight=smoothstep(-.92,.78,window);
-          let frame=exp(-32.*(window-.43)*(window-.43));
-          wall=mix(vec3f(.235,.208,.178),vec3f(.69,.705,.68),daylight);
-          wall*=1.-.17*frame-.24*exp(-max(y,0.)*10.);
-          color*=1.-visibility*.30*exp(min(y,0.)*25.);
-        }else{
-          let shade=clamp(.90-.57*scene.x+.14*scene.y,.50,1.45);
-          let wallLight=exp(-dot(scene-vec2f(-.65,.15),scene-vec2f(-.65,.15))*.94);
-          wall=mix(vec3f(.036,.036,.037),vec3f(.051,.050,.050),wallLight);
-          color*=shade;
-        }
-        color=mix(color,wall,visibility*smoothstep(-softness,softness,y));
-      }
     }
   }
-  if(kind==3.||kind==2.){
+  if(kind==2.){
     return vec4f(mix(linear(s.background.rgb*fade),color,smoothstep(0.,.12,s.eye.z)),1.);
   }
   return vec4f(mix(base,color,smoothstep(.001,.07,s.eye.z)),select(0.,1.,kind>=2.));
