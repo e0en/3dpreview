@@ -38,6 +38,7 @@ import {
   Grip,
   LoaderCircle,
 } from "lucide-react";
+import { ios, type InstallPrompt } from "./pwa";
 import { TouchCamera } from "./touch";
 import { fps, turnAngle, videoSize } from "./turntable";
 import { renderer } from "./gpu";
@@ -264,6 +265,58 @@ function ThemePicker() {
 
 const renderWarning = "Never share renders as photos of prints.";
 
+function InstallApp() {
+  const [prompt, setPrompt] = useState<InstallPrompt>();
+  const [installed, setInstalled] = useState(
+    () => matchMedia("(display-mode: standalone)").matches,
+  );
+  useEffect(() => {
+    function ready(event: Event) {
+      event.preventDefault();
+      setPrompt(event as InstallPrompt);
+    }
+    function done() {
+      setInstalled(true);
+      setPrompt(undefined);
+    }
+    window.addEventListener("beforeinstallprompt", ready);
+    window.addEventListener("appinstalled", done);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", ready);
+      window.removeEventListener("appinstalled", done);
+    };
+  }, []);
+  if (installed) return null;
+  if (ios)
+    return (
+      <details className="install-help">
+        <summary>Install on Home Screen</summary>
+        <p>
+          In Safari, tap Share → Add to Home Screen. Enable Open as Web App if
+          shown, then tap Add. Use Open file to browse Files.
+        </p>
+      </details>
+    );
+  if (!prompt) return null;
+  return (
+    <button
+      type="button"
+      className="install-help"
+      onClick={async () => {
+        setPrompt(undefined);
+        try {
+          await prompt.prompt();
+        } catch {
+          /* The browser may withdraw the prompt. */
+        }
+      }}
+    >
+      <Download />
+      Install app
+    </button>
+  );
+}
+
 function About() {
   const dialog = useRef<HTMLDialogElement>(null);
   const [firstVisit, setFirstVisit] = useState(
@@ -316,6 +369,7 @@ function About() {
             <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
           </ul>
           <p>Not affiliated with Prusa Research or Printables.</p>
+          <InstallApp />
           <div className="row actions">
             <div className="license-links">
               <a
@@ -991,7 +1045,7 @@ function App() {
           ref={input}
           type="file"
           hidden
-          accept=".stl,.step,.stp,.3mf,.gcode,.bgcode"
+          accept={ios ? undefined : ".stl,.step,.stp,.3mf,.gcode,.bgcode"}
           onChange={(e) => {
             const f = e.target.files?.[0];
             if (f) load(f);

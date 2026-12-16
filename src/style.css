@@ -1437,3 +1437,22 @@ dialog,
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.install-help {
+  margin-top: 12px;
+  color: var(--action);
+  font-size: 13px;
+  font-weight: 600;
+}
+.install-help summary {
+  cursor: pointer;
+}
+.install-help p {
+  font-weight: 400;
+}
+@media (display-mode: standalone) {
+  main {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0
+      env(safe-area-inset-left);
+  }
+}

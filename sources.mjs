@@ -122,6 +122,7 @@ execFileSync("tar", [
   "public/icon.svg",
   "public/icon-192.png",
   "public/icon-512.png",
+  "public/icon-maskable.png",
   "public/manifest.webmanifest",
   "public/benchy.3mf",
   "public/benchy-indx-8t.bgcode",

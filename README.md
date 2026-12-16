@@ -14,6 +14,13 @@ Preview FDM prints in your browser. Files stay on your device.
 
 Label shared images as renders. Do not present them as photos of physical prints.
 
+## Install
+
+- Android Chrome: Choose Install app in About or the browser menu.
+- iPhone: In Safari, choose Share → Add to Home Screen. Enable Open as Web App if shown. Open the installed app and choose Open file to browse Files.
+
+Let the first online load finish before using the app offline.
+
 ## Limitations
 
 - Requires WebGPU. Files are limited to 200 MiB and available memory.
