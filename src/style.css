@@ -78,7 +78,12 @@ svg {
 main {
   height: 100dvh;
   display: grid;
-  grid-template: 68px minmax(0, 1fr) / minmax(0, 1fr) clamp(340px, 26vw, 390px);
+  --header-height: 68px;
+  grid-template: var(--header-height) minmax(0, 1fr) / minmax(0, 1fr) clamp(
+      340px,
+      26vw,
+      390px
+    );
   overflow: hidden;
 }
 header {
@@ -86,7 +91,8 @@ header {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 24px;
+  --header-padding: 24px;
+  padding: 0 var(--header-padding);
   border-bottom: 1px solid var(--line);
 }
 header > img {
@@ -863,13 +869,14 @@ footer svg {
 }
 @media (max-width: 700px) {
   header {
-    padding: 0 12px;
+    --header-padding: 12px;
     gap: 7px;
   }
 }
 @media (max-width: 760px) and (orientation: portrait), (max-width: 620px) {
   main {
-    grid-template: 56px minmax(0, 1fr) auto / 100%;
+    --header-height: 56px;
+    grid-template: var(--header-height) minmax(0, 1fr) auto / 100%;
   }
   header > img {
     width: 26px;
@@ -977,7 +984,7 @@ footer svg {
 }
 @media (max-height: 530px) {
   main:not(.wide) {
-    grid-template-rows: 47px minmax(0, 1fr);
+    --header-height: 47px;
   }
   aside {
     max-height: 36dvh;
@@ -1022,7 +1029,8 @@ footer svg {
 }
 @media (max-height: 530px) and (max-width: 620px) {
   main:not(.wide) {
-    grid-template: 46px minmax(0, 1fr) / minmax(0, 1fr) 228px;
+    --header-height: 46px;
+    grid-template: var(--header-height) minmax(0, 1fr) / minmax(0, 1fr) 228px;
   }
   aside,
   aside.expanded {
@@ -1097,7 +1105,7 @@ footer svg {
 }
 @media (max-width: 450px) and (max-height: 530px) {
   main:not(.wide) {
-    grid-template: 46px minmax(0, 1fr) auto / 100%;
+    grid-template: var(--header-height) minmax(0, 1fr) auto / 100%;
   }
   aside {
     max-height: 42dvh;
@@ -1118,7 +1126,7 @@ footer svg {
     padding: 0 6px;
   }
   header {
-    padding: 0 8px;
+    --header-padding: 8px;
   }
 }
 .filament-slots {
@@ -1402,7 +1410,8 @@ dialog,
   background: var(--panel);
   color: var(--ink);
 }
-@media (max-width: 490px) {
+@media (max-width: 490px),
+  (display-mode: standalone) and (max-height: 530px) and (max-width: 1000px) {
   header > .primary span {
     display: none;
   }
@@ -1454,5 +1463,20 @@ dialog,
   main {
     padding: env(safe-area-inset-top) env(safe-area-inset-right) 0
       env(safe-area-inset-left);
+  }
+  /* Reserve the first grid row while WebKit sees a solid, fixed top bar. */
+  main:not(.wide)::before {
+    content: "";
+    grid-column: 1 / -1;
+  }
+  header {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 3;
+    height: calc(var(--header-height) + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+    padding-left: calc(var(--header-padding) + env(safe-area-inset-left));
+    padding-right: calc(var(--header-padding) + env(safe-area-inset-right));
+    background-color: var(--panel);
   }
 }
