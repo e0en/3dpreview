@@ -12,7 +12,7 @@ Preview FDM prints in your browser. Files stay on your device.
 - Preview an unpainted solid or open-ended STL or OBJ shell with one contour per layer in spiral vase mode with three bottom layers and a continuous open-top wall.
 - Inspect G-code and BGCode layer by layer, including MMU and toolchanger prints.
 - Adjust filament colors, finishes, and lighting, then save a watermarked PNG.
-- Export a watermarked 30 fps video with a 360° turntable, a timelapse up to the selected layer, or both. Turntable-only videos loop seamlessly.
+- Export a watermarked 30 fps video with a 360° turntable, a timelapse up to the selected layer, or both. Keep the current aspect ratio or choose a standard landscape, portrait, or square size. Turntable-only videos loop seamlessly.
 
 Label shared images as renders. Do not present them as photos of physical prints.
 

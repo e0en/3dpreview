@@ -7,7 +7,13 @@ import { chromium } from "playwright-core";
 import init from "manifold-3d";
 import { parse, read, stride } from "./src/path.ts";
 import { preview } from "vite";
-import { fps, framePose, videoSize } from "./src/turntable.ts";
+import {
+  fps,
+  framePose,
+  videoSize,
+  cameraFrame,
+  standardSizes,
+} from "./src/turntable.ts";
 
 test("each turntable frame advances one step across the loop boundary", () => {
   for (const seconds of [4, 8, 12, 20]) {
@@ -54,6 +60,33 @@ test("video exports preserve the viewport shape with even dimensions", () => {
   assert.deepEqual(videoSize(1600, 900, 1280), { width: 1280, height: 720 });
   assert.deepEqual(videoSize(390, 622, 720), { width: 452, height: 720 });
   assert.deepEqual(videoSize(555, 555, 1920), { width: 1920, height: 1920 });
+});
+
+test("standard video frames preserve pan and short-side zoom across aspect ratios", () => {
+  const cam = { x: 0.32, y: -0.23, zoom: 1.7 };
+  for (const [w, h] of [
+    [390, 622],
+    [844, 320],
+    [1200, 800],
+  ]) {
+    const view = cameraFrame(cam, w, h);
+    for (const { width, height } of standardSizes) {
+      const frame = cameraFrame(cam, w, h, width, height);
+      assert.ok(
+        Math.abs(frame.x * frame.halfWidth - cam.x * view.halfWidth) < 1e-10,
+      );
+      assert.ok(
+        Math.abs(frame.y * frame.halfHeight - cam.y * view.halfHeight) < 1e-10,
+      );
+      assert.equal(
+        Math.min(frame.halfWidth, frame.halfHeight),
+        Math.min(view.halfWidth, view.halfHeight),
+      );
+      assert.ok(
+        Math.abs(frame.halfWidth / frame.halfHeight - width / height) < 1e-10,
+      );
+    }
+  }
 });
 
 test("8T deck and roof corners use only their assigned tools", async () => {

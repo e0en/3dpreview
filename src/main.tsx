@@ -43,7 +43,7 @@ import {
 } from "lucide-react";
 import { ios, sharedLaunch, claimShare, type InstallPrompt } from "./pwa";
 import { TouchCamera } from "./touch";
-import { fps, turnAngle, videoSize } from "./turntable";
+import { fps, turnAngle, videoSize, standardSizes } from "./turntable";
 import { renderer } from "./gpu";
 import type { Model } from "./path";
 import { demos, type Demo } from "./demo";
@@ -651,13 +651,16 @@ function App() {
   const [turntable, setTurntable] = useState(true);
   const [timelapse, setTimelapse] = useState(false);
   const [seconds, setSeconds] = useState(8);
-  const [longEdge, setLongEdge] = useState(1280);
+  const [resolution, setResolution] = useState("1280");
   const videoDialog = useRef<HTMLDialogElement>(null);
   const recording = useRef<AbortController | null>(null);
   const [fraction, setFraction] = useState<number | null>(null);
   const [videoError, setVideoError] = useState("");
   const [aspect, setAspect] = useState(1);
-  const video = videoSize(aspect, 1, longEdge);
+  const standard = standardSizes.find(
+    ({ width, height }) => resolution === width + "x" + height,
+  );
+  const video = standard ?? videoSize(aspect, 1, +resolution);
   const [demo, setDemo] = useState<Demo>(
     () => demos.find((d) => d.id === saved("demo")) ?? demos[0],
   );
@@ -996,13 +999,14 @@ function App() {
     const controller = new AbortController();
     recording.current = controller;
     const { signal } = controller;
-    const width = target.clientWidth,
-      height = target.clientHeight;
+    let videoContext: GPUCanvasContext | undefined;
     cancelAnimationFrame(frame.current);
     clearTimeout(timeout.current);
     setFraction(0);
     setVideoError("");
     try {
+      const surface = r.videoTarget(video);
+      videoContext = surface.context;
       const { encodeVideo } = await import("./video");
       await r.prepareWatermark();
       const result = await encodeVideo(
@@ -1010,10 +1014,11 @@ function App() {
         { turntable, timelapse: buildLayers, az: cam.az, layer: state.layer },
         seconds,
         signal,
-        (ctx, { az, layer }) => {
-          if (target.clientWidth !== width || target.clientHeight !== height)
-            throw Error("View resized. Restart the export.");
-          r.draw({ ...state, layer, cam: { ...cam, az } }, false, ctx);
+        (output, { az, layer }) => {
+          r.draw({ ...state, layer, cam: { ...cam, az } }, false, {
+            ...surface,
+            output,
+          });
         },
         setFraction,
       );
@@ -1027,6 +1032,7 @@ function App() {
       else
         setVideoError(e instanceof Error ? e.message : "Video export failed.");
     } finally {
+      videoContext?.unconfigure();
       recording.current = null;
       setFraction(null);
       render(false);
@@ -1220,20 +1226,39 @@ function App() {
         <label className="row">
           {t("Resolution")}
           <select
-            value={longEdge}
+            value={resolution}
             disabled={fraction !== null}
-            onChange={(e) => setLongEdge(+e.target.value)}
+            onChange={(e) => setResolution(e.target.value)}
           >
-            {[720, 1280, 1920].map((n) => {
-              const { width, height } = videoSize(aspect, 1, n);
-              return (
-                <option key={n} value={n}>
-                  {width} × {height}
-                </option>
-              );
-            })}
+            <optgroup label={t("Current aspect ratio")}>
+              {[720, 1280, 1920].map((n) => {
+                const { width, height } = videoSize(aspect, 1, n);
+                return (
+                  <option key={n} value={n}>
+                    {width} × {height}
+                  </option>
+                );
+              })}
+            </optgroup>
+            <optgroup label={t("Standard sizes")}>
+              {standardSizes.map(({ width, height }) => {
+                const id = width + "x" + height;
+                return (
+                  <option key={id} value={id}>
+                    {width} × {height}
+                  </option>
+                );
+              })}
+            </optgroup>
           </select>
         </label>
+        {standard && (
+          <p>
+            {t(
+              "Center and zoom stay fixed. A different aspect ratio may crop or reveal more of the scene.",
+            )}
+          </p>
+        )}
         <p>
           {t("Watermarked ·")} {fps}{" "}
           {t("fps · MP4 or WebM depending on your browser.")}

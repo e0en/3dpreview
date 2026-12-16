@@ -27,3 +27,32 @@ export function videoSize(width: number, height: number, longEdge: number) {
   const even = (n: number) => Math.max(2, 2 * Math.round((n * scale) / 2));
   return { width: even(width), height: even(height) };
 }
+
+export const standardSizes = [
+  { width: 1280, height: 720 },
+  { width: 1920, height: 1080 },
+  { width: 720, height: 1280 },
+  { width: 1080, height: 1920 },
+  { width: 1080, height: 1080 },
+  { width: 1080, height: 1350 },
+];
+
+// Pan is in clip coordinates. Keep its world-space offset and the scale
+// of the shorter side when the output aspect differs from the viewport.
+export function cameraFrame(
+  { x, y, zoom }: { x: number; y: number; zoom: number },
+  w: number,
+  h: number,
+  width = w,
+  height = h,
+) {
+  const half = (h < 380 ? 0.91 : 0.772) / zoom;
+  const horizontal = Math.max(1, width / height);
+  const vertical = Math.max(1, height / width);
+  return {
+    halfWidth: half * horizontal,
+    halfHeight: half * vertical,
+    x: (x * Math.max(1, w / h)) / horizontal,
+    y: (y * Math.max(1, h / w)) / vertical,
+  };
+}

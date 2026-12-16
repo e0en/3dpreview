@@ -68,6 +68,10 @@ const labels: Record<string, string> = {
   Timelapse: "타임랩스",
   Duration: "재생 시간",
   s: "초",
+  "Current aspect ratio": "현재 화면 비율",
+  "Standard sizes": "표준 크기",
+  "Center and zoom stay fixed. A different aspect ratio may crop or reveal more of the scene.":
+    "화면 중심과 확대 배율은 유지됩니다. 영상 비율에 따라 가장자리가 잘리거나 더 넓게 보일 수 있습니다.",
   Resolution: "해상도",
   "Watermarked ·": "워터마크 포함 ·",
   "fps · MP4 or WebM depending on your browser.":
@@ -194,8 +198,6 @@ const labels: Record<string, string> = {
   "Video export failed.": "영상을 내보내지 못했습니다.",
   "No supported video encoder. Try a smaller size or another browser.":
     "호환되는 영상 인코더가 없습니다. 해상도를 낮추거나 다른 브라우저를 사용하세요.",
-  "View resized. Restart the export.":
-    "화면 크기가 변경됐습니다. 내보내기를 다시 시작하세요.",
   "Unable to export. Check browser permissions.":
     "내보내지 못했습니다. 브라우저 권한을 확인하세요.",
   "Could not save presets. Check browser storage.":
