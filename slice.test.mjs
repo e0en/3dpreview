@@ -135,7 +135,10 @@ test(
             ),
           true,
         );
-        await dialog.getByText(/AI coding tools/).waitFor();
+        assert.equal(
+          await dialog.getByText(/Development note|AI coding tools/).count(),
+          0,
+        );
         await dialog.getByText(/not affiliated with or endorsed by/).waitFor();
         await dialog.getByText("Demo credits").click();
         await dialog.getByText(/Zack Freedman/).waitFor();

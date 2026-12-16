@@ -315,16 +315,6 @@ function About() {
             <li>No printability checks or G-code export.</li>
             <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
           </ul>
-          <h3>Development note</h3>
-          <p>
-            AI coding tools were used extensively during development. The author
-            is responsible for the implementation and maintenance of this
-            project.
-          </p>
-          <p>
-            This independent project is not affiliated with or endorsed by Prusa
-            Research or Printables.
-          </p>
           <details className="credits">
             <summary>Demo credits</summary>
             <ul>
@@ -344,6 +334,10 @@ function About() {
             </ul>
           </details>
           <h3>Open source</h3>
+          <p>
+            This independent project is not affiliated with or endorsed by Prusa
+            Research or Printables.
+          </p>
           <p>
             AGPL v3 or later. Built with Manifold, Open CASCADE and React. Oak
             texture by Jenelle van Heerden (Poly Haven, CC0).
