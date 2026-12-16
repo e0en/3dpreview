@@ -1189,11 +1189,19 @@ footer svg {
 .slice-dialog .actions {
   margin-top: 20px;
 }
-.about-button {
+.settings-button {
   color: var(--muted);
-  font-size: 13px;
-  padding: 8px;
-  gap: 5px;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+.settings-button svg {
+  width: 21px;
+  height: 21px;
+}
+.settings-button:hover,
+.about-link:hover {
+  color: var(--action);
 }
 .about-dialog {
   width: min(470px, 94vw);
@@ -1297,14 +1305,6 @@ footer svg {
 .about-dialog a svg {
   width: 14px;
 }
-@media (max-width: 865px) {
-  .about-button span {
-    display: none;
-  }
-  .about-button {
-    padding: 6px 2px;
-  }
-}
 @media (max-width: 780px) {
   header > .outline span {
     display: none;
@@ -1360,24 +1360,23 @@ dialog,
 .savePreset input {
   background-color: var(--panel);
 }
-.theme {
-  display: grid;
-  place-items: center;
-  position: relative;
-  width: 32px;
-  height: 34px;
-  margin: 0;
-  color: var(--muted);
-  flex: none;
+.app-settings {
+  width: min(390px, 94vw);
+}
+.theme,
+.about-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  margin-top: 18px;
+}
+.theme select {
+  margin-left: auto;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
   border-radius: 4px;
-}
-.theme:hover,
-.theme:focus-within {
-  color: var(--action);
-  background: var(--hover);
-}
-.theme:focus-within {
-  outline: 2px solid var(--action);
 }
 .demo-picker {
   position: relative;
@@ -1394,8 +1393,7 @@ dialog,
   outline: 2px solid var(--action);
   outline-offset: 3px;
 }
-.demo-picker select,
-.theme select {
+.demo-picker select {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1414,9 +1412,6 @@ dialog,
   }
   header > .primary svg {
     display: block;
-  }
-  .theme {
-    width: 25px;
   }
 }
 
@@ -1485,16 +1480,18 @@ dialog,
 }
 
 .install-help {
+  margin-top: 18px;
+  padding: 16px 0;
+  border-block: 1px solid var(--line);
+}
+.install-help h3 {
+  margin: 0;
+}
+.install-help strong {
+  color: var(--ink);
+}
+.install-help button {
   margin-top: 12px;
-  color: var(--action);
-  font-size: 13px;
-  font-weight: 600;
-}
-.install-help summary {
-  cursor: pointer;
-}
-.install-help p {
-  font-weight: 400;
 }
 @media (display-mode: standalone) {
   main {

@@ -16,7 +16,7 @@ Label shared images as renders. Do not present them as photos of physical prints
 
 ## Install
 
-- Android Chrome: Choose Install app in About or the browser menu. Share one supported file from a file manager to 3D Print Preview. If the app isn't listed, use Open file.
+- Android Chrome: Choose Install app in Settings when available, or use the browser menu. Share one supported file from a file manager to 3D Print Preview. If the app isn't listed, use Open file.
 - iPhone: In Safari, choose Share → Add to Home Screen. Enable Open as Web App if shown. Open the installed app and choose Open file to browse Files. iOS does not support receiving shares in web apps.
 
 Let the first online load finish before using the app offline.

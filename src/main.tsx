@@ -13,6 +13,7 @@ import {
   Box,
   Pipette,
   Info,
+  Settings,
   ExternalLink,
   Trash2,
   Layers,
@@ -239,7 +240,7 @@ function ThemePicker() {
     }
   }, [theme]);
   return (
-    <label className="theme" title="Appearance">
+    <label className="theme">
       {theme === "system" ? (
         <Monitor />
       ) : theme === "light" ? (
@@ -247,6 +248,7 @@ function ThemePicker() {
       ) : (
         <Moon />
       )}
+      Appearance
       <select
         aria-label="Appearance"
         value={theme}
@@ -287,37 +289,40 @@ function InstallApp() {
     };
   }, []);
   if (installed) return null;
-  if (ios)
-    return (
-      <details className="install-help">
-        <summary>Install on Home Screen</summary>
-        <p>
-          In Safari, tap Share → Add to Home Screen. Enable Open as Web App if
-          shown, then tap Add. Use Open file to browse Files.
-        </p>
-      </details>
-    );
-  if (!prompt) return null;
   return (
-    <button
-      type="button"
-      className="install-help"
-      onClick={async () => {
-        setPrompt(undefined);
-        try {
-          await prompt.prompt();
-        } catch {
-          /* The browser may withdraw the prompt. */
-        }
-      }}
-    >
-      <Download />
-      Install app
-    </button>
+    <section className="install-help">
+      <h3>Add to Home Screen</h3>
+      <p>
+        <strong>iPhone / iPad</strong> · In Safari, tap Share → Add to Home
+        Screen. Enable Open as Web App if shown, then tap Add.
+      </p>
+      <p>
+        <strong>Android</strong> · In Chrome, tap ⋮ → Add to Home screen →
+        Install.
+      </p>
+      {prompt && (
+        <button
+          type="button"
+          className="outline"
+          onClick={async () => {
+            setPrompt(undefined);
+            try {
+              await prompt.prompt();
+            } catch {
+              /* The browser may withdraw the prompt. */
+            }
+          }}
+        >
+          <Download />
+          Install app
+        </button>
+      )}
+    </section>
   );
 }
 
-function About() {
+function AppSettings() {
+  const settings = useRef<HTMLDialogElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [firstVisit, setFirstVisit] = useState(
     () => !sharedLaunch && saved("introSeen") !== "1",
@@ -331,15 +336,45 @@ function About() {
   return (
     <>
       <button
-        className="about-button"
-        aria-label="About"
-        title="About"
+        className="settings-button"
+        aria-label="Settings"
+        title="Settings"
         aria-haspopup="dialog"
-        onClick={() => dialog.current!.showModal()}
+        onClick={() => settings.current!.showModal()}
       >
-        <Info />
-        <span>About</span>
+        <Settings />
       </button>
+      <dialog
+        ref={settings}
+        className="about-dialog app-settings"
+        aria-labelledby="settings-title"
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        <form method="dialog">
+          <div className="row">
+            <h2 id="settings-title">Settings</h2>
+            <button aria-label="Close">
+              <X />
+            </button>
+          </div>
+          <ThemePicker />
+          <InstallApp />
+          <button
+            type="button"
+            className="about-link"
+            aria-label="About"
+            title="About"
+            aria-haspopup="dialog"
+            onClick={() => {
+              settings.current!.close();
+              dialog.current!.showModal();
+            }}
+          >
+            <Info />
+            About
+          </button>
+        </form>
+      </dialog>
       <dialog
         ref={dialog}
         className="about-dialog"
@@ -369,7 +404,6 @@ function About() {
             <li>Requires WebGPU. Files up to 200 MiB, memory permitting.</li>
           </ul>
           <p>Not affiliated with Prusa Research or Printables.</p>
-          <InstallApp />
           <div className="row actions">
             <div className="license-links">
               <a
@@ -1052,8 +1086,7 @@ function App() {
       <header>
         <img src="/icon.svg" alt="" />
         <h1>3D Print Preview</h1>
-        <ThemePicker />
-        <About />
+        <AppSettings />
         <input
           ref={input}
           type="file"

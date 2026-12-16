@@ -165,6 +165,12 @@ test(
         });
         await intro.context().setOffline(true);
         await intro.reload();
+        await intro
+          .getByRole("button", { name: "Settings", exact: true })
+          .click();
+        const settings = intro.getByRole("dialog", { name: "Settings" });
+        await settings.getByText(/In Safari/).waitFor();
+        await settings.getByText(/In Chrome/).waitFor();
         const about = intro.getByRole("button", { name: "About" });
         await about.waitFor();
         assert.equal(await dialog.isVisible(), false);
@@ -284,9 +290,15 @@ test(
         await expectTheme("dark");
         await page.emulateMedia({ colorScheme: "light" });
         await expectTheme("light");
+        await page
+          .getByRole("button", { name: "Settings", exact: true })
+          .click();
         await picker.selectOption("dark");
         await page.reload();
         await expectTheme("dark");
+        await page
+          .getByRole("button", { name: "Settings", exact: true })
+          .click();
         await picker.selectOption("system");
         await expectTheme("light");
         await page.close();
