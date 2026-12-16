@@ -234,6 +234,40 @@ test(
       },
     );
     await t.test(
+      "landscape tools stay in a column and the settings rail reopens either tab",
+      async () => {
+        const page = await browser.newPage({
+          viewport: { width: 844, height: 390 },
+        });
+        await page.goto(server.resolvedUrls.local[0]);
+        const button = (name) =>
+          page.getByRole("button", { name, exact: true });
+        await button("Get started").click();
+        const toggle = button("Toggle settings");
+        const panel = page.locator("aside .settings");
+        const canvas = page.locator("canvas");
+        for (const width of [844, 568]) {
+          await page.setViewportSize({ width, height: 320 });
+          const collapsed = await canvas.boundingBox();
+          for (const tab of ["Scene", "Filament"]) {
+            await button(tab).click();
+            assert(await panel.isVisible());
+            assert((await canvas.boundingBox()).width < collapsed.width);
+            const tools = await page
+              .locator(".tools button")
+              .evaluateAll((buttons) =>
+                buttons.map((b) => b.getBoundingClientRect().left),
+              );
+            assert.equal(new Set(tools).size, 1);
+            await toggle.click();
+            assert.equal(await panel.isVisible(), false);
+            assert.deepEqual(await canvas.boundingBox(), collapsed);
+          }
+        }
+        await page.close();
+      },
+    );
+    await t.test(
       "appearance follows the system until explicitly set",
       async () => {
         const page = await browser.newPage({ colorScheme: "dark" });

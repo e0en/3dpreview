@@ -1041,9 +1041,6 @@ footer svg {
   aside:not(.expanded) .settings {
     overflow: auto;
   }
-  .mobile {
-    display: none;
-  }
   aside:not(.expanded)
     .settings
     > *:not(.colors, .row:has(.hex), .backgrounds) {
@@ -1440,10 +1437,50 @@ dialog,
 .video-dialog [role="alert"] {
   color: var(--action);
 }
-@media (max-height: 420px) {
-  .tools {
-    display: grid;
-    grid-template-columns: repeat(2, 1fr);
+@media (min-width: 451px) and (max-height: 530px) {
+  main:not(.wide):has(aside:not(.expanded)) {
+    grid-template-columns: minmax(0, 1fr) 68px;
+  }
+  nav {
+    padding: 0 8px;
+    gap: 8px;
+  }
+  nav button {
+    gap: 4px;
+    font-size: 12px;
+  }
+  nav .mobile {
+    display: flex;
+    margin-left: auto;
+    width: 32px;
+  }
+  .mobile svg {
+    transform: rotate(-90deg);
+  }
+  aside:not(.expanded) .settings {
+    display: none;
+  }
+  aside:not(.expanded) nav {
+    flex-direction: column;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    gap: 6px;
+  }
+  aside:not(.expanded) nav button {
+    flex-direction: column;
+    height: 48px;
+    width: 100%;
+    font-size: 11px;
+  }
+  aside:not(.expanded) .mobile {
+    order: -1;
+    height: 38px;
+  }
+  aside:not(.expanded) nav [aria-pressed="true"]:after {
+    inset: 0 auto 0 0;
+    width: 3px;
+    height: auto;
   }
 }
 

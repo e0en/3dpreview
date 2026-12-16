@@ -705,7 +705,11 @@ function App() {
       const c = canvas.current;
       if (videoDialog.current?.open && c && c.clientHeight)
         setAspect(c.clientWidth / c.clientHeight);
-      render(false);
+      // ResizeObserver runs before paint. Waiting another frame stretches the old image.
+      if (recording.current) return;
+      cancelAnimationFrame(frame.current);
+      clearTimeout(timeout.current);
+      gpu.current?.draw(latest.current);
     });
     resize.observe(canvas.current!);
     const incoming = sharedLaunch ? claimShare().catch(() => null) : null;
