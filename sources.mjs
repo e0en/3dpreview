@@ -98,6 +98,7 @@ execFileSync("tar", [
   "README.md",
   "docs/preview.png",
   "index.html",
+  "public/share.jpg",
   "source.html",
   "package.json",
   "package-lock.json",

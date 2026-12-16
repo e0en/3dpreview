@@ -1223,3 +1223,19 @@ test("gyroid stays on its periodic surface through both scan directions", async 
     core.delete();
   }
 });
+
+test("social cards are present before the viewer loads", () => {
+  const html = readFileSync("dist/index.html", "utf8");
+  assert.match(html, /property="og:title"/);
+  assert.match(html, /property="og:description"/);
+  assert.match(
+    html,
+    /property="og:url"\s+content="https:\/\/3dpreview\.2501\.dev\/"/,
+  );
+  assert.match(
+    html,
+    /property="og:image"\s+content="https:\/\/3dpreview\.2501\.dev\/share.jpg"/,
+  );
+  assert.match(html, /name="twitter:card" content="summary_large_image"/);
+  assert.ok(statSync("dist/share.jpg").size > 0);
+});
