@@ -1,3 +1,4 @@
+import { unpackPixels } from "./src/png.ts";
 import { Matrix4 } from "three";
 import { painted, surfacePaint } from "./src/paint.ts";
 import { projectPalette, spectrumSettings } from "./src/palette.ts";
@@ -520,6 +521,24 @@ test("export labels show exact standard ratios and compact viewport ratios", () 
   );
   assert.equal(aspectLabel(585, 933), "≈1:1.59");
   assert.equal(aspectLabel(1280, 822), "≈1.56:1");
+});
+
+test("PNG readback skips row padding and converts canvas pixels to straight RGBA", () => {
+  const source = new Uint8Array(512);
+  source.set([17, 31, 67, 255, 10, 20, 30, 85]);
+  source.fill(255, 8, 256);
+  source.set([0, 0, 0, 0, 7, 8, 9, 255], 256);
+  const pixels = { width: 2, height: 2, data: new Uint8ClampedArray(16) };
+  unpackPixels(source, 256, true, pixels);
+  assert.deepEqual(
+    [...pixels.data],
+    [67, 31, 17, 255, 90, 60, 30, 85, 0, 0, 0, 0, 9, 8, 7, 255],
+  );
+  unpackPixels(source, 256, false, pixels);
+  assert.deepEqual(
+    [...pixels.data],
+    [17, 31, 67, 255, 30, 60, 90, 85, 0, 0, 0, 0, 7, 8, 9, 255],
+  );
 });
 
 test("watermark follows local brightness and stays white on transparent exports", () => {

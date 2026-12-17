@@ -1,3 +1,4 @@
+import { unpackPixels } from "./png";
 import { cameraFrame } from "./turntable";
 import watermarkURL from "../assets/watermark.svg?url";
 import { bananaMesh } from "./banana";
@@ -63,7 +64,8 @@ function drawMark(
   inset: number,
 ) {
   const mark = document.createElement("canvas");
-  const ctx = mark.getContext("2d")!;
+  // Keep the mark on the CPU too. Drawing a GPU-backed mark can clear the PNG on Wayland.
+  const ctx = mark.getContext("2d", { willReadFrequently: true })!;
   const font = `600 ${size}px system-ui, sans-serif`;
   ctx.font = font;
   const label = "Rendered with 3D Print Preview";
@@ -121,13 +123,39 @@ function watermark(ctx: CanvasRenderingContext2D) {
   ctx.restore();
 }
 
-async function exportPng(canvas: HTMLCanvasElement) {
+async function exportPng(device: GPUDevice, texture: GPUTexture) {
+  const { width, height } = texture;
   const image = document.createElement("canvas");
-  image.width = canvas.width;
-  image.height = canvas.height;
-  const ctx = image.getContext("2d");
+  image.width = width;
+  image.height = height;
+  const ctx = image.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw Error("Canvas unavailable.");
-  ctx.drawImage(canvas, 0, 0);
+  // Some Chromium compositors return transparent black from drawImage(WebGPU).
+  // Queue the copy before the browser presents and discards this texture.
+  const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+  const buffer = device.createBuffer({
+    size: bytesPerRow * height,
+    usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+  });
+  try {
+    const cmd = device.createCommandEncoder();
+    cmd.copyTextureToBuffer({ texture }, { buffer, bytesPerRow }, [
+      width,
+      height,
+    ]);
+    device.queue.submit([cmd.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    const pixels = ctx.createImageData(width, height);
+    unpackPixels(
+      new Uint8Array(buffer.getMappedRange()),
+      bytesPerRow,
+      texture.format === "bgra8unorm",
+      pixels,
+    );
+    ctx.putImageData(pixels, 0, 0);
+  } finally {
+    buffer.destroy();
+  }
   await icon.decode();
   watermark(ctx);
   return new Promise<Blob>((resolve, reject) =>
@@ -163,7 +191,9 @@ async function prepareGPU(
       onError("The graphics device disconnected. Reload to try again.");
   });
   const format = navigator.gpu.getPreferredCanvasFormat();
-  ctx.configure({ device, format, alphaMode: "opaque" });
+  const canvasUsage =
+    GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC;
+  ctx.configure({ device, format, usage: canvasUsage, alphaMode: "opaque" });
   const module = device.createShaderModule({
     code:
       scene + shader + layersShader.replace("COLUMN_WIDTH", columnWidth + "u"),
@@ -178,7 +208,7 @@ async function prepareGPU(
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const volume = await densityGrid(device, scene, uniforms);
-  return { device, ctx, format, module, uniforms, volume };
+  return { device, ctx, format, module, uniforms, volume, canvasUsage };
 }
 
 export async function renderer(
@@ -193,20 +223,23 @@ export async function renderer(
     throw Error(
       "This browser does not expose WebGPU. Open the link directly in an up-to-date browser with WebGPU support.",
     );
-  const [{ device, ctx, format, module, uniforms, volume }, probe, oakImage] =
-    await Promise.all([
-      prepareGPU(canvas, onError),
-      fetch(studioURL).then((response) => {
-        if (!response.ok || !response.body)
-          throw Error("Cannot load studio lighting.");
-        return new Response(
-          response.body.pipeThrough(new DecompressionStream("gzip")),
-        ).arrayBuffer();
-      }),
-      fetch(oakURL)
-        .then((response) => response.blob())
-        .then((blob) => createImageBitmap(blob)),
-    ]);
+  const [
+    { device, ctx, format, module, uniforms, volume, canvasUsage },
+    probe,
+    oakImage,
+  ] = await Promise.all([
+    prepareGPU(canvas, onError),
+    fetch(studioURL).then((response) => {
+      if (!response.ok || !response.body)
+        throw Error("Cannot load studio lighting.");
+      return new Response(
+        response.body.pipeThrough(new DecompressionStream("gzip")),
+      ).arrayBuffer();
+    }),
+    fetch(oakURL)
+      .then((response) => response.blob())
+      .then((blob) => createImageBitmap(blob)),
+  ]);
   const layout = device.createBindGroupLayout({
     entries: [
       {
@@ -671,6 +704,7 @@ export async function renderer(
     const context = surface.getContext("webgpu");
     if (!context) throw Error("Canvas unavailable.");
     context.configure({
+      usage: canvasUsage,
       device,
       format,
       alphaMode: transparent ? "premultiplied" : "opaque",
@@ -721,7 +755,7 @@ export async function renderer(
       pass.draw(3);
       pass.end();
       device.queue.submit([cmd.finish()]);
-      return exportPng(canvas);
+      return exportPng(device, ctx.getCurrentTexture());
     }
     const png =
       exporting && (typeof exporting === "boolean" || !exporting.output);
@@ -755,7 +789,11 @@ export async function renderer(
       if (png) {
         progress?.update(1);
         return exportPng(
-          typeof exporting === "object" ? exporting.surface : canvas,
+          device,
+          (typeof exporting === "object"
+            ? exporting.context
+            : ctx
+          ).getCurrentTexture(),
         );
       }
     }
