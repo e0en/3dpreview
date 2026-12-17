@@ -248,6 +248,7 @@ const labels: Record<string, string> = {
   "Open STL, OBJ, STEP, 3MF, G-code or BGCode. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.":
     "STL, OBJ, STEP, 3MF, G-code, BGCode 파일을 열 수 있습니다. 슬라이싱 설정에서 노즐 직경, 레이어 높이, 인필을 조절하거나 화병 모드를 켜세요. 다색 출력물은 필라멘트 탭에서 툴별로 색상과 질감을 바꿀 수 있습니다.",
   "Technical details": "기술 정보",
+  "Cannot load studio lighting.": "스튜디오 조명 데이터를 불러올 수 없습니다.",
   "Starting WebGPU…": "WebGPU 시작 중…",
   "Reading paths…": "출력 경로 읽는 중…",
   "Preparing model…": "모델 준비 중…",

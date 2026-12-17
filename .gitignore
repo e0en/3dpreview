@@ -5,6 +5,7 @@
 .env*
 .dev.vars*
 /src/studio.bin
+/src/oak-veneer.webp
 /src/studio.json
 /public/licenses.txt
 /public/agpl.txt

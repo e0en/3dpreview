@@ -948,7 +948,7 @@ input[type="range"]::-moz-range-thumb {
     linear-gradient(30deg, #a09b98, #d7d2ce 67%, #aba49f);
 }
 .surfaces .oak {
-  background-image: url("../assets/oak-veneer.jpg");
+  background-image: url("./oak-veneer.webp");
   background-size: 180px;
 }
 .surfaces button {

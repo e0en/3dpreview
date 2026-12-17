@@ -1,7 +1,7 @@
 import { cameraFrame } from "./turntable";
 import watermarkURL from "../assets/watermark.svg?url";
 import { bananaMesh } from "./banana";
-import oakURL from "../assets/oak-veneer.jpg?url";
+import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
 import { MotionQuality, jitter, refinementDelay } from "./quality";
 import studioURL from "./studio.bin?url";
@@ -125,18 +125,13 @@ async function exportPng(canvas: HTMLCanvasElement) {
   );
 }
 
-export async function renderer(
+// 768² columns of 12 packed u32 layers fit in the density grid’s 160³ pairs.
+const columnWidth = 768;
+
+async function prepareGPU(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
 ) {
-  if (!window.isSecureContext)
-    throw Error(
-      "WebGPU requires a secure connection. Open this page over trusted HTTPS or localhost.",
-    );
-  if (!navigator.gpu)
-    throw Error(
-      "This browser does not expose WebGPU. Open the link directly in an up-to-date browser with WebGPU support.",
-    );
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter)
     throw Error(
@@ -159,8 +154,6 @@ export async function renderer(
   });
   const format = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format, alphaMode: "opaque" });
-  // 768² columns of 12 packed u32 layers fit in the density grid’s 160³ pairs.
-  const columnWidth = 768;
   const module = device.createShaderModule({
     code:
       scene + shader + layersShader.replace("COLUMN_WIDTH", columnWidth + "u"),
@@ -174,6 +167,36 @@ export async function renderer(
     size: uniformFloats * 4,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
+  const volume = await densityGrid(device, scene, uniforms);
+  return { device, ctx, format, module, uniforms, volume };
+}
+
+export async function renderer(
+  canvas: HTMLCanvasElement,
+  onError: (message: string) => void,
+) {
+  if (!window.isSecureContext)
+    throw Error(
+      "WebGPU requires a secure connection. Open this page over trusted HTTPS or localhost.",
+    );
+  if (!navigator.gpu)
+    throw Error(
+      "This browser does not expose WebGPU. Open the link directly in an up-to-date browser with WebGPU support.",
+    );
+  const [{ device, ctx, format, module, uniforms, volume }, probe, oakImage] =
+    await Promise.all([
+      prepareGPU(canvas, onError),
+      fetch(studioURL).then((response) => {
+        if (!response.ok || !response.body)
+          throw Error("Cannot load studio lighting.");
+        return new Response(
+          response.body.pipeThrough(new DecompressionStream("gzip")),
+        ).arrayBuffer();
+      }),
+      fetch(oakURL)
+        .then((response) => response.blob())
+        .then((blob) => createImageBitmap(blob)),
+    ]);
   const layout = device.createBindGroupLayout({
     entries: [
       {
@@ -187,18 +210,6 @@ export async function renderer(
     layout,
     entries: [{ binding: 0, resource: { buffer: uniforms } }],
   });
-  const [probe, oakImage] = await Promise.all([
-    fetch(studioURL).then((r) => r.arrayBuffer()),
-    fetch(oakURL)
-      .then((r) => r.blob())
-      .then((blob) =>
-        createImageBitmap(blob, {
-          resizeWidth: 1024,
-          resizeHeight: 1024,
-          resizeQuality: "high",
-        }),
-      ),
-  ]);
   const oak = device.createTexture({
     size: [1024, 1024],
     mipLevelCount: 11,
@@ -261,7 +272,6 @@ export async function renderer(
     minFilter: "linear",
     mipmapFilter: "linear",
   });
-  const volume = await densityGrid(device, scene, uniforms);
   const lighting = device.createBindGroupLayout({
     entries: [
       {
@@ -678,7 +688,7 @@ export async function renderer(
       const pass = cmd.beginRenderPass({
         colorAttachments: [
           {
-            view: ctx!.getCurrentTexture().createView(),
+            view: ctx.getCurrentTexture().createView(),
             loadOp: "clear",
             storeOp: "store",
           },
@@ -1257,9 +1267,7 @@ export async function renderer(
       device.queue.submit([cmd.finish()]);
       return true;
     }
-    const target = (offscreen?.context ?? ctx!)
-      .getCurrentTexture()
-      .createView();
+    const target = (offscreen?.context ?? ctx).getCurrentTexture().createView();
     const attachments: GPURenderPassColorAttachment[] = [
       { view: target, loadOp: "clear", storeOp: "store" },
     ];

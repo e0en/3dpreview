@@ -672,6 +672,32 @@ test(
       executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
     });
     t.after(() => browser.close());
+    await t.test(
+      "the demo and textures download while WebGPU starts",
+      async (t) => {
+        const page = await browser.newPage({ serviceWorkers: "block" });
+        t.after(() => page.close());
+        await page.addInitScript(() => {
+          const adapter = new Promise((resolve) => {
+            window.finishAdapter = () => resolve(null);
+          });
+          Object.defineProperty(navigator, "gpu", {
+            value: { requestAdapter: () => adapter },
+          });
+        });
+        await Promise.all([
+          page.waitForResponse("**/benchy-indx-8t.bgcode"),
+          page.waitForResponse("**/assets/studio-*.bin"),
+          page.waitForResponse("**/assets/oak-*.webp"),
+          page.goto(server.resolvedUrls.local[0] + "?demo=benchy-indx-8t"),
+        ]);
+        await page.getByText("Starting WebGPU…").waitFor();
+        await page.evaluate(() => window.finishAdapter());
+        await page
+          .getByText(/WebGPU found no compatible graphics adapter/)
+          .waitFor();
+      },
+    );
     await t.test("gallery links open the selected demo offline", async () => {
       const page = await browser.newPage({
         viewport: { width: 375, height: 812 },

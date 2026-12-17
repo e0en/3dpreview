@@ -927,6 +927,7 @@ function App() {
   }
   useEffect(() => {
     let disposed = false;
+    let failed = false;
     const resize = new ResizeObserver(() => {
       // ResizeObserver runs before paint. Waiting another frame stretches the old image.
       if (recording.current) return;
@@ -946,22 +947,34 @@ function App() {
         .then(setCanReopen)
         .catch(() => {});
     const incoming = sharedLaunch ? claimShare().catch(() => null) : null;
-    renderer(canvas.current!, (reason) => {
+    const ready = renderer(canvas.current!, (reason) => {
       recording.current?.abort();
       spin(false);
       fail(reason);
     })
-      .then(async (r) => {
-        const [shared, preview] = await Promise.all([incoming, cached]);
+      .then((r) => {
         if (disposed) return r.destroy();
         gpu.current = r;
-        if (preview) return displaySaved(preview);
-        if (sharedLaunch && !shared) {
-          load();
-          notify("Could not open the share. Share one file or use Open file.");
+      })
+      .catch((e) => {
+        failed = true;
+        worker.current?.terminate();
+        worker.current = null;
+        fail(e.message);
+      });
+    void Promise.all([incoming, cached])
+      .then(async ([shared, preview]) => {
+        if (disposed || failed) return;
+        if (!preview && !sharedLaunch) {
+          load({ ready });
           return;
         }
-        load(shared ?? undefined);
+        await ready;
+        if (disposed || !gpu.current) return;
+        if (preview) return displaySaved(preview);
+        load({ source: shared ?? undefined });
+        if (!shared)
+          notify("Could not open the share. Share one file or use Open file.");
       })
       .catch((e) => fail(e.message));
     return () => {
@@ -982,6 +995,14 @@ function App() {
       return () => clearTimeout(id);
     }
   }, [message]);
+  const starting = busy && !fatal && !sliceFile && !model;
+  useEffect(() => {
+    if (starting) return;
+    if (import.meta.env.PROD && "serviceWorker" in navigator)
+      navigator.serviceWorker.register("/sw.js").catch(() => {
+        // A local HTTPS preview may support WebGPU without offline caching.
+      });
+  }, [starting]);
   const worker = useRef<Worker | null>(null);
   function stopLoad() {
     restoring.current = null;
@@ -995,16 +1016,27 @@ function App() {
     const pair = Array.from(files);
     const obj = pair.find((f) => /\.obj$/i.test(f.name)),
       mtl = pair.find((f) => /\.mtl$/i.test(f.name));
-    if (files.length === 2 && obj && mtl)
-      return load(obj, undefined, demo, mtl);
+    if (files.length === 2 && obj && mtl) return load({ source: obj, mtl });
     if (files.length > 1 || mtl)
       return notify(
         "Choose one model, optionally with its OBJ material file (.mtl).",
       );
-    load(files[0]);
+    load({ source: files[0] });
   }
-  function load(source?: File, path?: string, example = demo, mtl?: File) {
-    if (!gpu.current || recording.current) return;
+  function load({
+    source,
+    path,
+    example = demo,
+    mtl,
+    ready,
+  }: {
+    source?: File;
+    path?: string;
+    example?: Demo;
+    mtl?: File;
+    ready?: Promise<void>;
+  } = {}) {
+    if ((!gpu.current && !ready) || recording.current) return;
     spin(false);
     if (
       source &&
@@ -1031,7 +1063,7 @@ function App() {
       stopLoad();
       notify("Cannot process the file. Try a smaller print.");
     };
-    job.onmessage = ({
+    job.onmessage = async ({
       data,
     }: {
       data: {
@@ -1047,6 +1079,8 @@ function App() {
       if (data.warning) return setHighMemory(true);
       if (data.needsSettings && source) return setSliceFile(source.name);
       if (data.progress) return setProgress(data.progress);
+      if (ready) await ready;
+      if (job !== worker.current || !gpu.current) return;
       stopLoad();
       if (data.error) return notify(data.error);
       if (data.plates) {
@@ -1748,7 +1782,7 @@ function App() {
                     disabled={busy}
                     onChange={(e) => {
                       const choice = demos.find((d) => d.id === e.target.value);
-                      if (choice) load(undefined, undefined, choice);
+                      if (choice) load({ example: choice });
                     }}
                   >
                     {demos.map((d) => (
@@ -1965,7 +1999,10 @@ function App() {
           <div className="status choose">
             <strong>{t("Select a plate")}</strong>
             {plates.map((p) => (
-              <button key={p} onClick={() => load(pending.current, p)}>
+              <button
+                key={p}
+                onClick={() => load({ source: pending.current, path: p })}
+              >
                 {p}
               </button>
             ))}
@@ -2383,7 +2420,3 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </LanguageProvider>,
 );
-if (import.meta.env.PROD && "serviceWorker" in navigator)
-  navigator.serviceWorker.register("/sw.js").catch(() => {
-    // A local HTTPS preview may support WebGPU without offline caching.
-  });

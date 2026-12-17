@@ -1,6 +1,9 @@
 // Build the five diffuse sectors and seven reflection levels consumed by gpu.ts.
 // Angles are degrees. All lamps face the origin.
 import { writeFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
+import sharp from "sharp";
+
 const pi = Math.PI;
 function direction(azimuth, elevation) {
   const a = (azimuth * pi) / 180,
@@ -158,5 +161,10 @@ const metadata = presets.map(({ name, softness, lights }) => {
   probes.push(...buffers.map((a) => Buffer.from(a.buffer)));
   return { name, softness, directions, floorRGB };
 });
-writeFileSync("src/studio.bin", Buffer.concat(probes));
+writeFileSync("src/studio.bin", gzipSync(Buffer.concat(probes), { level: 9 }));
 writeFileSync("src/studio.json", JSON.stringify(metadata));
+
+await sharp("assets/oak-veneer.jpg")
+  .resize(1024, 1024)
+  .webp({ quality: 95 })
+  .toFile("src/oak-veneer.webp");
