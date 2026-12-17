@@ -245,6 +245,31 @@ test("paint lookup includes faces beyond four million decoded triangles", () => 
   assert.equal(paint(31.1, 31.2, 1, 0.1), 0);
 });
 
+test("Full Spectrum resolves physical swatches independently of extrusion order", () => {
+  const colors = [
+    "#D9D4C4",
+    "#3D3E3C",
+    "#3ec0ff",
+    "#FF4F4F",
+    "#FBEB7D",
+    "#FF00FF",
+    "#113355",
+  ];
+  const model = { tools: [1, 0, 3, 4, 2, 5, 6], colors, colorMix: "spectrum" };
+  for (const [slot, code] of ["K", "W", null, "Y", "C", "M", null].entries()) {
+    const original = colors[model.tools[slot]];
+    const expected = code
+      ? colorMix.find((p) => p.code === code).settings
+      : material(0, original);
+    assert.deepEqual(importedMaterial(model, slot), expected);
+  }
+  assert.equal(colors[1], "#3D3E3C");
+  assert.deepEqual(
+    importedMaterial({ ...model, colorMix: {} }, 0),
+    material(0, "#3D3E3C"),
+  );
+});
+
 test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => {
   const palette = projectPalette({
     [spectrumSettings]: strToU8(

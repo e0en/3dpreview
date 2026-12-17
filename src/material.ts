@@ -160,11 +160,32 @@ export function detectColorMix(
     return slots;
 }
 
+// Full Spectrum uses display swatches for these physical filaments. Keep
+// the project palette intact and resolve the optical preset only on import.
+const spectrumSwatches: Record<string, string> = {
+  "#D9D4C4": "W",
+  "#3D3E3C": "K",
+  "#3EC0FF": "C",
+  "#FBEB7D": "Y",
+};
+
 export function importedMaterial(
   model: Pick<Model, "tools" | "colors" | "colorMix">,
   slot: number,
 ) {
   const tool = model.tools[slot];
+  if (model.colorMix === "spectrum") {
+    const color = model.colors[tool]?.toUpperCase();
+    const match = colorMix.find(
+      (p) =>
+        p.code === spectrumSwatches[color] ||
+        p.settings.color === color ||
+        p.aliases.includes(color),
+    );
+    return match
+      ? { ...match.settings }
+      : material(0, model.colors[tool] || swatches[slot % swatches.length]);
+  }
   const code = model.colorMix?.[tool];
   const preset = colorMix.find((p) => p.code === code)?.settings;
   const color =

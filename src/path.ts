@@ -39,7 +39,7 @@ export type Model = {
   tools: number[];
   colors: string[];
   // Presence enables blending. Full Spectrum projects can keep their own physical colors.
-  colorMix?: Record<number, string>;
+  colorMix?: Record<number, string> | "spectrum";
   sublayers?: [number, Sublayer[]][];
   beadProfile?: [number, number];
   sliceSettings?: SliceSettings;
