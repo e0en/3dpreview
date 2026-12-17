@@ -592,6 +592,131 @@ test(
       },
     );
     await t.test(
+      "saved scenes restore only the lighting, background and camera across models",
+      async () => {
+        const page = await browser.newPage({
+          viewport: { width: 390, height: 844 },
+        });
+        page.setDefaultTimeout(5000);
+        const button = (name) =>
+          page.getByRole("button", { name, exact: true });
+        const base = server.resolvedUrls.local[0];
+        await page.goto(base + "?demo=benchy");
+        await button("Scene").click();
+        const paper = page.getByLabel("Hex background color");
+        await paper.fill("#bcd");
+        await paper.press("Enter");
+        await button("Side light").click();
+        const temp = page.getByLabel("Color temperature");
+        const intensity = page.getByLabel("Light intensity");
+        await temp.press("ArrowLeft");
+        await intensity.press("ArrowRight");
+        await page.getByTitle("Zoom in (+)").click();
+        const canvas = page.locator("canvas").first();
+        assert.equal(await canvas.getAttribute("data-zoom"), "1.200");
+        await button("Save current scene").click();
+        const input = page.getByLabel("Scene name");
+        await input.fill("  Product  ");
+        await button("Save").click();
+        await page.goto(base + "?demo=gridfinity");
+        await button("Filament").click();
+        await button("Matte").click();
+        await button("Scene").click();
+        await button("Saved scenes 1").click();
+        await page.getByTitle("Product", { exact: true }).click();
+        assert.equal(await canvas.getAttribute("data-zoom"), "1.200");
+        assert.equal(await paper.inputValue(), "#BBCCDD");
+        assert.equal(await temp.inputValue(), "6400");
+        assert.equal(await intensity.inputValue(), "101");
+        assert.equal(
+          await button("Side light").getAttribute("aria-pressed"),
+          "true",
+        );
+        await button("Filament").click();
+        assert.equal(
+          await button("Matte").getAttribute("aria-pressed"),
+          "true",
+        );
+        await button("Scene").click();
+        await button("Saved scenes 1").click();
+        await button("Scene options Product").click();
+        await button("Rename").click();
+        await input.fill("Detail");
+        await input.press("Enter");
+        await button("Save current scene").click();
+        await input.fill("Detail");
+        assert.ok(await button("Save").isDisabled());
+        await input.press("Escape");
+        await button("Oak desk").click();
+        await button("Scene options Detail").click();
+        page.once("dialog", (d) => d.accept());
+        await button("Update").click();
+        await button("Ivory").click();
+        await page.getByTitle("Detail", { exact: true }).click();
+        assert.equal(
+          await button("Oak desk").getAttribute("aria-pressed"),
+          "true",
+        );
+        await button("Scene options Detail").click();
+        page.once("dialog", (d) => d.accept());
+        await button("Delete").click();
+        await button("Save current scene").waitFor();
+        assert.equal(await button("Saved scenes 1").count(), 0);
+        await page.close();
+      },
+    );
+    await t.test(
+      "a failed scene save keeps the draft and existing scenes",
+      async () => {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(5000);
+        await page.goto(server.resolvedUrls.local[0] + "?demo=benchy");
+        await page.evaluate(() => {
+          localStorage.setItem(
+            "savedScenes:v1",
+            JSON.stringify([
+              null,
+              {
+                name: "Legacy",
+                bg: "Removed",
+                light: "Removed",
+                cam: { zoom: 0 },
+              },
+            ]),
+          );
+          const set = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (key, value) {
+            if (key === "savedScenes:v1")
+              throw new DOMException("Quota exceeded", "QuotaExceededError");
+            set.call(this, key, value);
+          };
+        });
+        const click = (name) =>
+          page.getByRole("button", { name, exact: true }).click();
+        await click("Scene");
+        await click("Saved scenes 1");
+        await page.getByTitle("Legacy", { exact: true }).click();
+        assert.equal(
+          await page.locator(".lights [aria-pressed=true]").innerText(),
+          "Studio",
+        );
+        assert.equal(
+          await page.locator(".backgrounds [aria-pressed=true]").innerText(),
+          "Studio",
+        );
+        await click("Save current scene");
+        const input = page.getByLabel("Scene name");
+        await input.fill("Pending");
+        await click("Save");
+        await page
+          .getByText("Could not save scenes. Check browser storage.")
+          .waitFor();
+        assert.equal(await input.inputValue(), "Pending");
+        assert.equal(await page.locator(".scene-item").count(), 1);
+        await page.close();
+      },
+    );
+    await t.test(
       "lighting choices are independent of the background",
       async () => {
         const view = await browser.newPage();

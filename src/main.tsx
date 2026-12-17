@@ -1,3 +1,4 @@
+import { SavedScenes } from "./SavedScenes";
 import { saved, remember } from "./preferences";
 import { useTranslation, LanguageProvider, LanguagePicker } from "./i18n";
 import {
@@ -2231,6 +2232,21 @@ function App() {
                   );
                 })}
               </div>
+              <SavedScenes
+                capture={() => ({
+                  cam: { ...cam, az: liveAngle.current ?? cam.az },
+                  light: state.light,
+                  temperature: state.temperature,
+                  intensity: state.intensity,
+                  bg: state.bg,
+                  customColor: state.customColor,
+                })}
+                apply={(scene) => {
+                  spin(false);
+                  change(scene);
+                }}
+                notify={notify}
+              />
               <hr />
               <div className="row">{t("Visible paths")}</div>
               {["Support", "Wipe tower", "Skirt & brim"].map((n, i) => (

@@ -642,6 +642,99 @@ nav [aria-pressed="true"]:after {
 .customPreset svg {
   width: 15px;
 }
+.saved-scenes {
+  flex-direction: column;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.saved-scenes + hr {
+  margin-top: 4px;
+}
+.scene-heading,
+.scene-add,
+.scene-item,
+.scene-actions {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 9px;
+}
+.scene-heading,
+.scene-add,
+.scene-item button:last-child {
+  color: var(--muted);
+}
+.scene-heading,
+.scene-add {
+  width: 100%;
+  justify-content: flex-start;
+}
+.scene-heading svg,
+.scene-add svg {
+  width: 16px;
+}
+.scene-heading span {
+  font-weight: 400;
+  color: var(--muted);
+}
+.scene-heading svg:last-child {
+  margin-left: auto;
+}
+.scene-heading[aria-expanded="true"] {
+  color: var(--ink);
+}
+.scene-heading[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.scene-heading ~ .scene-add,
+.saved-scenes button:hover {
+  color: var(--action);
+}
+.scene-item button:first-child {
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+  justify-content: flex-start;
+  text-align: left;
+}
+.scene-item button:last-child {
+  width: 40px;
+  height: 40px;
+}
+.scene-item i {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+}
+.scene-item span,
+.scene-item small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scene-item small {
+  display: block;
+  background: none;
+  padding: 0;
+  letter-spacing: normal;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+.scene-actions {
+  justify-content: space-evenly;
+}
+.scene-actions button {
+  min-height: 40px;
+  font-size: 12px;
+}
+.saved-scenes [role="alert"] {
+  font-size: 12px;
+  color: var(--action);
+}
 hr {
   margin: 21px 0;
   border: none;
