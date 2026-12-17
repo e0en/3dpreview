@@ -18,6 +18,36 @@ import {
   aspectLabel,
 } from "./src/turntable.ts";
 
+test("solid fill keeps full width between turns and separates travel moves", () => {
+  const model = parse(
+    strToU8(`M83
+G0 Z0.2
+;TYPE:Top solid infill
+;WIDTH:0.42
+G1 X20 E1
+G1 Y0.38 E0.1
+G1 X0 E1
+G0 Y0.76
+G1 X20 E1`),
+  );
+  const path = model.chunks[0];
+  assert.equal(model.layers.length, 1);
+  const runs = [];
+  for (let i = 0; i < path.length; i += stride) {
+    if (Math.abs(path[i + 3] - path[i]) < 18) continue;
+    runs.push(path[i + 12]);
+    for (const end of [9, 10]) {
+      const projected = Math.abs(Math.cos(path[i + end])) * path[i + 6];
+      assert.ok(projected > 0.38);
+    }
+  }
+  assert.equal(runs.length, 3);
+  assert.equal(runs[0], runs[1]);
+  assert.notEqual(runs[1], runs[2]);
+  assert.ok(path[0] < 0 && path[6] < 0.42);
+  assert.ok(path.at(-stride + 3) > 20 && path.at(-2) < 0.42);
+});
+
 test("lighting gains preserve neutral colors and scale linear light", () => {
   assert.deepEqual(lightGain(neutralLight), [1, 1, 1]);
   for (const temperature of [2500, 4200, 6500, 8300, 10500]) {

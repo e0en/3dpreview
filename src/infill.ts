@@ -125,6 +125,26 @@ function* gyroid(
   }
 }
 
+export function* angledFill(
+  polygons: SimplePolygon[],
+  spacing: number,
+  degrees: number,
+  offset = 0,
+) {
+  const angle = (degrees * Math.PI) / 180,
+    c = Math.cos(angle),
+    s = Math.sin(angle);
+  const rotated = polygons.map((loop) =>
+    loop.map(([x, y]): [number, number] => [c * x + s * y, c * y - s * x]),
+  );
+  for (const line of fill(rotated, spacing, 1, offset)) {
+    yield line.map(([x, y]): [number, number] => [
+      c * x - s * y,
+      s * x + c * y,
+    ]);
+  }
+}
+
 export function* infill(
   core: CrossSection,
   pattern: SliceSettings["infillPattern"],
@@ -167,24 +187,13 @@ export function* infill(
   }
   // Three families of lines. Shift one for stars, or all three with Z for cubic.
   for (const degrees of [0, 120, 240]) {
-    const angle = (degrees * Math.PI) / 180,
-      c = Math.cos(angle),
-      s = Math.sin(angle);
-    const rotated = polygons.map((loop) =>
-      loop.map(([x, y]): [number, number] => [c * x + s * y, c * y - s * x]),
-    );
     const offset =
       pattern === "Cubic"
         ? z / Math.SQRT2
         : pattern === "Stars" && degrees === 0
           ? 1.5 * spacing
           : 0;
-    for (const line of fill(rotated, 3 * spacing, 1, offset)) {
-      const points = line.map(([x, y]): [number, number] => [
-        c * x - s * y,
-        s * x + c * y,
-      ]);
+    for (const points of angledFill(polygons, 3 * spacing, degrees, offset))
       yield { points, closed: false };
-    }
   }
 }

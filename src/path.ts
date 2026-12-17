@@ -118,14 +118,35 @@ export type PrintPath = {
   height: number;
   width: number;
   closed: boolean;
+  skin?: boolean;
   tool: number;
 };
 
+// The two end rings of an open road follow the desktop sweep.
+function cap(p: Station, neighbor: Station, angle: number) {
+  const dx = p.x - neighbor.x,
+    dy = p.y - neighbor.y;
+  const offset = (0.5 * p.w * Math.sin(angle)) / Math.hypot(dx, dy);
+  const h = p.h * Math.cos(angle);
+  return {
+    x: p.x + dx * offset,
+    y: p.y + dy * offset,
+    z: p.z + 0.5 * (h - p.h),
+    w: p.w * Math.cos(angle),
+    h,
+  };
+}
+
 // A moving average across two straight moves traces a quadratic bend.
 // Limit its reach to keep adjacent corners separate on short walls.
-function* roundedWall(points: Station[]) {
+function* roundedPath(points: Station[], skin: boolean) {
   const last = points.length - 1;
-  // Preserve the seam profile and the ends of open paths.
+  const domes =
+    skin && (points[0].x !== points[last].x || points[0].y !== points[last].y);
+  if (domes) {
+    yield cap(points[0], points[1], (7 * Math.PI) / 16);
+    yield cap(points[0], points[1], Math.PI / 4);
+  }
   yield points[0];
   for (let i = 1; i < last; i++) {
     const p = points[i];
@@ -139,11 +160,16 @@ function* roundedWall(points: Station[]) {
       after = Math.hypot(bx, by);
     const radius = Math.min(1.25 * p.w, 0.45 * before, 0.45 * after);
     const turn = Math.atan2(Math.abs(ax * by - ay * bx), -ax * bx - ay * by);
-    if (turn < Math.PI / 12 || turn > (2 * Math.PI) / 3 || radius < 0.5 * p.w) {
+    if (
+      skin
+        ? turn === Math.PI ||
+          (turn <= Math.PI / 12 && 0.5 * radius * Math.sin(turn / 2) <= 0.005)
+        : turn < Math.PI / 12 || turn > (2 * Math.PI) / 3 || radius < 0.5 * p.w
+    ) {
       yield p;
       continue;
     }
-    const steps = Math.ceil(turn / (Math.PI / 12));
+    const steps = Math.max(skin ? 2 : 1, Math.ceil(turn / (Math.PI / 12)));
     for (let j = 0; j <= steps; j++) {
       const t = j / steps;
       const u = (radius * (1 - t) ** 2) / before,
@@ -160,6 +186,10 @@ function* roundedWall(points: Station[]) {
     }
   }
   yield points[last];
+  if (domes) {
+    yield cap(points[last], points[last - 1], Math.PI / 4);
+    yield cap(points[last], points[last - 1], (7 * Math.PI) / 16);
+  }
 }
 
 export function parse(
@@ -295,6 +325,7 @@ export function parse(
     return outgoing - 0.5 * Math.atan2(Math.sin(turn), Math.cos(turn));
   }
   let stopped = false,
+    skin = false,
     perimeter = false;
   let wall: Station[] = [];
   function extrude(
@@ -305,7 +336,7 @@ export function parse(
     v: number,
     d: number,
   ) {
-    if (!perimeter) return segment(a, b, c, u, v, d);
+    if (!perimeter && !skin) return segment(a, b, c, u, v, d);
     const len = Math.hypot(u - a, v - b);
     if (len < 0.0001) return;
     if (!wall.length) wall.push({ x: a, y: b, z: c, w, h, s: 0 });
@@ -318,10 +349,10 @@ export function parse(
       lastTool = -1;
       return;
     }
-    const closed = prepareSeam(wall);
+    const closed = perimeter ? prepareSeam(wall) : undefined;
     const first = count;
     let a: Omit<Station, "s"> | undefined;
-    for (const b of roundedWall(closed ?? wall)) {
+    for (const b of roundedPath(closed ?? wall, skin)) {
       if (a) segment(a.x, a.y, a.z, b.x, b.y, b.z, a.w, a.h, b.w, b.h);
       a = b;
     }
@@ -346,6 +377,10 @@ export function parse(
       else if (/^;\s*(HEIGHT|LAYER_HEIGHT):/i.test(s)) h = dimension(s, h);
       else if (/^;\s*(FEATURE|TYPE):/i.test(s)) {
         finish();
+        skin =
+          /solid infill|top surface|bottom surface|top skin|bottom skin/i.test(
+            s,
+          );
         perimeter =
           /perimeter|(?:inner|outer|overhang) wall|wall-(?:inner|outer)/i.test(
             s,
@@ -495,12 +530,14 @@ export function parse(
       height,
       width,
       closed,
+      skin: isSkin = false,
       tool: active,
     } of input) {
       tool = active;
       h = height;
       w = width;
       perimeter = closed;
+      skin = isSkin;
       if (z !== layerZ) {
         next = true;
         layerZ = z;

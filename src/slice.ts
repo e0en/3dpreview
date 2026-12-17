@@ -5,7 +5,7 @@ import { painted } from "./paint.ts";
 import { solid, type Volume } from "./solid.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
 
-import { fill, infill } from "./infill.ts";
+import { angledFill, infill } from "./infill.ts";
 
 const skins = 3;
 
@@ -106,8 +106,11 @@ function* paths(
       }
       const section = sections[i];
       const perimeters = spiralVase ? 1 : 2;
-      for (let inset = 0.5; inset < perimeters; inset++) {
-        const wall = section.offset(-width * inset, "Miter");
+      // A flattened strand has a rectangular center and two semicircular ends.
+      const beadOverlap = height * (1 - Math.PI / 4);
+      for (let wallIndex = 0; wallIndex < perimeters; wallIndex++) {
+        const inset = width / 2 + wallIndex * (width - beadOverlap);
+        const wall = section.offset(-inset, "Miter");
         const simple = wall.simplify(0.01);
         const loops = simple.toPolygons();
         simple.delete();
@@ -139,7 +142,10 @@ function* paths(
         section.delete();
         continue;
       }
-      const inside = section.offset(-perimeters * width, "Miter");
+      const inside = section.offset(
+        -perimeters * (width - beadOverlap) + 0.15 * width,
+        "Miter",
+      );
       let dense = inside;
       if (
         !spiralVase &&
@@ -167,9 +173,24 @@ function* paths(
         }
         core.delete();
       }
-      for (const points of fill(dense.toPolygons(), width, i % 2 ? 1 : 0))
+      // CORE One uses a 0.42 mm top line with a 0.4 mm nozzle.
+      const skinWidth = i === count - 1 ? nozzle * 1.05 : width;
+      const spacing = skinWidth - beadOverlap;
+      for (const points of angledFill(
+        dense.toPolygons(),
+        spacing,
+        i % 2 ? -45 : 45,
+      ))
         yield* painted(
-          { points, z, height, width, closed: false, tool },
+          {
+            points,
+            z,
+            height,
+            width: skinWidth,
+            skin: i === count - 1,
+            closed: false,
+            tool,
+          },
           paint,
           min[2],
         );
