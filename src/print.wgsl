@@ -303,7 +303,7 @@ fn fiberNormal(f:Varying,n:vec3f,amount:f32)->vec3f {
   return normalize(n+amount*(.36*bend*tangent+.12*twist*cross(n,tangent)));
 }
 
-// Place elliptical specks in strand coordinates. Their colours stay attached
+// Place specks in strand coordinates. Their colours stay attached
 // to the extrusion, while the reflected light on each flake follows the view.
 fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3f {
   let p=s.inclusions[select(0,1,glitter)];
@@ -331,6 +331,18 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
     let around=fract(fraction-random01(key+2u)+.5)-.5;
     let size=random01(key+7u);
     let r=radius*mix(1.,3.*size*size,variation);
+    let rank=random01(key+6u);
+    if(!glitter){
+      // A few dark flecks stand out against broader, faint mottling.
+      let soft=smoothstep(0.,p.distribution.w,rank);
+      let area=r*r+blur*blur;
+      let offset=vec2f(along,around*f.perimeter);
+      let d2=dot(offset,offset)/area;
+      let spot=1.-smoothstep(.26*(1.-soft),1.+2.*soft,d2);
+      let amount=mix(.94,opacity*(1.-rank),soft);
+      result=mix(result,tint,spot*amount*r*r/area);
+      continue;
+    }
     let angle=2.*PI*random01(key+9u);
     let axis=vec2f(cos(angle),sin(angle));
     let rotate=mat2x2f(axis,vec2f(-axis.y,axis.x));
@@ -338,17 +350,13 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
     let radii=r*vec2f(stretch,1./stretch);
     let filtered=sqrt(radii*radii+blur*blur);
     let dist=length((vec2f(along,around*f.perimeter)*rotate)/filtered);
-    let rank=random01(key+6u);
     let edge=p.distribution.w+rank*.45;
     if(dist>=1.+edge){continue;}
     let spot=(1.-smoothstep(1.-edge,1.+edge,dist))*r*r/(filtered.x*filtered.y);
-    var color=tint;
-    if(glitter){
-      let tilt=vec3f(random01(key+3u),random01(key+4u),random01(key+5u))*2.-1.;
-      let flake=normalize(n+.85*(tilt-n*dot(tilt,n)));
-      color*=mix(diffuse,sky(reflect(-s.eye.xyz,flake),.1),.9);
-    }
-    let amount=opacity*select(.45+2.75*pow(1.-rank,4.),mix(1.5,.5,rank),glitter);
+    let tilt=vec3f(random01(key+3u),random01(key+4u),random01(key+5u))*2.-1.;
+    let flake=normalize(n+.85*(tilt-n*dot(tilt,n)));
+    let color=tint*mix(diffuse,sky(reflect(-s.eye.xyz,flake),.1),.9);
+    let amount=opacity*mix(1.5,.5,rank);
     result=mix(result,color,min(1.,spot*amount));
   }
   return mix(distant,result,detail);

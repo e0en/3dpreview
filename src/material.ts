@@ -10,7 +10,7 @@ export const names = [
   "Carbon Fiber",
 ];
 export const presetColors: Record<string, string | undefined> = {
-  Marble: "#F4F1E9",
+  Marble: "#C5BDB7",
   Clear: "#EFF9FF",
   "Carbon Fiber": "#363B42",
   Galaxy: "#20212B",

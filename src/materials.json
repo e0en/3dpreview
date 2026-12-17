@@ -1,13 +1,13 @@
 [
   {
-    "roughness": 75,
+    "roughness": 74,
     "transmission": 3,
     "color": "#000000",
-    "diameter": 0.31,
-    "density": 3.8,
-    "variation": 0.68,
-    "opacity": 0.23,
-    "softness": 0.32
+    "diameter": 0.32,
+    "density": 4,
+    "variation": 0.3,
+    "opacity": 0.18,
+    "softness": 0.07
   },
   {
     "roughness": 40,
