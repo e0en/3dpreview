@@ -25,7 +25,8 @@ import { stride, type Model } from "./path";
 // Seven camera and framing vectors, five studio directions and two inclusion profiles.
 const header = 28 + 5 * 4 + 2 * 8;
 const media = header + 32 * 8;
-const uniformFloats = media + 32 * 8 + 8;
+const stacks = media + 32 * 8;
+const uniformFloats = stacks + 256 * 4 + 12;
 
 const icon = new Image();
 icon.src = watermarkURL;
@@ -741,6 +742,7 @@ export async function renderer(
     const sides = 8;
     const u = new Float32Array(uniformFloats);
     const transmitting = v.materials.some((m) => m.clear > 0);
+    if (model.beadProfile) u.set(model.beadProfile, uniformFloats - 12);
     u.set([...placement, +transmitting], uniformFloats - 8);
     u.set([softness, ...lightGain(v)], uniformFloats - 4);
     u.set([
@@ -808,6 +810,24 @@ export async function renderer(
         u.set(scattering, media + i * 8 + 4);
       }
     });
+    if (v.blend && model.sublayers) {
+      const { tools } = model;
+      for (const [id, parts] of model.sublayers) {
+        const slots = parts.map((p) => tools.indexOf(p.tool));
+        if (slots.includes(-1)) continue;
+        for (let c = 0; c < 3; c++) {
+          let k = 0,
+            scatter = 0;
+          for (const [i, { ratio }] of parts.entries()) {
+            const offset = media + slots[i] * 8 + c;
+            k += ratio * u[offset];
+            scatter += ratio * u[offset + 4];
+          }
+          const den = k + scatter + Math.sqrt(k * (k + 2 * scatter));
+          u[stacks + (id + 1) * 4 + c] = den ? scatter / den : 1;
+        }
+      }
+    }
     if (temporal) {
       if (!history.length) {
         const frames = [0, 1].map(() =>

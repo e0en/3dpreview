@@ -11,7 +11,7 @@ function mid(a: Vector3, b: Vector3) {
 function decodePaint(
   code: string,
   triangle: Triangle,
-  extended: boolean,
+  encoding: Surface["paintEncoding"],
   emit: (face: Triangle, tool?: number) => void,
 ) {
   const invalid = "Invalid 3MF paint data.";
@@ -29,7 +29,17 @@ function decodePaint(
     if (!split) {
       let state = side === 3 ? 3 + nibble() : side;
       // Prusa MM painting v2 reserves EC for states 17 and above.
-      if (extended && state === 17) state += nibble() + 16 * nibble();
+      if (encoding === "prusa-v2" && state === 17)
+        state += nibble() + 16 * nibble();
+      // Bambu continues with another nibble for each F after the C marker.
+      if (encoding === "bambu" && state === 18) {
+        let extra;
+        do {
+          extra = nibble();
+          state += extra;
+        } while (extra === 15);
+      }
+      if (state > 255) throw Error(invalid);
       emit(face, state ? state - 1 : undefined);
       return;
     }
@@ -64,7 +74,7 @@ export type Surface = {
   faces: number[];
   paint: (string | number | undefined)[];
   transform: Matrix4;
-  extendedPaint?: boolean;
+  paintEncoding?: "prusa-v2" | "bambu";
 };
 
 export function surfacePaint(surfaces: Surface[], base: number) {
@@ -85,13 +95,13 @@ export function surfacePaint(surfaces: Surface[], base: number) {
     tools.push(tool);
   }
   const face: Triangle = [new Vector3(), new Vector3(), new Vector3()];
-  for (const { vertices, faces, paint, transform, extendedPaint } of surfaces) {
+  for (const { vertices, faces, paint, transform, paintEncoding } of surfaces) {
     for (let i = 0; i < faces.length; i += 3) {
       for (let j = 0; j < 3; j++)
         face[j].fromArray(vertices, 3 * faces[i + j]).applyMatrix4(transform);
       const value = paint[i / 3];
       if (typeof value === "string")
-        decodePaint(value, face, !!extendedPaint, emit);
+        decodePaint(value, face, paintEncoding, emit);
       else emit(face, value);
     }
   }
@@ -124,6 +134,7 @@ export function* painted(
   const { points, closed, z, height } = path;
   const depth = Math.max(2 * path.width, 3 * height);
   const midZ = minZ + z - height / 2;
+  let first: PrintPath | undefined;
   let run = [points[0]],
     tool = -1,
     split = false;
@@ -138,13 +149,20 @@ export function* painted(
       const next = paint(a[0] + dx * t, a[1] + dy * t, midZ, depth);
       if (tool !== -1 && tool !== next) {
         if (j) run.push([a[0] + (dx * j) / steps, a[1] + (dy * j) / steps]);
-        yield { ...path, points: run, closed: false, tool };
+        const road = { ...path, points: run, closed: false, tool };
+        if (closed && !split) first = road;
+        else yield road;
         split = true;
         run = [run.at(-1)!];
       }
       tool = next;
     }
     run.push(b);
+  }
+  // A closed loop can start in the middle of a continuous extrusion.
+  if (first) {
+    if (first.tool === tool) run = run.concat(first.points.slice(1));
+    else yield first;
   }
   if (tool !== -1)
     yield {

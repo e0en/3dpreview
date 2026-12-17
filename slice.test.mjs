@@ -1,5 +1,5 @@
 import { Matrix4 } from "three";
-import { surfacePaint } from "./src/paint.ts";
+import { painted, surfacePaint } from "./src/paint.ts";
 import { projectPalette, spectrumSettings } from "./src/palette.ts";
 import { infill } from "./src/infill.ts";
 import assert from "node:assert/strict";
@@ -99,7 +99,10 @@ test("ColorMix BGCode matches physical tools even when extrusion starts out of o
     for (const [i, t] of tools.entries()) {
       assert.deepEqual(
         importedMaterial({ tools, colors, colorMix: slots }, i),
-        colorMix.find((p) => p.code === order[t]).settings,
+        {
+          ...colorMix.find((p) => p.code === order[t]).settings,
+          color: colors[t],
+        },
       );
     }
   }
@@ -121,6 +124,104 @@ test("ColorMix BGCode matches physical tools even when extrusion starts out of o
     2: "Y",
     3: "K",
   });
+});
+
+test("Bambu stacks retain physical tools, thickness and one print layer", () => {
+  const palette = projectPalette({
+    "Metadata/project_settings.config": strToU8(
+      JSON.stringify({
+        enable_mixed_color_sublayer: "1",
+        filament_colour: ["#ffffff", "#0090da", "#ff0000"],
+        filament_is_mixed: ["0", "0", "1"],
+        filament_mixed_components: ["", "", "2,1"],
+        filament_mixed_sublayer_ratios: ["", "", "0.75,0.25"],
+      }),
+    ),
+  });
+  const m = parse(
+    [
+      {
+        points: [
+          [0, 0],
+          [10, 0],
+        ],
+        height: 0.1,
+        z: 0.1,
+        width: 0.42,
+        tool: 2,
+        closed: false,
+      },
+    ],
+    palette,
+  );
+  assert.deepEqual(m.tools, [0, 1]);
+  assert.deepEqual(
+    m.tools.map((_, i) => importedMaterial(m, i).color),
+    ["#ffffff", "#0090da"],
+  );
+  // Match the desktop sampling phase, starting at the first dome ring.
+  const firstRing = Math.cos((7 * Math.PI) / 16);
+  assert.ok(Math.abs(m.beadProfile[0] - 0.42 * firstRing) < 1e-6);
+  assert.ok(Math.abs(m.beadProfile[1] - 0.075 * firstRing) < 1e-6);
+  assert.deepEqual(m.layers, [14]);
+  assert.deepEqual(m.colorMix, {});
+  const c = m.chunks[0];
+  for (const [i, z, h, slot] of [
+    [3, 0.075, 0.075, 1],
+    [10, 0.1, 0.025, 0],
+  ]) {
+    assert.equal(c[i * stride + 2], Math.fround(z));
+    assert.equal(c[i * stride + 7], Math.fround(h));
+    assert.equal(c[i * stride + 8], 3 * 512 + slot);
+  }
+});
+test("open roads keep the same end rings across travel and tool changes", () => {
+  const build = (change) =>
+    parse(strToU8("M83\nG0 Z0.2\nG1 X10 E1\n" + change + "\nG1 X20 E1"))
+      .chunks[0];
+  const travel = build("G0 X11\nG0 X10"),
+    swap = build("T1");
+  assert.equal(swap.length, 14 * stride);
+  for (let i = 0; i < swap.length; i++)
+    if (i % stride !== 8) assert.equal(swap[i], travel[i]);
+  assert.equal(swap[4 * stride + 3], 10);
+  assert.equal(swap[5 * stride + 13], Math.fround(0.45 * Math.SQRT1_2));
+  assert.equal(
+    swap[6 * stride + 13],
+    Math.fround(0.45 * Math.cos((7 * Math.PI) / 16)),
+  );
+  assert.equal(swap[4 * stride], Math.fround(10 - 0.45 / 2));
+});
+
+test("the first vertex of a painted loop does not interrupt an extrusion", () => {
+  const paths = [
+    ...painted(
+      {
+        points: [
+          [0, 0],
+          [2, 0],
+          [2, 2],
+          [0, 2],
+        ],
+        closed: true,
+        z: 0.2,
+        height: 0.2,
+        width: 0.45,
+        tool: 0,
+      },
+      (x) => Number(x > 1),
+      0,
+    ),
+  ];
+  assert.equal(paths.length, 2);
+  const left = paths.find((p) => p.tool === 0);
+  assert.deepEqual(left.points, [
+    [1, 2],
+    [0, 2],
+    [0, 0],
+    [1, 0],
+  ]);
+  assert.ok(paths.every((p) => !p.closed));
 });
 
 test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => {
@@ -148,7 +249,7 @@ test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => 
     faces: [0, 1, 2],
     paint: ["09EC"],
     transform: new Matrix4(),
-    extendedPaint: true,
+    paintEncoding: "prusa-v2",
   };
   const paint = surfacePaint([surface], 0);
   const tool = paint(0.2, 0.2, 0, 1);
@@ -158,7 +259,7 @@ test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => 
     /paint data/,
   );
   assert.equal(
-    surfacePaint([{ ...surface, paint: ["EC"], extendedPaint: false }], 0)(
+    surfacePaint([{ ...surface, paint: ["EC"], paintEncoding: undefined }], 0)(
       0.2,
       0.2,
       0,
@@ -394,7 +495,7 @@ test("loading reports high memory use once at a quarter of device RAM", () => {
     memoryWarning(warn, 2),
     512 * 1024 ** 2 - 1,
   );
-  assert.equal(model.chunks[0].length, stride * 2);
+  assert.equal(model.chunks[0].length, stride * (2 + 6));
   assert.equal(warnings, 2);
 });
 
@@ -1316,8 +1417,8 @@ test(
                 layers: layers.length,
                 settings: model.sliceSettings,
                 repair: model.repair,
-                width: chunks[0][(layers[0] - 1) * stride + 6],
-                height: chunks[0][(layers[0] - 1) * stride + 7],
+                width: chunks[0][(layers[0] - 3) * stride + 6],
+                height: chunks[0][(layers[0] - 3) * stride + 7],
                 tools: model.tools,
                 colors: model.colors,
                 low,
@@ -1798,6 +1899,23 @@ f 4 1 5 8`);
     );
     assert.deepEqual(painted.tools.sort(), [0, 1, 2]);
     assert.deepEqual(painted.colors, ["#000000", "#FF3300", "#0000FF"]);
+    const bambu = await read(
+      "mixed.3mf",
+      zipSync({
+        "3D/3dmodel.model": strToU8(`<model unit="centimeter"><resources>
+          <object id="1">${tetra.replaceAll("<triangle ", '<triangle paint_color="2FFC" ')}</object>
+          </resources><build><item objectid="1"/></build></model>`),
+        "Metadata/project_settings.config": strToU8(
+          JSON.stringify({
+            filament_colour: [...Array(34).fill("#FFFFFF"), "#84C7DE"],
+          }),
+        ),
+      }),
+    );
+    // The interior keeps the object filament, while the surface uses swatch 35.
+    assert.deepEqual(bambu.tools.sort(), [0, 34]);
+    assert.equal(bambu.colors[34], "#84C7DE");
+    assert.ok(bambu.finite);
     const spectrum = await read(
       "spectrum.3mf",
       zipSync({
@@ -1897,10 +2015,10 @@ G1 X9 E1
   );
   assert.deepEqual(model.tools, [3, 0, 5]);
   assert.deepEqual(model.colors, ["#FF0000", "#222222", "#333333", "#00FF00"]);
-  assert.deepEqual(model.layers, [6]);
+  assert.deepEqual(model.layers, [6 * 7]);
   assert.deepEqual(
     Array.from(model.chunks[0]).filter((_, i) => i % stride === 8),
-    [0, 1, 66, 64, 66, 65],
+    [0, 1, 66, 64, 66, 65].flatMap((id) => Array(7).fill(id)),
   );
 });
 
@@ -1954,11 +2072,12 @@ G1 Y20 E1
 T1
 G1 X30 E1`),
   );
-  assert.equal(data[10], Math.fround(Math.PI / 4));
-  assert.equal(data[10], data[stride + 9]);
-  assert.equal(data[13], data[stride + 6]);
+  const corner = 3 * stride;
+  assert.equal(data[corner + 10], Math.fround(Math.PI / 4));
+  assert.equal(data[corner + 10], data[corner + stride + 9]);
+  assert.equal(data[corner + 13], data[corner + stride + 6]);
   assert.deepEqual(
-    [0, 1, 2, 3, 4].map((i) => data[i * stride + 12]),
+    [3, 4, 11, 18, 25].map((i) => data[i * stride + 12]),
     [0, 0, 1, 2, 3],
   );
 });

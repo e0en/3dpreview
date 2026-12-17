@@ -166,10 +166,10 @@ export function importedMaterial(
 ) {
   const tool = model.tools[slot];
   const code = model.colorMix?.[tool];
-  return (
-    colorMix.find((p) => p.code === code)?.settings ??
-    material(0, model.colors[tool] || swatches[slot % swatches.length])
-  );
+  const preset = colorMix.find((p) => p.code === code)?.settings;
+  const color =
+    model.colors[tool] || preset?.color || swatches[slot % swatches.length];
+  return preset ? { ...preset, color } : material(0, color);
 }
 
 // Invert a 1 mm Kubelka–Munk slab once per slot. Use the linear swatch as
@@ -182,7 +182,8 @@ export function colorMixMedium(color: string, clear: number) {
   const absorption = [];
   const scattering = [];
   for (const r of pigment) {
-    const t = Math.max(1e-6, (clear / 100) * (r / peak));
+    // A clipped display channel does not imply zero spectral transmission.
+    const t = Math.max(1e-6, (clear / 100) * Math.max(0.04, r / peak));
     const u = 1 - r * r;
     const b = Math.log(Math.max(1, (u + Math.hypot(u, 2 * r * t)) / (2 * t)));
     absorption.push((b * (1 - r)) / (1 + r));

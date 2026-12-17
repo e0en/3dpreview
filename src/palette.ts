@@ -1,6 +1,9 @@
 import { SaxesParser } from "saxes";
 
+export type Sublayer = { tool: number; ratio: number };
+
 export class Palette {
+  sublayers = new Map<number, Sublayer[]>();
   colors: string[] = [];
   mixes = new Map<number, (z: number) => number>();
   extruders: string[] = [];
@@ -106,6 +109,45 @@ export function projectPalette(
   if (files[projectSettings]) {
     const settings = JSON.parse(decode.decode(files[projectSettings]));
     palette.set(settings.filament_colour);
+    const flags = settings.filament_is_mixed;
+    if (
+      !plate &&
+      Array.isArray(flags) &&
+      Number(settings.enable_mixed_color_sublayer) === 1
+    ) {
+      for (let i = 0; i < Math.min(flags.length, 255); i++) {
+        if (Number(flags[i]) !== 1) continue;
+        const ids = settings.filament_mixed_components?.[i];
+        const ratios = settings.filament_mixed_sublayer_ratios?.[i];
+        if (
+          typeof ids !== "string" ||
+          typeof ratios !== "string" ||
+          Number(settings.filament_mixed_gradient?.[i]) === 1
+        )
+          throw Error("Invalid 3MF paint data.");
+        const weights = ratios.split(",").map(Number);
+        const parts = ids
+          .split(",")
+          .map((id, j) => ({ tool: Number(id) - 1, ratio: weights[j] }));
+        const total = weights.reduce((a, b) => a + b, 0);
+        if (
+          parts.length !== weights.length ||
+          parts.length > 32 ||
+          !Number.isFinite(total) ||
+          Math.abs(total - 1) > 0.001 ||
+          parts.some(
+            ({ tool, ratio }) =>
+              !Number.isInteger(tool) ||
+              !palette.colors[tool] ||
+              Number(flags[tool]) !== 0 ||
+              ratio <= 0,
+          )
+        )
+          throw Error("Invalid 3MF paint data.");
+        for (const part of parts) part.ratio /= total;
+        palette.sublayers.set(i, parts);
+      }
+    }
   }
   if (files[prusaSettings])
     for (const line of decode.decode(files[prusaSettings]).split(/\r?\n/))

@@ -10,6 +10,7 @@ import { unzipSync } from "fflate";
 
 import {
   Palette,
+  type Sublayer,
   projectPalette,
   projectSettings,
   plateSettings,
@@ -39,6 +40,8 @@ export type Model = {
   colors: string[];
   // Presence enables blending. Full Spectrum projects can keep their own physical colors.
   colorMix?: Record<number, string>;
+  sublayers?: [number, Sublayer[]][];
+  beadProfile?: [number, number];
   sliceSettings?: SliceSettings;
   repair?: "winding" | "gap" | "vase" | "base";
 };
@@ -152,17 +155,69 @@ function cap(p: Station, neighbor: Station, angle: number) {
   };
 }
 
+// Desktop sweep_base places a collar between each dome and the next ring.
+function collar(p: Station, neighbor: Station) {
+  const t = Math.min(
+    0.25,
+    (0.5 * p.w) / Math.hypot(p.x - neighbor.x, p.y - neighbor.y),
+  );
+  return {
+    x: p.x + t * (neighbor.x - p.x),
+    y: p.y + t * (neighbor.y - p.y),
+    z: p.z + t * (neighbor.z - p.z),
+    w: p.w + t * (neighbor.w - p.w),
+    h: p.h + t * (neighbor.h - p.h),
+  };
+}
+
+// For generated spans, reserve the volume of each half ellipsoid (2/3 of
+// its radius times the bead area). Imported G-code already specifies stops.
+function reserveEnds(points: Station[]) {
+  const end = points.at(-1)!;
+  const inset = Math.min(end.s / 3, points[0].w / 3);
+  function at(s: number, i: number, step: number) {
+    while ((points[i + step].s - s) * step < 0) i += step;
+    const a = points[i],
+      b = points[i + step],
+      t = (s - a.s) / (b.s - a.s);
+    return { ...a, s, x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+  }
+  const start = at(inset, 0, 1),
+    stop = at(end.s - inset, points.length - 1, -1);
+  return [
+    start,
+    ...points.filter((p) => p.s > start.s + 0.0001 && p.s < stop.s - 0.0001),
+    stop,
+  ];
+}
+
 // A moving average across two straight moves traces a quadratic bend.
 // Limit its reach to keep adjacent corners separate on short walls.
-function* roundedPath(points: Station[], skin: boolean) {
-  const last = points.length - 1;
+function* roundedPath(
+  points: Station[],
+  skin: boolean,
+  generated: boolean,
+  perimeter: boolean,
+) {
   const domes =
-    skin && (points[0].x !== points[last].x || points[0].y !== points[last].y);
+    points[0].x !== points.at(-1)!.x || points[0].y !== points.at(-1)!.y;
+  if (domes && generated) {
+    const inset = reserveEnds(points);
+    const longEnough = (a: Station, b: Station) =>
+      Math.hypot(a.x - b.x, a.y - b.y) >= 0.0001;
+    if (
+      longEnough(inset[0], inset[1]) &&
+      longEnough(inset.at(-1)!, inset.at(-2)!)
+    )
+      points = inset;
+  }
+  const last = points.length - 1;
   if (domes) {
     yield cap(points[0], points[1], (7 * Math.PI) / 16);
     yield cap(points[0], points[1], Math.PI / 4);
   }
   yield points[0];
+  if (domes) yield collar(points[0], points[1]);
   for (let i = 1; i < last; i++) {
     const p = points[i];
     const a = points[i - 1],
@@ -179,7 +234,10 @@ function* roundedPath(points: Station[], skin: boolean) {
       skin
         ? turn === Math.PI ||
           (turn <= Math.PI / 12 && 0.5 * radius * Math.sin(turn / 2) <= 0.005)
-        : turn < Math.PI / 12 || turn > (2 * Math.PI) / 3 || radius < 0.5 * p.w
+        : !perimeter ||
+          turn < Math.PI / 12 ||
+          turn > (2 * Math.PI) / 3 ||
+          radius < 0.5 * p.w
     ) {
       yield p;
       continue;
@@ -200,11 +258,45 @@ function* roundedPath(points: Station[], skin: boolean) {
       };
     }
   }
+  if (domes) yield collar(points[last], points[last - 1]);
   yield points[last];
   if (domes) {
     yield cap(points[last], points[last - 1], Math.PI / 4);
     yield cap(points[last], points[last - 1], (7 * Math.PI) / 16);
   }
+}
+
+// Match desktop bead_statistics: sample every 64th ring, including the
+// terminal ring of each open extrusion. The median aspect and height are
+// independent of the currently visible sublayer.
+function beadProfile(chunks: Float32Array[]): [number, number] {
+  const heights: number[] = [],
+    aspects: number[] = [];
+  let ring = 0;
+  function sample(w: number, h: number) {
+    if (ring++ % 64 === 0 && h > 0) {
+      heights.push(h);
+      aspects.push(w / h);
+    }
+  }
+  for (let j = 0; j < chunks.length; j++) {
+    const chunk = chunks[j];
+    for (let i = 0; i < chunk.length; i += stride) {
+      sample(chunk[i + 6], chunk[i + 7]);
+      const next =
+        i + stride < chunk.length
+          ? chunk[i + stride + 12]
+          : chunks[j + 1]?.[12];
+      if (chunk[i + 12] !== next) sample(chunk[i + 13], chunk[i + 14]);
+    }
+  }
+  function median(a: number[]) {
+    a.sort((x, y) => x - y);
+    const mid = Math.floor(a.length / 2);
+    return a.length % 2 ? a[mid] : (a[mid - 1] + a[mid]) / 2;
+  }
+  const height = median(heights);
+  return [height * median(aspects), height];
 }
 
 export function parse(
@@ -216,6 +308,13 @@ export function parse(
   const chunks: Float32Array[] = [],
     layers: number[] = [],
     tools: number[] = [];
+  // Keep the project's physical order even if a tool only prints supports.
+  if (palette.sublayers.size && !(input instanceof Uint8Array)) {
+    const physical = palette.colors.flatMap((_, i) =>
+      palette.sublayers.has(i) ? [] : [i],
+    );
+    if (physical.length <= 32) tools.push(...physical);
+  }
   const low = [Infinity, Infinity, Infinity],
     high = low.map((v) => -v);
   let x = 0,
@@ -225,6 +324,7 @@ export function parse(
     w = 0.45,
     h = 0.2,
     tool = 0,
+    stack = 0,
     role = 0,
     rel = false,
     relE = false,
@@ -265,9 +365,10 @@ export function parse(
   ) {
     if (Math.hypot(u - a, v - b) < 0.0001) return;
 
-    if (!count || next || (!marker && d > level + 0.5 * h)) {
+    const layerTop = wall.length ? Math.max(wall[0].z, d) : d;
+    if (!count || next || (!marker && layerTop > level + 0.5 * h)) {
       layers.push(count);
-      level = d;
+      level = layerTop;
       next = false;
     }
     if (count % chunkSize === 0) {
@@ -302,7 +403,7 @@ export function parse(
         d,
         startW,
         startH,
-        slot + role * 32,
+        slot + role * 32 + stack * 512,
         angle,
         angle,
         along,
@@ -340,6 +441,7 @@ export function parse(
     return outgoing - 0.5 * Math.atan2(Math.sin(turn), Math.cos(turn));
   }
   let stopped = false,
+    spiral = false,
     skin = false,
     perimeter = false;
   let wall: Station[] = [];
@@ -351,9 +453,14 @@ export function parse(
     v: number,
     d: number,
   ) {
-    if (!perimeter && !skin) return segment(a, b, c, u, v, d);
+    if (spiral) return segment(a, b, c, u, v, d);
     const len = Math.hypot(u - a, v - b);
     if (len < 0.0001) return;
+    if (
+      wall.length &&
+      (wall.at(-1)!.x !== a || wall.at(-1)!.y !== b || wall.at(-1)!.z !== c)
+    )
+      finish();
     if (!wall.length) wall.push({ x: a, y: b, z: c, w, h, s: 0 });
     if (wall.length % chunkSize === 0) reportPaths(count + wall.length);
     wall.push({ x: u, y: v, z: d, w, h, s: wall.at(-1)!.s + len });
@@ -367,7 +474,12 @@ export function parse(
     const closed = perimeter ? prepareSeam(wall) : undefined;
     const first = count;
     let a: Omit<Station, "s"> | undefined;
-    for (const b of roundedPath(closed ?? wall, skin)) {
+    for (const b of roundedPath(
+      closed ?? wall,
+      skin,
+      !(input instanceof Uint8Array),
+      perimeter,
+    )) {
       if (a) segment(a.x, a.y, a.z, b.x, b.y, b.z, a.w, a.h, b.w, b.h);
       a = b;
     }
@@ -548,28 +660,37 @@ export function parse(
       skin: isSkin = false,
       tool: active,
     } of input) {
-      tool = palette.mixes.get(active)?.(z) ?? active;
-      h = height;
+      const parts = palette.sublayers.get(active);
+      // Bits 0–4 select a physical slot, 5–8 hold feature flags, and the
+      // upper bits select optical coefficients without changing the tool.
+      stack = parts ? active + 1 : 0;
       w = width;
+      spiral = !!spiralZ;
       perimeter = closed;
       skin = isSkin;
       if (z !== layerZ) {
         next = true;
         layerZ = z;
       }
-      for (let i = 1; i < points.length + Number(closed); i++) {
-        const a = points[i - 1],
-          b = points[i % points.length];
-        extrude(
-          a[0],
-          a[1],
-          spiralZ?.[i - 1] ?? z,
-          b[0],
-          b[1],
-          spiralZ?.[i] ?? z,
-        );
+      let top = z - height;
+      for (let part = 0; part < (parts?.length ?? 1); part++) {
+        tool = parts?.[part].tool ?? palette.mixes.get(active)?.(z) ?? active;
+        h = height * (parts?.[part].ratio ?? 1);
+        top = !parts || part === parts.length - 1 ? z : top + h;
+        for (let i = 1; i < points.length + Number(closed); i++) {
+          const a = points[i - 1],
+            b = points[i % points.length];
+          extrude(
+            a[0],
+            a[1],
+            spiralZ?.[i - 1] ?? top,
+            b[0],
+            b[1],
+            spiralZ?.[i] ?? top,
+          );
+        }
+        if (!spiralZ) finish();
       }
-      if (!spiralZ) finish();
     }
     if (!count) throw Error("No printable paths. The model may be too thin.");
   } else {
@@ -599,6 +720,12 @@ export function parse(
     high,
     tools,
     colors: palette.resolve(),
+    ...(palette.sublayers.size &&
+      !(input instanceof Uint8Array) && {
+        beadProfile: beadProfile(chunks),
+        sublayers: [...palette.sublayers],
+        colorMix: {},
+      }),
   };
 }
 function dimension(s: string, fallback: number) {

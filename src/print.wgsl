@@ -28,7 +28,8 @@ struct Varying {
   @location(5) @interpolate(flat) run:u32,
   @location(6) @interpolate(perspective,centroid) perimeter:f32,
   @location(7) @interpolate(perspective,centroid) straight:vec3f,
-  @location(8) @interpolate(perspective,centroid) ends:vec2f
+  @location(8) @interpolate(perspective,centroid) ends:vec2f,
+  @location(9) @interpolate(flat) stack:u32
 }
 fn beadNormal(f:Varying)->vec3f {
   if(f.slot==32u){return normalize(f.normal);}
@@ -56,14 +57,17 @@ fn project(p:vec3f)->vec4f {
   o.clip=project(p);
 
   o.world=p;
-  let taper=(endDim.x-startDim.x)*.5/max(.001,length(b-a));
+  // Differentiate the swept ring along the road, including the rise of its
+  // centre. Dome height and width shrink together around a fixed centre.
+  let delta=(endDim-startDim)*vec2f(.5*section.x,.51*section.y-.5)+vec2f(0.,b.z-a.z);
   // Average the two adjoining octagon faces.
   let rotated=vec2f(-section.y,section.x)*.41421356;
   let normal=normalize(normalize((section+rotated)*dim.yx)+normalize((section-rotated)*dim.yx));
-  o.normal=normalize(vec3f(side*normal.x-axis*.55*taper*abs(normal.x),normal.y));
+  let slope=dot(normal,delta)/max(.001,length(b.xy-a.xy));
+  o.normal=normalize(vec3f(side*normal.x-axis*slope,normal.y));
   let segment=normalize(b.xy-a.xy);
   let perpendicular=vec2f(-segment.y,segment.x);
-  o.straight=normalize(vec3f(perpendicular*normal.x-segment*.55*taper*abs(normal.x),normal.y));
+  o.straight=normalize(vec3f(perpendicular*normal.x-segment*slope,normal.y));
   o.ends=vec2f(f32(end),1.-f32(end))*length(b.xy-a.xy);
   // The angle represents perimeter distance.
   // The two edges of a compressed quadrant have unequal lengths.
@@ -76,6 +80,7 @@ fn project(p:vec3f)->vec4f {
   o.road=vec3f(strand.x+length(b-a)*f32(end),cos(arc),sin(arc));
   o.run=u32(strand.y);
   o.slot=u32(packed)%32u;
+  o.stack=u32(packed)>>9u;
   o.dim=dim;
   return o;
 }
@@ -118,10 +123,59 @@ fn depthSlope(pixel:vec2i, step:vec2i, depth:f32, run:f32, layer:f32, tangent:ve
   }
   return result;
 }
+// Desktop filament.frag shellNormal, with WebGPU depth and downward screen Y.
+fn stackNormal(f:Varying,local:vec3f)->vec4f {
+  let fallback=vec4f(local,0.);
+  let layer=s.beadProfile.y;
+  let px=pixelMM();
+  let span=layer/px;
+  let coverage=1.-smoothstep(2.,5.,span/s.pan.w);
+  if(coverage==0.){return fallback;}
+  let pixel=vec2i(f.clip.xy);
+  let depth=textureLoad(surface,pixel,0);
+  let radius=clamp(ceil(2.*span),3.,18.);
+  var across=local.xy/max(.001,length(local.xy));
+  let tangent=vec2f(-across.y,across.x);
+  var dx=vec2f(0);
+  var dy=vec2f(0);
+  for(var i=0;i<3;i++){
+    let r=radius+f32(i)*floor(radius/3.);
+    dx+=depthSlope(pixel,vec2i(i32(r),0),depth,px*r,layer,tangent);
+    dy+=depthSlope(pixel,vec2i(0,-i32(r)),depth,px*r,layer,tangent);
+  }
+  var fit:vec3f;
+  if(dx.y>=.025 && dy.y>=.025){
+    fit=normalize(s.eye.xyz-s.right.xyz*(dx.x/dx.y)-s.up.xyz*(dy.x/dy.y));
+  }else{
+    if(max(dx.y,dy.y)<.025 || length(local.xy)<=.01){return fallback;}
+    let horizontal=dx.y>=.025;
+    let d=select(dy,dx,horizontal);
+    let along=select(s.up.xyz,s.right.xyz,horizontal)+s.eye.xyz*(d.x/d.y);
+    let normal=cross(vec3f(tangent,0.),along);
+    if(dot(normal,normal)<1e-6*dot(along,along)){return fallback;}
+    fit=normalize(normal)*select(-1.,1.,dot(normal,s.eye.xyz)>0.);
+  }
+  let fitFacing=dot(fit,s.eye.xyz);
+  let relief=.5*s.beadProfile.x/(radius*px);
+  let trust=coverage*(1.-smoothstep(relief,2.*relief,abs(dot(fit.xy,tangent))));
+  if(length(local.xy)>.01 && length(fit.xy)>.01){
+    if(dot(across,fit.xy)<0.){across=-across;}
+    let slope=fit.z/length(fit.xy);
+    fit=normalize(vec3f(across,slope*smoothstep(relief,2.*relief,abs(slope))));
+  }
+  let facing=dot(fit,s.eye.xyz);
+  if(facing<=0.){return fallback;}
+  let shortfall=clamp(2.*span-radius,0.,1.);
+  let flank=max(.001,min(fitFacing,dot(local,s.eye.xyz)));
+  let confidence=trust*mix(1.,smoothstep(0.,.25*flank,facing),shortfall);
+  return vec4f(normalize(mix(local,fit,confidence)),confidence);
+}
+
 // A bead already supplies one tangent. Recover the other direction from
 // depth changes on the screen axis most perpendicular to the tangent.
 fn shellNormal(f:Varying,local:vec3f)->vec4f {
   let px=pixelMM();
+  if(s.beadProfile.y>0.){return stackNormal(f,local);}
   let span=f.dim.y/px;
   let coverage=1.-smoothstep(2.,5.,span/s.pan.w);
   if(coverage==0.){return vec4f(local,0.);}
@@ -378,16 +432,17 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
 // Use the neighbouring depth at the same print height.
 fn weldedNormal(f:Varying, bead:vec3f)->vec3f {
   if(bead.z<=.05||bead.z>=.999||s.eye.z<=.05){return bead;}
+  let dim=select(f.dim,s.beadProfile.xy,s.beadProfile.y>0.);
   let across=normalize(bead.xy);
-  let flank=normalize(vec2f(length(bead.xy)*f.dim.x/f.dim.y,bead.z)).x;
-  let stepWorld=vec3f(across*f.dim.x*(.70-.5*flank),0.);
+  let flank=normalize(vec2f(length(bead.xy)*dim.x/dim.y,bead.z)).x;
+  let stepWorld=vec3f(across*dim.x*(.70-.5*flank),0.);
   let delta=round(vec2f(dot(stepWorld,s.right.xyz),dot(stepWorld,s.up.xyz))/pixelMM());
   let q=vec2i(f.clip.xy)+vec2i(delta*vec2f(1,-1));
   if(all(delta==vec2f(0))||any(q<vec2i(0))||any(q>=vec2i(s.size.xy))){return bead;}
   let other=textureLoad(surface,q,0);
   let dz=pixelMM()*s.up.z*delta.y+s.eye.z*(f.clip.z-other)*s.eye.w;
   let facing=normalAt(q);
-  let contact=smoothstep(.02,.23,-dot(facing.xy,across))*smoothstep(.1,.5,facing.z)*(1.-smoothstep(.35,.55,abs(dz)/f.dim.y));
+  let contact=smoothstep(.02,.23,-dot(facing.xy,across))*smoothstep(.1,.5,facing.z)*(1.-smoothstep(.35,.55,abs(dz)/dim.y));
   return normalize(mix(bead,vec3f(0,0,1),.75*contact));
 }
 
@@ -523,16 +578,23 @@ override useCarbon:bool = true;
   // across the bead. Project just this one gradient into the image.
   let top=smoothstep(.75,.98,abs(shell.z));
   let vertical=vec3f(0,0,1)-shell*shell.z;
-  let acrossBead=local-shell*dot(local,shell);
-  let span=max(.001,length(vertical));
-  var slope=vertical/span;
-  if(top>0. && length(acrossBead)>.0001){
-    let side=normalize(acrossBead)*select(-1.,1.,dot(acrossBead,vertical)>=0.);
-    slope=normalize(mix(slope,side,top));
+  var acrossBead=local-shell*dot(local,shell);
+  var slope=vertical/max(1e-6,length(vertical));
+  if(top>0.){
+    if(dot(acrossBead,acrossBead)<1e-8){
+      acrossBead=vec3f(local.xy,0.);
+      if(dot(acrossBead,acrossBead)<1e-8){acrossBead=vec3f(1,0,0);}
+    }
+    if(dot(acrossBead,vertical)<0.){acrossBead=-acrossBead;}
+    slope=normalize(mix(vertical,normalize(acrossBead),top));
   }
-  let tilt=dot(slope,s.eye.xyz)/max(.001,dot(shell,s.eye.xyz));
-  let spacing=mix(f.dim.y/span,f.dim.x,top);
-  let resolved=smoothstep(2.,5.,spacing/(displayMM*sqrt(1.+tilt*tilt)));
+  let dims=select(f.dim,s.beadProfile.xy,s.beadProfile.y>0.);
+  let viewSlope=shell/max(.001,dot(s.eye.xyz,shell));
+  let dx=s.right.xyz-s.eye.xyz*dot(s.right.xyz,viewSlope);
+  let dy=s.up.xyz-s.eye.xyz*dot(s.up.xyz,viewSlope);
+  let wallPixels=dims.y/displayMM/max(1e-5,length(vec2f(dx.z,dy.z)));
+  let roofPixels=dims.x/displayMM/max(1e-5,length(vec2f(dot(dx,slope),dot(dy,slope))));
+  let resolved=mix(smoothstep(2.,5.,wallPixels),smoothstep(2.,5.,roofPixels),top);
   let detail=mix(1.,resolved,fit.w);
   var n=normalize(mix(shell,local,select(detail,.58*detail,fiber)));
   if(fiber && !fruit){
@@ -587,7 +649,10 @@ override useCarbon:bool = true;
     return vec4f(peel*s.light.yzw,1.);
   }
   var body=vec4f(linear(m.tint.rgb),m.finish.x);
-  if(useColorMix && (bits&4u)!=0u && top<1.){
+  if(useColorMix && (bits&4u)!=0u && f.stack!=0u){
+    let reach=pow(s.media[f.slot].blendTransmission,f.dim.y);
+    body=vec4f(mix(body.rgb,s.stacks[f.stack].rgb,reach),body.a);
+  }else if(useColorMix && (bits&4u)!=0u && top<1.){
     body=mix(body,layerMix(f,shell,fit.w,body),1.-top);
   }
   var pigment=body.rgb;
