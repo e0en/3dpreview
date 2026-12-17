@@ -506,6 +506,111 @@ test(
         await page.close();
       },
     );
+    await t.test("preset icons stay aligned when labels wrap", async () => {
+      const page = await browser.newPage();
+      await page.goto(server.resolvedUrls.local[0]);
+      await page.getByText("Get started").click();
+      for (const viewport of [
+        { width: 1280, height: 900 },
+        { width: 600, height: 400 },
+      ]) {
+        await page.setViewportSize(viewport);
+        await page
+          .getByRole("button", { name: "Filament", exact: true })
+          .click();
+        await page.evaluate(() => document.fonts.ready);
+        const tops = await page
+          .locator(".presets .orb")
+          .evaluateAll((icons) =>
+            icons.map((icon) => icon.getBoundingClientRect().top),
+          );
+        assert.equal(tops.length, 8);
+        assert.equal(new Set(tops.slice(4)).size, 1);
+      }
+      await page.close();
+    });
+    await t.test(
+      "filament and scene share swatch alignment and spacing",
+      async () => {
+        const page = await browser.newPage();
+        await page.goto(server.resolvedUrls.local[0]);
+        await page.getByText("Get started").click();
+        for (const width of [1280, 320, 500]) {
+          await page.setViewportSize({ width, height: 812 });
+          const palette = async (tab) => {
+            await page.getByRole("button", { name: tab, exact: true }).click();
+            const colors = page.locator(".colors");
+            const row = await colors.boundingBox();
+            const swatches = await colors
+              .locator(":scope > button")
+              .evaluateAll((buttons) =>
+                buttons.map((button) =>
+                  button.getBoundingClientRect().toJSON(),
+                ),
+              );
+            const first = swatches[0];
+            const last = swatches.at(-1);
+            assert.ok(swatches.every((s) => s.y === first.y));
+            const picker = await colors
+              .locator(".hex:last-child")
+              .boundingBox();
+            const icon = await colors.locator(".pick").boundingBox();
+            assert.equal(icon.width, first.width);
+            assert.equal(icon.height, first.height);
+            assert.equal(picker.height, first.height);
+            const fits = last.right + 6 + picker.width <= row.x + row.width;
+            assert.equal(picker.x, fits ? last.right + 6 : first.x);
+            assert.equal(picker.y, fits ? last.y : last.bottom + 6);
+            return swatches.map(({ x, width, height }) => ({
+              x,
+              width,
+              height,
+            }));
+          };
+          const filament = await palette("Filament");
+          const scene = await palette("Scene");
+          assert.deepEqual(scene, filament.slice(0, 5));
+          const surface = await page
+            .locator(".surfaces b")
+            .first()
+            .boundingBox();
+          assert.equal(scene[0].x, surface.x);
+          assert.ok(Math.abs(surface.width / surface.height - 4 / 3) < 0.01);
+        }
+        await page.close();
+      },
+    );
+    await t.test(
+      "background swatches show names on hover and separate materials",
+      async () => {
+        const page = await browser.newPage({
+          viewport: { width: 320, height: 812 },
+        });
+        await page.goto(server.resolvedUrls.local[0]);
+        await page.getByText("Get started").click();
+        await page.getByRole("button", { name: "Scene", exact: true }).click();
+        const colors = page.getByRole("group", { name: "Background color" });
+        const materials = page.getByRole("group", {
+          name: "Background material",
+        });
+        const swatches = colors.locator(":scope > button");
+        assert.deepEqual(await swatches.allInnerTexts(), Array(5).fill(""));
+        const tops = await swatches.evaluateAll((nodes) =>
+          nodes.map((node) => node.getBoundingClientRect().top),
+        );
+        assert.equal(new Set(tops).size, 1);
+        const sage = colors.getByRole("button", { name: "Sage" });
+        assert.equal(await sage.getAttribute("title"), "Sage");
+        await sage.click();
+        assert.equal(
+          await materials.getByRole("button", { pressed: true }).count(),
+          0,
+        );
+        await materials.getByRole("button", { name: "Oak desk" }).click();
+        assert.equal(await sage.getAttribute("aria-pressed"), "false");
+        await page.close();
+      },
+    );
     await t.test(
       "filament and paper share favorite colors but keep separate selections",
       async () => {
@@ -537,9 +642,22 @@ test(
         await click("#AABBCC");
         assert.equal(await paper.inputValue(), "#AABBCC");
         assert.equal(
-          await page.locator(".backgrounds [aria-pressed=true]").innerText(),
-          "Custom",
+          await page.locator(".colors > button[aria-pressed=true]").count(),
+          0,
         );
+        await click("Glass");
+        const saved = page.getByRole("group", { name: "Favorite colors" });
+        assert.equal(
+          await saved.getByRole("button", { pressed: true }).count(),
+          0,
+        );
+        await paper.press("Enter");
+        assert.equal(
+          await page.locator(".surfaces [aria-pressed=true]").count(),
+          0,
+        );
+        await click("Favorite color");
+        assert.equal(await saved.count(), 0);
         await paper.fill("ffffff");
         await paper.press("Enter");
         assert.equal(await paper.inputValue(), "#FFFFFF");
@@ -548,6 +666,54 @@ test(
         assert.equal(await paper.inputValue(), "#FFFFFF");
         await click("Filament");
         assert.equal(await filament.inputValue(), "#AABBCC");
+        await page.close();
+      },
+    );
+    await t.test(
+      "removing a favorite leaves the active color and background unchanged",
+      async () => {
+        const page = await browser.newPage();
+        await page.goto(server.resolvedUrls.local[0]);
+        const button = (name) =>
+          page.getByRole("button", { name, exact: true });
+        await button("Get started").click();
+        const hex = page.getByLabel("Hex color", { exact: true });
+        for (const color of ["#123456", "#ABCDEF"]) {
+          await hex.fill(color);
+          await hex.press("Enter");
+          await button("Favorite color").click();
+        }
+        const remove = button("Remove favorite #123456");
+        assert.equal(
+          await remove.evaluate((el) => getComputedStyle(el).opacity),
+          "0",
+        );
+        await button("#123456").hover();
+        assert.equal(
+          await remove.evaluate((el) => getComputedStyle(el).opacity),
+          "1",
+        );
+        await remove.click();
+        assert.equal(await hex.inputValue(), "#ABCDEF");
+        assert.equal(await button("#123456").count(), 0);
+        await button("Scene").click();
+        await button("Oak desk").click();
+        await button("#ABCDEF").focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Enter");
+        assert.equal(
+          await button("Oak desk").getAttribute("aria-pressed"),
+          "true",
+        );
+        assert.equal(
+          await page.getByRole("group", { name: "Favorite colors" }).count(),
+          0,
+        );
+        await page.reload();
+        assert.equal(
+          await page.evaluate(() => localStorage.getItem("favorites")),
+          "",
+        );
         await page.close();
       },
     );
@@ -701,7 +867,9 @@ test(
           "Studio",
         );
         assert.equal(
-          await page.locator(".backgrounds [aria-pressed=true]").innerText(),
+          await page
+            .locator(".colors > button[aria-pressed=true]")
+            .getAttribute("title"),
           "Studio",
         );
         await click("Save current scene");
@@ -740,9 +908,7 @@ test(
           assert.equal(await temperature.inputValue(), "6400");
           assert.equal(await intensity.inputValue(), "101");
           assert.equal(
-            await view
-              .locator('.backgrounds [aria-pressed="true"]')
-              .innerText(),
+            await view.locator('.surfaces [aria-pressed="true"]').innerText(),
             "Cutting mat",
           );
         }

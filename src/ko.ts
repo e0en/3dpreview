@@ -213,6 +213,7 @@ const labels: Record<string, string> = {
   Softbox: "소프트박스",
   "Side light": "측면광",
   "Background color": "배경색",
+  "Background material": "배경 재질",
   Ivory: "아이보리",
   Sage: "세이지",
   Slate: "슬레이트",

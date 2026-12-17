@@ -111,7 +111,6 @@ h1 {
 .primary {
   padding: 0 16px;
   height: 39px;
-  border-radius: 4px;
 }
 .outline {
   border: 1px solid var(--line);
@@ -140,7 +139,6 @@ header > .primary,
 .status {
   position: absolute;
   background: var(--panel);
-  border-radius: 5px;
   box-shadow: var(--shadow);
   border: 1px solid #00000014;
 }
@@ -191,7 +189,6 @@ small {
   font-size: 10px;
   background: #0001;
   padding: 3px 6px;
-  border-radius: 5px;
   letter-spacing: 0.6px;
 }
 .settings p,
@@ -216,12 +213,6 @@ footer {
   right: 24px;
   top: 24px;
 }
-.tools button:first-child {
-  border-radius: 5px 5px 0 0;
-}
-.tools button:last-child {
-  border-radius: 0 0 5px 5px;
-}
 .tools button[aria-pressed] {
   position: relative;
 }
@@ -234,7 +225,6 @@ footer {
   color: var(--panel);
   box-shadow: var(--shadow);
   padding: 9px 12px;
-  border-radius: 6px;
   font-size: 13px;
   white-space: nowrap;
   pointer-events: none;
@@ -341,7 +331,7 @@ aside {
 nav {
   display: flex;
   gap: 26px;
-  padding: 0 23px;
+  padding: 0 20px;
   border-bottom: 1px solid var(--line);
 }
 nav button {
@@ -367,7 +357,7 @@ nav [aria-pressed="true"]:after {
 }
 .settings {
   overflow: auto;
-  padding: 21px 22px;
+  padding: 20px;
   scrollbar-width: thin;
 }
 .row {
@@ -378,8 +368,7 @@ nav [aria-pressed="true"]:after {
   min-height: 24px;
   gap: 10px;
 }
-.row > *:last-child,
-.hex {
+.row > *:last-child {
   margin-left: auto;
 }
 .reset {
@@ -393,46 +382,38 @@ nav [aria-pressed="true"]:after {
 }
 .lights,
 .presets,
-.backgrounds {
+.surfaces {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 7px;
-  margin-top: 13px;
+  gap: 8px;
+  margin-top: 12px;
 }
 .lights button,
 .presets button,
-.backgrounds button {
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  flex-direction: column;
+.surfaces button {
   font-size: 11px;
   letter-spacing: -0.15px;
-  gap: 7px;
-  padding: 10px 0;
-  font-weight: 500;
 }
 .lights button:hover,
 .presets button:hover,
-.backgrounds button:hover {
-  border-color: #85868a;
+.filament-slots button:hover,
+.customPreset button:hover {
+  background: var(--hover);
 }
 .lights button[aria-pressed="true"],
 .presets button[aria-pressed="true"],
-.backgrounds button[aria-pressed="true"] {
-  border-color: var(--action);
-  box-shadow: inset 0 0 0 0.5px var(--accent);
-  background: var(--selected);
+.filament-slots button[aria-pressed="true"],
+.customPreset button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--accent);
   color: var(--action);
 }
 .lights {
   grid-template-columns: repeat(3, 1fr);
-  margin: 7px 0 5px;
+  margin-bottom: 8px;
   container-type: inline-size;
 }
 .lights button {
-  flex-direction: row;
-  gap: 5px;
-  padding: 0;
+  justify-content: flex-start;
+  padding-bottom: 8px;
   min-height: 36px;
 }
 @container (width < 260px) {
@@ -441,8 +422,9 @@ nav [aria-pressed="true"]:after {
   }
 }
 .lights i {
-  width: 18px;
-  height: 18px;
+  flex: none;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: radial-gradient(
     circle at 32% 22%,
@@ -472,14 +454,8 @@ nav [aria-pressed="true"]:after {
     #8a93a7
   );
 }
-.library .row:first-child {
-  margin-bottom: 8px;
-}
-.customPreset button:hover {
-  background: var(--hover);
-}
 .orb {
-  width: 38px;
+  width: 40px;
   aspect-ratio: 1;
   border-radius: 50%;
   flex: none;
@@ -574,31 +550,16 @@ nav [aria-pressed="true"]:after {
   font-weight: 700;
 }
 .presets {
-  margin-top: 8px;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  column-gap: 0;
 }
 .presets button {
-  position: relative;
-  padding: 9px 0 7px;
-  gap: 6px;
-  font-weight: 600;
-  overflow: hidden;
-}
-.presets [aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 15px;
-  height: 15px;
-  background: var(--accent);
-  clip-path: polygon(0 0, 100% 0, 100% 100%);
-}
-.customPreset [aria-pressed="true"] {
-  border-color: var(--accent);
+  flex-direction: column;
+  justify-content: flex-start;
+  padding-bottom: 8px;
 }
 .personal {
-  margin-top: 14px;
+  margin-top: 24px;
 }
 .personal button,
 .savePreset button {
@@ -617,9 +578,10 @@ nav [aria-pressed="true"]:after {
 .customPreset button:first-child {
   min-width: 0;
   flex: 1;
-  border: 1px solid var(--line);
-  border-radius: 4px;
   padding: 9px;
+}
+.savePreset input {
+  border: 1px solid var(--line);
 }
 .customPreset span {
   overflow: hidden;
@@ -644,7 +606,7 @@ nav [aria-pressed="true"]:after {
 }
 .saved-scenes {
   flex-direction: column;
-  margin-top: 10px;
+  margin-top: 24px;
   font-size: 13px;
 }
 .saved-scenes + hr {
@@ -705,7 +667,6 @@ nav [aria-pressed="true"]:after {
   width: 28px;
   height: 28px;
   flex-shrink: 0;
-  border-radius: 5px;
   border: 1px solid var(--line);
 }
 .scene-item span,
@@ -736,44 +697,37 @@ nav [aria-pressed="true"]:after {
   color: var(--action);
 }
 hr {
-  margin: 21px 0;
+  margin: 24px 0;
   border: none;
   border-top: 1px solid var(--line);
 }
-.color-row {
-  gap: 6px;
+.hex {
+  display: flex;
+  align-items: center;
+  flex: none;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
-.color-row .favorite {
-  margin: 0;
-  width: 32px;
-  height: 34px;
-  color: var(--muted);
+.hex .favorite {
+  width: 24px;
+  height: 24px;
 }
-.favorite:hover,
-.favorite[aria-pressed="true"] {
+.hex .favorite:hover,
+.hex .favorite[aria-pressed="true"] {
   color: var(--action);
 }
-.hex {
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  display: flex;
-  align-items: stretch;
-  overflow: hidden;
+.hex svg {
+  width: 14px;
+  height: 14px;
 }
 .hex:focus-within {
   outline: 2px solid var(--action);
   outline-offset: 1px;
 }
 .pick {
-  width: 42px;
-  height: 32px;
   display: grid;
   place-items: center;
   margin: 0;
   position: relative;
-}
-.pick svg {
-  width: 16px;
 }
 .pick input {
   cursor: pointer;
@@ -784,56 +738,93 @@ hr {
   opacity: 0;
 }
 .hex input:not([type="color"]) {
-  width: 80px;
-  padding: 0 8px;
+  width: 72px;
+  padding: 0;
+  background: transparent;
+  text-align: center;
   font:
-    600 13px ui-monospace,
+    600 12px ui-monospace,
     monospace;
   border: none;
   outline: none;
 }
 .hex input:invalid {
-  color: var(--action);
+  text-decoration: underline wavy;
 }
 .colors,
 .favorites {
-  display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  margin: 14px 2px 22px;
+  margin: 12px 0 24px;
+}
+.colors:has(+ .favorites) {
+  margin-bottom: 0;
 }
 .favorites {
-  grid-template-columns: 18px repeat(10, minmax(0, 1fr));
-  align-items: center;
-  margin-bottom: 0;
+  margin-top: 16px;
+}
+.favorites span {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
+  margin-bottom: 6px;
 }
-.favorites > svg {
-  width: 14px;
+.favorite-swatch {
+  position: relative;
 }
-.colors button,
-.favorites button {
-  border-radius: 5px;
-  height: 30px;
+.remove-favorite {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 16px;
+  height: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  opacity: 0;
+  pointer-events: none;
+}
+.remove-favorite svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2.5;
+}
+@media (hover: hover) {
+  .favorite-swatch:hover .remove-favorite {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.favorite-swatch:has(:focus-visible) .remove-favorite {
+  opacity: 1;
+  pointer-events: auto;
+}
+.pick,
+.colors > button,
+.favorites button[aria-pressed] {
+  width: 24px;
+  height: 24px;
   box-shadow: inset 0 0 0 1px #80808050;
 }
-.favorites button {
-  height: 22px;
-}
-.colors svg,
-.favorites button svg {
+.colors > button svg,
+.favorites button[aria-pressed] svg,
+.surfaces svg {
   width: 15px;
   stroke-width: 3;
 }
-.colors button[aria-pressed="true"],
-.favorites button[aria-pressed="true"] {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
+.colors > button[aria-pressed="true"],
+.favorites button[aria-pressed="true"],
+.surfaces button[aria-pressed="true"] b {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
-.colors button:hover,
-.favorites button:hover {
-  outline: 1px solid var(--ink);
-  outline-offset: 2px;
+.colors > button[aria-pressed="false"]:hover,
+.favorites button[aria-pressed="false"]:hover,
+.surfaces button[aria-pressed="false"]:hover b {
+  outline: 1px solid var(--action);
+  outline-offset: 1px;
 }
 
 label {
@@ -852,7 +843,6 @@ input[type="range"] {
   background: linear-gradient(var(--accent), var(--accent)) no-repeat
     var(--track);
   height: 5px;
-  border-radius: 6px;
   width: 100%;
   margin: 11px 0 19px;
   touch-action: none;
@@ -884,7 +874,7 @@ input[type="range"].temperature {
   background-clip: content-box;
 }
 .light-control + .color-row {
-  margin-top: 9px;
+  margin-top: 24px;
 }
 .layer input {
   margin: 0 8px;
@@ -933,39 +923,16 @@ input[type="range"]::-moz-range-thumb {
 .switch[aria-checked="true"] i:before {
   transform: translateX(14px);
 }
-.backgrounds {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+.surfaces {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-.backgrounds .flat {
-  background-image:
-    linear-gradient(165deg, #fffa, transparent 70%),
-    linear-gradient(
-      105deg,
-      #f25c54,
-      #ffb438,
-      #88c857,
-      #38b9ba,
-      #577ce0,
-      #bc63c7
-    );
-}
-.backgrounds .flat svg {
-  width: 23px;
-  height: 23px;
-  padding: 4px;
-  border-radius: 50%;
-  background: white;
-  color: #212124;
-  stroke-width: 2.4;
-  box-shadow: 0 1px 3px #0003;
-}
-.backgrounds .mat {
+.surfaces .mat {
   background-image:
     linear-gradient(#ffffff55 1px, transparent 1px),
     linear-gradient(90deg, #ffffff55 1px, transparent 1px);
   background-size: 9px 9px;
 }
-.backgrounds .glass {
+.surfaces .glass {
   background-image: linear-gradient(
     125deg,
     #bbb7ae,
@@ -974,7 +941,7 @@ input[type="range"]::-moz-range-thumb {
     #c8c4bd
   );
 }
-.backgrounds .stone {
+.surfaces .stone {
   background-image:
     linear-gradient(
       155deg,
@@ -985,37 +952,23 @@ input[type="range"]::-moz-range-thumb {
     ),
     linear-gradient(30deg, #a09b98, #d7d2ce 67%, #aba49f);
 }
-.backgrounds .oak {
+.surfaces .oak {
   background-image: url("../assets/oak-veneer.jpg");
   background-size: 180px;
 }
-.backgrounds button {
-  grid-column: span 2;
-  padding: 5px 5px 7px;
-  font-weight: 600;
-}
-.backgrounds .surface-choice {
-  grid-column: span 3;
-  flex-direction: row;
+.surfaces button {
+  flex-direction: column;
   justify-content: flex-start;
-  text-align: left;
-  padding: 5px;
 }
-.backgrounds .surface-choice b {
-  width: 33%;
-  height: 32px;
-}
-.backgrounds b {
-  height: 33px;
+.surfaces b {
+  aspect-ratio: 4 / 3;
   width: 100%;
-  border-radius: 3px;
-  box-shadow: inset 0 0 0 1px #0001;
   display: grid;
   place-items: center;
-  color: var(--action);
+  box-shadow: inset 0 0 0 1px #80808050;
 }
 .settings p {
-  margin-top: 22px;
+  margin-top: 24px;
 }
 footer {
   display: flex;
@@ -1095,7 +1048,7 @@ footer svg {
     height: 49dvh;
   }
   nav {
-    padding: 0 18px;
+    padding: 0 16px;
   }
   nav button {
     height: 46px;
@@ -1107,7 +1060,7 @@ footer svg {
     width: 35px;
   }
   .settings {
-    padding: 14px 18px;
+    padding: 12px 16px;
   }
   .settings.filament {
     display: grid;
@@ -1126,29 +1079,17 @@ footer svg {
   aside:not(.expanded) .settings {
     overflow: hidden;
   }
-  aside:not(.expanded)
-    .settings
-    > *:not(.colors, .row:has(.hex), .backgrounds) {
+  aside:not(.expanded) .settings > *:not(.colors, .color-row, .surfaces) {
     display: none;
   }
-  aside:not(.expanded) .backgrounds {
-    grid-template-columns: repeat(10, minmax(76px, 1fr));
-    overflow-x: auto;
+  aside:not(.expanded) .settings:not(.filament) .colors {
     margin: 0;
   }
-  aside:not(.expanded) .backgrounds button {
-    grid-column: auto;
-    flex-direction: column;
-    text-align: center;
-  }
-  aside:not(.expanded) .backgrounds b {
-    width: 100%;
+  aside:not(.expanded) .surfaces b {
+    height: 24px;
   }
   aside:not(.expanded) .settings:not(.filament) > .color-row {
     display: none;
-  }
-  .colors {
-    margin-top: 12px;
   }
 }
 @media (max-height: 530px) {
@@ -1210,17 +1151,11 @@ footer svg {
   aside:not(.expanded) .settings {
     overflow: auto;
   }
-  aside:not(.expanded)
-    .settings
-    > *:not(.colors, .row:has(.hex), .backgrounds) {
+  aside:not(.expanded) .settings > *:not(.colors, .color-row, .surfaces) {
     display: flex;
   }
   aside:not(.expanded) .settings > .library {
     display: block;
-  }
-  .presets {
-    gap: 4px;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .presets button {
     font-size: 10px;
@@ -1228,27 +1163,8 @@ footer svg {
   aside:not(.expanded) .settings:not(.filament) > .color-row {
     display: flex;
   }
-  aside:not(.expanded) .backgrounds {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-  }
-  .color-row {
-    flex-wrap: wrap;
-  }
-  .color-row .hex {
-    margin-left: 0;
-  }
-  .settings .backgrounds button {
-    font-size: 10px;
-  }
-  .settings .backgrounds .surface-choice {
-    flex-direction: column;
-  }
-  .settings .backgrounds .surface-choice b {
-    width: 100%;
-  }
-  aside:not(.expanded) .settings > .favorites {
-    display: grid;
+  .surfaces {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .settings {
@@ -1261,9 +1177,6 @@ footer svg {
   nav button {
     font-size: 12px;
     height: 38px;
-  }
-  .colors {
-    grid-template-columns: repeat(6, 1fr);
   }
   .layer strong {
     display: none;
@@ -1286,6 +1199,12 @@ footer svg {
     bottom: 3px;
   }
 }
+@media (max-width: 365px) and (min-height: 531px) {
+  nav,
+  .settings {
+    padding-inline: 12px;
+  }
+}
 @media (max-width: 365px) {
   .outline,
   .primary {
@@ -1303,15 +1222,8 @@ footer svg {
 }
 .filament-slots button {
   gap: 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
   font-size: 12px;
   padding: 7px 9px;
-}
-.filament-slots button[aria-pressed="true"] {
-  border-color: var(--action);
-  color: var(--action);
-  background: var(--selected);
 }
 .filament-slots i {
   height: 15px;
@@ -1323,7 +1235,6 @@ footer svg {
   color: inherit;
   width: min(360px, 92vw);
   border: none;
-  border-radius: 5px;
   padding: 22px;
   box-shadow: var(--shadow);
 }
@@ -1345,7 +1256,6 @@ footer svg {
 .slice-dialog input[type="number"] {
   width: 126px;
   padding: 8px 10px;
-  border-radius: 4px;
   border: 1px solid var(--line);
   background: var(--panel);
 }
@@ -1377,7 +1287,6 @@ footer svg {
   max-height: 92dvh;
   padding: 0;
   border: 0;
-  border-radius: 5px;
   color: var(--ink);
   box-shadow: 0 20px 70px #14182033;
 }
@@ -1521,7 +1430,6 @@ a:focus-visible {
 }
 
 dialog,
-.hex input,
 .savePreset input {
   background-color: var(--panel);
 }
@@ -1541,7 +1449,6 @@ dialog,
   padding: 7px 10px;
   border: 1px solid var(--line);
   background: var(--panel);
-  border-radius: 4px;
 }
 .demo-picker {
   position: relative;
@@ -1705,5 +1612,4 @@ dialog,
 }
 .caption .demo-link:hover {
   background: #8884;
-  border-radius: 4px;
 }

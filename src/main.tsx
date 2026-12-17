@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type PointerEvent,
+  type ReactNode,
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -115,6 +116,17 @@ function first(example: Demo) {
   );
 }
 
+const backgroundOptions = backgrounds.map((background, index) => ({
+  ...background,
+  index,
+}));
+const backgroundColors = backgroundOptions.filter(
+  (option) => option.floor === "paper",
+);
+const surfaces = backgroundOptions.filter(
+  (option) => option.floor !== "paper" && option.floor !== "flat",
+);
+
 function demoBackground(example: Demo) {
   const floor = example.id === "twist-vase" ? "stone" : "mat";
   return backgrounds.findIndex((b) => b.floor === floor);
@@ -133,12 +145,18 @@ function contrast(color: string) {
 
 function ColorInput({
   label,
+  children,
+  groupLabel = label,
+  active = true,
   color,
   onChange,
   favorites,
   onFavorite,
 }: {
   label: string;
+  children: ReactNode;
+  groupLabel?: string;
+  active?: boolean;
   color: string;
   onChange: (value: string) => void;
   favorites: string[];
@@ -147,10 +165,12 @@ function ColorInput({
   const t = useTranslation();
   const hex = color.toUpperCase();
   const starred = favorites.includes(hex);
+  const star = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <div className="row color-row">
-        {label}
+      <div className="row color-row">{label}</div>
+      <div className="colors" role="group" aria-label={groupLabel}>
+        {children}
         <div className="hex">
           <label
             className="pick"
@@ -175,6 +195,8 @@ function ColorInput({
             title={t("Enter a 3 or 6 digit hex color")}
             onFocus={(e) => e.target.select()}
             onKeyDown={(e) => {
+              if (e.key === "Enter" && !active && e.currentTarget.value === hex)
+                onChange(hex);
               if (e.key === "Escape") e.currentTarget.value = hex;
               if (e.key === "Enter" || e.key === "Escape")
                 e.currentTarget.blur();
@@ -188,16 +210,17 @@ function ColorInput({
                 onChange("#" + next);
             }}
           />
+          <button
+            ref={star}
+            className="favorite"
+            aria-label={t("Favorite color")}
+            aria-pressed={starred}
+            title={starred ? t("Remove favorite") : t("Save favorite")}
+            onClick={() => onFavorite(hex)}
+          >
+            <Star fill={starred ? "currentColor" : "none"} />
+          </button>
         </div>
-        <button
-          className="favorite"
-          aria-label={t("Favorite color")}
-          aria-pressed={starred}
-          title={starred ? t("Remove favorite") : t("Save favorite")}
-          onClick={() => onFavorite(hex)}
-        >
-          <Star fill={starred ? "#ffb330" : "none"} />
-        </button>
       </div>
       {favorites.length > 0 && (
         <div
@@ -205,14 +228,27 @@ function ColorInput({
           role="group"
           aria-label={t("Favorite colors")}
         >
-          <Star />
+          <span>{t("Favorite colors")}</span>
           {favorites.map((c) => (
-            <Swatch
-              key={c}
-              color={c}
-              selected={c === hex}
-              onChange={onChange}
-            />
+            <div key={c} className="favorite-swatch">
+              <Swatch
+                color={c}
+                selected={active && c === hex}
+                onChange={onChange}
+              />
+              <button
+                type="button"
+                className="remove-favorite"
+                title={t("Remove favorite")}
+                aria-label={t("Remove favorite") + " " + c}
+                onClick={(event) => {
+                  onFavorite(c);
+                  if (event.detail === 0) star.current?.focus();
+                }}
+              >
+                <X />
+              </button>
+            </div>
           ))}
         </div>
       )}
@@ -222,18 +258,20 @@ function ColorInput({
 
 function Swatch({
   color,
+  name = color,
   selected,
   onChange,
 }: {
   color: string;
+  name?: string;
   selected: boolean;
   onChange: (color: string) => void;
 }) {
   return (
     <button
       type="button"
-      title={color}
-      aria-label={color}
+      title={name}
+      aria-label={name}
       style={{ backgroundColor: color, color: contrast(color) }}
       aria-pressed={selected}
       onClick={() => onChange(color)}
@@ -1329,14 +1367,6 @@ function App() {
   useLayoutEffect(() => {
     if (settings.current) settings.current.scrollTop = 0;
   }, [scene, open]);
-  const choices = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const list = choices.current;
-    if (!open && list && list.scrollWidth > list.clientWidth)
-      list
-        .querySelector("[aria-pressed=true]")
-        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [open, scene, state.bg]);
   const background = backgrounds[state.bg];
   const paperColor =
     background.floor === "paper" ? background.color : state.customColor;
@@ -2097,11 +2127,7 @@ function App() {
                 onChange={(color) => edit({ color })}
                 favorites={favorite}
                 onFavorite={toggleStar}
-              />
-              <div
-                className="colors"
-                role="group"
-                aria-label={t("Filament colors")}
+                groupLabel={t("Filament colors")}
               >
                 {swatches.map((c) => (
                   <Swatch
@@ -2111,7 +2137,7 @@ function App() {
                     onChange={(color) => edit({ color })}
                   />
                 ))}
-              </div>
+              </ColorInput>
               {(["rough", "clear"] as const).map((k) => (
                 <label key={k}>
                   <span className="row">
@@ -2199,38 +2225,48 @@ function App() {
               <ColorInput
                 label={t("Background color")}
                 color={paperColor}
+                active={
+                  background.floor === "paper" || background.floor === "flat"
+                }
                 onChange={setPaperColor}
                 favorites={favorite}
                 onFavorite={toggleStar}
-              />
-              <div className="backgrounds" ref={choices}>
-                {backgrounds.map(({ name, color, floor }, i) => {
-                  const paper = floor === "paper" || floor === "flat";
-                  const shade = color ?? state.customColor;
-                  return (
-                    <button
-                      key={name}
-                      title={t(name)}
-                      aria-pressed={state.bg === i}
-                      className={paper ? "paper-choice" : "surface-choice"}
-                      onClick={() => {
-                        change({ bg: i });
-                        if (!color) expand(true);
+              >
+                {backgroundColors.map(({ name, color, index: i }) => (
+                  <Swatch
+                    key={name}
+                    name={t(name)}
+                    color={color}
+                    selected={state.bg === i}
+                    onChange={() => change({ bg: i })}
+                  />
+                ))}
+              </ColorInput>
+              <div className="row">{t("Background material")}</div>
+              <div
+                className="surfaces"
+                role="group"
+                aria-label={t("Background material")}
+              >
+                {surfaces.map(({ name, color, floor, index: i }) => (
+                  <button
+                    key={name}
+                    title={t(name)}
+                    aria-pressed={state.bg === i}
+                    onClick={() => change({ bg: i })}
+                  >
+                    <b
+                      className={floor}
+                      style={{
+                        backgroundColor: color,
+                        color: contrast(color),
                       }}
                     >
-                      <b
-                        style={{
-                          backgroundColor: shade,
-                          color: contrast(shade),
-                        }}
-                        className={floor}
-                      >
-                        {state.bg === i ? <Check /> : !color && <Pipette />}
-                      </b>
-                      {t(name)}
-                    </button>
-                  );
-                })}
+                      {state.bg === i && <Check />}
+                    </b>
+                    {t(name)}
+                  </button>
+                ))}
               </div>
               <SavedScenes
                 capture={() => ({
