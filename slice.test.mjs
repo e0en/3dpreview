@@ -7,13 +7,20 @@ import { chromium } from "playwright-core";
 import init from "manifold-3d";
 import { lightGain, neutralLight, useDarkWatermark } from "./src/material.ts";
 import { memoryWarning } from "./src/memory.ts";
-import { checkFileSize, parse, read, stride } from "./src/path.ts";
+import {
+  checkFileSize,
+  parse,
+  read,
+  rotationBounds,
+  stride,
+} from "./src/path.ts";
 import { preview } from "vite";
 import {
   fps,
   framePose,
   videoSize,
   cameraFrame,
+  fitZoom,
   standardSizes,
   aspectLabel,
 } from "./src/turntable.ts";
@@ -121,6 +128,31 @@ test("watermark follows local brightness and stays white on transparent exports"
   assert.ok(dark(0, 255, 0, 255));
   assert.ok(!dark(35, 35, 35, 255));
   assert.ok(!dark(255, 255, 255, 0));
+});
+
+test("fit follows the rotating paths rather than empty bounding box corners", () => {
+  const model = parse(
+    strToU8(
+      "M83\nG0 X10 Y0 Z0.2\nG1 X20 Y10 E1\nG1 X10 Y20 E1\nG1 X0 Y10 E1\nG1 X10 Y0 E1\n",
+    ),
+  );
+  model.framing = rotationBounds(model);
+  assert.equal(model.framing.el, 38);
+  assert.ok(model.framing.width > 20 && model.framing.width < 21);
+  for (const [w, h] of [
+    [400, 700],
+    [900, 600],
+    [600, 320],
+    [640, 640],
+  ]) {
+    const zoom = fitZoom(model, w, h);
+    const frame = cameraFrame({ x: 0, y: 0, zoom }, w, h);
+    const fill = Math.max(
+      model.framing.width / (40 * frame.halfWidth),
+      model.framing.height / (40 * frame.halfHeight),
+    );
+    assert.ok(Math.abs(fill - (h < 450 ? 0.76 : 0.82)) < 1e-6);
+  }
 });
 
 test("standard video frames preserve pan and short-side zoom across aspect ratios", () => {

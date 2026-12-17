@@ -1,3 +1,4 @@
+import type { Model } from "./path";
 export const fps = 30;
 
 export function turnAngle(start: number, seconds: number, duration: number) {
@@ -66,4 +67,20 @@ export function cameraFrame(
     x: (x * Math.max(1, w / h)) / horizontal,
     y: (y * Math.max(1, h / w)) / vertical,
   };
+}
+
+export function fitZoom({ low, high, framing }: Model, w: number, h: number) {
+  if (!framing || !w || !h) return 1;
+  const span = Math.max(1, ...high.map((v, i) => v - low[i]));
+  const frame = cameraFrame({ x: 0, y: 0, zoom: 1 }, w, h);
+  const fill = h < 450 ? 0.76 : 0.82;
+  const zoom =
+    fill *
+    2 *
+    span *
+    Math.min(
+      frame.halfWidth / framing.width,
+      frame.halfHeight / framing.height,
+    );
+  return Math.min(15, Math.max(0.25, zoom));
 }

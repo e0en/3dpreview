@@ -51,6 +51,7 @@ import { ios, sharedLaunch, claimShare, type InstallPrompt } from "./pwa";
 import { TouchCamera } from "./touch";
 import {
   aspectLabel,
+  fitZoom,
   fps,
   turnAngle,
   videoSize,
@@ -706,10 +707,20 @@ function SliceDialog({
   );
 }
 
-function initialCamera(example?: Demo) {
-  return example?.id === "gridfinity"
-    ? { ...camera, el: 38, zoom: 0.86 }
-    : camera;
+function initialCamera(
+  model: Model | undefined,
+  canvas: HTMLCanvasElement | null,
+) {
+  if (!model || !canvas) return camera;
+  const { low, high } = model;
+  const width = high[0] - low[0],
+    depth = high[1] - low[1];
+  return {
+    ...camera,
+    az: depth > width * 1.5 ? -30 : camera.az,
+    el: model.framing?.el ?? camera.el,
+    zoom: fitZoom(model, canvas.clientWidth, canvas.clientHeight),
+  };
 }
 
 function download(blob: Blob, name: string) {
@@ -789,7 +800,9 @@ function App() {
     hidden: 0,
     banana: false,
   }));
-  const home = initialCamera(file ? undefined : demo);
+  function home(banana = state.banana) {
+    return banana ? camera : initialCamera(model, canvas.current);
+  }
   const [slot, select] = useState(0),
     [scene, showScene] = useState(false),
     [open, expand] = useState(false),
@@ -1127,9 +1140,10 @@ function App() {
       }
     }
     setPlate(path ?? "");
+    const cam = initialCamera(m, canvas.current);
     set((s) => ({
       ...s,
-      cam: initialCamera(source ? undefined : example),
+      cam,
       bg: source ? s.bg : demoBackground(example),
       hidden: 0,
       banana: false,
@@ -1218,7 +1232,7 @@ function App() {
         return;
       if (e.key === "0") {
         spin(false);
-        change({ cam: home });
+        change({ cam: home() });
       }
       if (e.key === "+" || e.key === "=") zoom(1.2);
       if (e.key === "-") zoom(1 / 1.2);
@@ -1835,7 +1849,7 @@ function App() {
             title={t("Fit view (0)")}
             onClick={() => {
               spin(false);
-              change({ cam: home });
+              change({ cam: home() });
             }}
           >
             <House />
@@ -2299,7 +2313,9 @@ function App() {
                 className="row switch"
                 role="switch"
                 aria-checked={state.banana}
-                onClick={() => change({ banana: !state.banana, cam: home })}
+                onClick={() =>
+                  change({ banana: !state.banana, cam: home(!state.banana) })
+                }
               >
                 {t("Banana for scale")}
                 <i />

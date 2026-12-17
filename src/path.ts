@@ -31,6 +31,7 @@ export const chunkSize = 65536;
 export type Model = {
   chunks: Float32Array[];
   layers: number[];
+  framing?: { el: number; width: number; height: number };
   low: number[];
   high: number[];
   tools: number[];
@@ -589,4 +590,38 @@ export function parse(
 function dimension(s: string, fallback: number) {
   const n = parseFloat(s.split(":")[1]);
   return n > 0 && n <= 20 ? n : fallback;
+}
+export function rotationBounds(
+  { low, high, chunks }: Model,
+  lookInside = false,
+) {
+  const [cx, cy, cz] = low.map((v, i) => (high[i] + v) / 2);
+  const flat =
+    high[2] - low[2] < 0.35 * Math.max(high[0] - low[0], high[1] - low[1]);
+  const el = flat || lookInside ? 38 : 22;
+  const angle = (el * Math.PI) / 180;
+  const sin = Math.sin(angle),
+    cos = Math.cos(angle);
+  // Each endpoint sweeps a circle. Include the bead width and both layer faces.
+  let width = 0,
+    height = 0;
+  for (const chunk of chunks) {
+    for (let i = 0; i < chunk.length; i += stride) {
+      for (let end = 0; end < 2; end++) {
+        const p = i + 3 * end,
+          section = i + (end ? 13 : 6);
+        const x = chunk[p] - cx,
+          y = chunk[p + 1] - cy,
+          z = chunk[p + 2] - cz;
+        const radius = Math.sqrt(x * x + y * y) + chunk[section] / 2;
+        const vertical = Math.max(
+          Math.abs(z),
+          Math.abs(z - chunk[section + 1]),
+        );
+        width = Math.max(width, 2 * radius);
+        height = Math.max(height, 2 * (vertical * cos + radius * sin));
+      }
+    }
+  }
+  return { el, width, height };
 }
