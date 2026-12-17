@@ -7,7 +7,12 @@ export type Station = {
   s: number;
 };
 
-// Round off a closed join with a small bead centred on the meeting point.
+function footprint(distance: number, radius: number) {
+  const t = Math.min(1, Math.abs(distance) / radius);
+  return (1 - t) ** 2 * (1 + 2 * t);
+}
+
+// The stop leaves a raised shoulder and the restart draws up the lower flank.
 // Sample by arc length so splitting a move doesn't change the profile.
 export function prepareSeam(points: Station[]): Station[] | undefined {
   const a = points[0],
@@ -28,18 +33,32 @@ export function prepareSeam(points: Station[]): Station[] | undefined {
     )
       return;
   }
-  const radius = 0.8 * width;
-  const cuts = [radius / 2, radius, b.s - radius, b.s - radius / 2];
+  // Sample the two lobes in bead widths, including their outer limits.
+  const cuts = [
+    0.22 * width,
+    0.56 * width,
+    b.s - 0.98 * width,
+    b.s - 0.28 * width,
+  ];
   const result: Station[] = [];
   function append(p: Station) {
-    const t = Math.min(1, Math.min(p.s, b.s - p.s) / radius);
-    const gain = (1 - t) ** 2 * (1 + 2 * t);
-    const lift = p.h * 0.0865 * gain;
-    result.push(
-      gain
-        ? { ...p, z: p.z + lift, h: p.h + lift, w: p.w * (1 + 0.09 * gain) }
-        : p,
-    );
+    if (p.s >= cuts[1] && p.s <= cuts[2]) {
+      result.push(p);
+      return;
+    }
+    // Measure from the restart, counting the unextruded gap on the stop side.
+    const arc = p.s < b.s / 2 ? p.s : p.s - b.s - gap;
+    const ridge = 0.16 * footprint(arc + gap + 0.28 * width, 0.7 * width);
+    const recess =
+      (0.13 + (0.5 * gap) / width) *
+      footprint(arc - 0.12 * width, 0.44 * width);
+    const lift = p.h * 0.55 * ridge;
+    result.push({
+      ...p,
+      z: p.z + lift,
+      h: p.h + lift - p.h * 0.48 * recess,
+      w: p.w * (1 + ridge - recess),
+    });
   }
   append(a);
   let k = 0;

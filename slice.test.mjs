@@ -1262,6 +1262,9 @@ test("a rounded perimeter shares every ring, including the closing seam", () => 
       closed: true,
     },
   ]);
+  // The last move swells before the join. The first narrows and lifts underneath.
+  assert.ok(data.at(-stride + 6) > 0.45 && data.at(-stride + 2) > 0.2);
+  assert.ok(data[13] < 0.45 && data[5] - data[14] > 0);
   let rounded = false;
   for (let i = 0; i < data.length; i += stride) {
     const j = (i + stride) % data.length;
