@@ -1256,6 +1256,38 @@ f 4 1 5 8`);
       infillDensity: 15,
     });
     await t.test(
+      "STL base repair requires a complete footprint and intact sides",
+      async () => {
+        // A collapsed triangle and a narrow overlapping sliver on the floor.
+        const extra = Buffer.alloc(100);
+        const floor = [-10, 10, -10, 10, -10, -10, -10, -10, -10];
+        for (const [face, x] of [10, 9.98].entries()) {
+          floor[6] = x;
+          floor.forEach((value, i) =>
+            extra.writeFloatLE(value, 50 * face + 12 + i * 4),
+          );
+        }
+        const damaged = Buffer.concat([bytes, extra]);
+        damaged.writeUInt32LE(14, 80);
+        const repaired = await read("base.stl", damaged);
+        assert.equal(repaired.repair, "base");
+        assert.equal(repaired.layers, cube.layers);
+        assert.deepEqual(repaired.low, cube.low);
+        assert.deepEqual(repaired.high, cube.high);
+        assert.ok(repaired.finite);
+
+        for (const face of [0, 8]) {
+          const offset = 84 + 50 * face;
+          const open = Buffer.concat([
+            damaged.subarray(0, offset),
+            damaged.subarray(offset + 50),
+          ]);
+          open.writeUInt32LE(13, 80);
+          assert.match((await read("open.stl", open)).error, /mesh/);
+        }
+      },
+    );
+    await t.test(
       "STL winding repair preserves closed shells and rejects holes",
       async () => {
         const reversed = Buffer.from(bytes);

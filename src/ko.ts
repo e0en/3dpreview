@@ -134,6 +134,7 @@ const labels: Record<string, string> = {
     "CreativeTools의 Daniel Norée가 제작했습니다(CC0). PrusaSlicer로 직접 슬라이싱했습니다.",
   "Modeled by the project author using Zack Freedman’s Gridfinity system.":
     "Zack Freedman의 Gridfinity 시스템을 바탕으로 앱 개발자가 모델링했습니다.",
+  "Rebuilt the flat base": "평평한 바닥면을 다시 만들었습니다",
   "Auto-fixed face orientation": "뒤집힌 면을 자동으로 수정했습니다",
   "Temporarily capped open rims for slicing":
     "슬라이싱을 위해 열린 단면을 임시로 막았습니다",

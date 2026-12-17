@@ -1793,9 +1793,11 @@ function App() {
               <strong>
                 {model.repair === "winding"
                   ? t("Auto-fixed face orientation")
-                  : model.repair === "vase"
-                    ? t("Temporarily capped open rims for slicing")
-                    : t("Auto-closed a small mesh gap")}
+                  : model.repair === "base"
+                    ? t("Rebuilt the flat base")
+                    : model.repair === "vase"
+                      ? t("Temporarily capped open rims for slicing")
+                      : t("Auto-closed a small mesh gap")}
               </strong>
               <br />
               {t("Preview only. Original file unchanged.")}

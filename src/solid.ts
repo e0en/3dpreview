@@ -51,14 +51,47 @@ function patchSliver(
   return patched;
 }
 
-// An open vase shell needs temporary planar caps for Manifold.slice().
+// Some STLs have a tangled flat base with collapsed triangles. Remove
+// only faces within the minimum layer height and retain their projected area.
+function stripDamagedBase(positions: Float32Array, vertex: Uint32Array) {
+  let bottom = Infinity;
+  for (let i = 2; i < positions.length; i += 3)
+    bottom = Math.min(bottom, positions[i]);
+  const limit = bottom + 0.05;
+  let collapsed = false,
+    area = 0,
+    length = 0;
+  for (let i = 0; i < vertex.length; i += 3) {
+    const a = vertex[i] * 3,
+      b = vertex[i + 1] * 3,
+      c = vertex[i + 2] * 3;
+    if (
+      Math.max(positions[a + 2], positions[b + 2], positions[c + 2]) > limit
+    ) {
+      vertex[length++] = vertex[i];
+      vertex[length++] = vertex[i + 1];
+      vertex[length++] = vertex[i + 2];
+      continue;
+    }
+    collapsed ||= a === b || b === c || c === a;
+    area +=
+      ((positions[c] - positions[a]) * (positions[b + 1] - positions[a + 1]) -
+        (positions[b] - positions[a]) * (positions[c + 1] - positions[a + 1])) /
+      2;
+  }
+  if (!collapsed || !length || area <= 0) throw Error(invalid);
+  return { vertex: vertex.subarray(0, length), bottom, limit, area };
+}
+
+// Open vase shells and damaged bases both need planar caps for slicing.
 // Only accept a complete rim at each open end, never a tear in the side.
-function capVase(
+function capRims(
   api: ManifoldToplevel,
   positions: Float32Array,
   vertex: Uint32Array,
   neighbours: Int32Array,
   spiralVase: boolean,
+  base?: ReturnType<typeof stripDamagedBase>,
 ) {
   let bottom = Infinity,
     top = -Infinity;
@@ -71,6 +104,14 @@ function capVase(
     if (neighbours[i]) continue;
     const a = vertex[i],
       b = vertex[i % 3 === 2 ? i - 2 : i + 1];
+    if (base) {
+      if (
+        positions[3 * a + 2] > base.limit ||
+        positions[3 * b + 2] > base.limit
+      )
+        throw Error(invalid);
+      positions[3 * a + 2] = positions[3 * b + 2] = base.bottom;
+    }
     const z = positions[3 * a + 2];
     if ((z !== bottom && z !== top) || positions[3 * b + 2] !== z)
       throw Error(invalid);
@@ -107,7 +148,7 @@ function capVase(
       id = next;
     } while (id !== start);
     if (rim.size || ids.length < 3) throw Error(invalid);
-    if (!spiralVase)
+    if (!base && !spiralVase)
       throw Error(
         "Open-ended mesh. Enable Spiral vase in Slice settings to preview it.",
       );
@@ -116,6 +157,14 @@ function capVase(
       positions[i * 3],
       positions[i * 3 + 1],
     ]);
+    if (base) {
+      // A partial floor or missing region must not become a new solid base.
+      const area = loop.reduce((sum, [x, y], i) => {
+        const [u, v] = loop[(i + 1) % loop.length];
+        return sum + (x * v - y * u) / 2;
+      }, 0);
+      if (Math.abs(area - base.area) > area * 0.01) throw Error(invalid);
+    }
     const triangles = api.triangulate([loop]);
     if (triangles.length !== ids.length - 2) throw Error(invalid);
     for (const [a, b, c] of triangles) {
@@ -132,16 +181,26 @@ function capVase(
 }
 
 // Match shared edges after welding coincident vertices.
-function repairMesh(api: ManifoldToplevel, mesh: Mesh, spiralVase: boolean) {
+function repairMesh(
+  api: ManifoldToplevel,
+  mesh: Mesh,
+  spiralVase: boolean,
+  stl: boolean,
+): { mesh: Mesh; repair: "base" | "vase" } | undefined {
   const { triVerts, mergeFromVert, mergeToVert } = mesh;
-  const count = triVerts.length;
   const welded = Uint32Array.from(
     { length: mesh.vertProperties.length / 3 },
     (_, i) => i,
   );
   for (let i = 0; i < mergeFromVert.length; i++)
     welded[mergeFromVert[i]] = mergeToVert[i];
-  const vertex = triVerts.map((i) => welded[i]);
+  const indices = triVerts.map((i) => welded[i]);
+  const base =
+    stl && indices.some((a, i) => a === indices[i % 3 === 2 ? i - 2 : i + 1])
+      ? stripDamagedBase(mesh.vertProperties, indices)
+      : undefined;
+  const vertex = base?.vertex ?? indices;
+  const count = vertex.length;
   const vertexCount = welded.length;
 
   // Each edge must have exactly two faces. A negative neighbour means
@@ -165,7 +224,18 @@ function repairMesh(api: ManifoldToplevel, mesh: Mesh, spiralVase: boolean) {
     }
   }
   if (neighbours.includes(0))
-    return capVase(api, mesh.vertProperties, vertex, neighbours, spiralVase);
+    return {
+      mesh: capRims(
+        api,
+        mesh.vertProperties,
+        vertex,
+        neighbours,
+        spiralVase,
+        base,
+      ),
+      repair: base ? "base" : "vase",
+    };
+  if (base) throw Error(invalid);
 
   // Keep the majority orientation of each shell, including inner cavities.
   const direction = new Int8Array(count / 3);
@@ -238,8 +308,9 @@ function mesh(
       error instanceof api.ManifoldError &&
       error.code === "NotManifold"
     ) {
-      const capped = repairMesh(api, merged, spiralVase);
-      if (capped) return { body: new api.Manifold(capped), repair: "vase" };
+      const capped = repairMesh(api, merged, spiralVase, !faces);
+      if (capped)
+        return { body: new api.Manifold(capped.mesh), repair: capped.repair };
       return { body: new api.Manifold(merged), repair: "winding" };
     }
     const patched =
