@@ -11,8 +11,9 @@ Preview FDM prints layer by layer in a WebGPU browser. Your files stay on your d
 - Slice STL, OBJ, STEP, and 3MF models.
 - Inspect G-code and BGCode layer by layer, including multicolor prints.
 - Preview spiral vase mode and import OBJ colors from MTL files.
-- Adjust filament colors, finishes, and lighting.
-- Export watermarked PNGs, turntable videos, and timelapses.
+- Adjust filament colors and finishes. Tune color temperature and intensity for each of three lighting presets.
+- Export watermarked PNGs with the scene or a transparent background.
+- Record watermarked turntable videos and timelapses.
 - Switch between English and Korean.
 - Install as a progressive web app (PWA).
 

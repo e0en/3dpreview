@@ -17,6 +17,7 @@ import {
   Copy,
   Box,
   Pipette,
+  SquareDashed,
   Info,
   Settings,
   ExternalLink,
@@ -72,6 +73,7 @@ import {
   swatches,
   backgrounds,
   benchyMaterials,
+  neutralLight,
   rgb,
   material,
   camera,
@@ -690,6 +692,7 @@ function App() {
   const [sharing, setSharing] = useState(false);
   const png = exportType === "png";
   const [videoResolution, setVideoResolution] = useState("1280");
+  const [transparent, setTransparent] = useState(false);
   const [pngResolution, setPngResolution] = useState("native");
   const resolution = png ? pngResolution : videoResolution;
   const setResolution = png ? setPngResolution : setVideoResolution;
@@ -736,6 +739,7 @@ function App() {
     materials: [first(demo)],
     bg: demoBackground(demo),
     light: 0,
+    ...neutralLight,
     customColor: "#BAD4EF",
     hidden: 0,
     banana: false,
@@ -1190,7 +1194,10 @@ function App() {
     setExportError("");
     try {
       if (png) {
-        const surface = standard && r.exportTarget(standard);
+        const surface =
+          standard || transparent
+            ? r.exportTarget(standard, transparent)
+            : undefined;
         exportContext = surface?.context;
         const image = r.draw(state, false, surface ?? true);
         if (!image) throw Error("No preview");
@@ -1262,13 +1269,14 @@ function App() {
   }
   const settings = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!scene && settings.current) settings.current.scrollTop = 0;
+    if (settings.current) settings.current.scrollTop = 0;
   }, [scene, open]);
   const choices = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open && scene)
-      choices.current
-        ?.querySelector("[aria-pressed=true]")
+    const list = choices.current;
+    if (!open && list && list.scrollWidth > list.clientWidth)
+      list
+        .querySelector("[aria-pressed=true]")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [open, scene, state.bg]);
   const background = backgrounds[state.bg];
@@ -1475,6 +1483,17 @@ function App() {
               </optgroup>
             </select>
           </label>
+          {png && (
+            <button
+              className="row switch"
+              role="switch"
+              aria-checked={transparent}
+              disabled={fraction !== null}
+              onClick={() => setTransparent(!transparent)}
+            >
+              <SquareDashed /> {t("Transparent background")} <i />
+            </button>
+          )}
           {standard && (
             <p>
               {t(
@@ -2059,7 +2078,12 @@ function App() {
             </>
           ) : (
             <>
-              <div className="row">{t("Lighting")}</div>
+              <div className="row">
+                {t("Lighting")}
+                <button className="reset" onClick={() => change(neutralLight)}>
+                  <RotateCcw /> {t("Reset")}
+                </button>
+              </div>
               <div className="lights" role="group" aria-label={t("Lighting")}>
                 {lights.map(({ name }, i) => (
                   <button
@@ -2072,6 +2096,38 @@ function App() {
                   </button>
                 ))}
               </div>
+              <label className="light-control">
+                <span>{t("Temp.")}</span>
+                <input
+                  className="temperature"
+                  type="range"
+                  min={2500}
+                  max={10500}
+                  step={100}
+                  aria-label={t("Color temperature")}
+                  aria-valuetext={state.temperature + " K"}
+                  value={state.temperature}
+                  onChange={(e) =>
+                    change({ temperature: e.target.valueAsNumber })
+                  }
+                />
+                <output>{state.temperature} K</output>
+              </label>
+              <label className="light-control">
+                <span>{t("Intensity")}</span>
+                <input
+                  type="range"
+                  max={200}
+                  aria-label={t("Light intensity")}
+                  aria-valuetext={state.intensity + "%"}
+                  value={state.intensity}
+                  style={{ backgroundSize: state.intensity / 2 + "% 100%" }}
+                  onChange={(e) =>
+                    change({ intensity: e.target.valueAsNumber })
+                  }
+                />
+                <output>{state.intensity}%</output>
+              </label>
               <ColorInput
                 label={t("Background color")}
                 color={paperColor}

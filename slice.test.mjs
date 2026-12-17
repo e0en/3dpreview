@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { zipSync, strToU8 } from "fflate";
 import { chromium } from "playwright-core";
 import init from "manifold-3d";
+import { lightGain, neutralLight } from "./src/material.ts";
 import { memoryWarning } from "./src/memory.ts";
 import { checkFileSize, parse, read, stride } from "./src/path.ts";
 import { preview } from "vite";
@@ -16,6 +17,17 @@ import {
   standardSizes,
   aspectLabel,
 } from "./src/turntable.ts";
+
+test("lighting gains preserve neutral colors and scale linear light", () => {
+  assert.deepEqual(lightGain(neutralLight), [1, 1, 1]);
+  for (const temperature of [2500, 4200, 6500, 8300, 10500]) {
+    const gain = (intensity) => lightGain({ temperature, intensity });
+    const [red, green, blue] = gain(100);
+    assert.deepEqual(gain(0), [0, 0, 0]);
+    assert.deepEqual(gain(200), [red * 2, green * 2, blue * 2]);
+    assert.equal(Math.sign(red - blue), Math.sign(6500 - temperature));
+  }
+});
 
 test("each turntable frame advances one step across the loop boundary", () => {
   for (const seconds of [4, 8, 12, 20]) {
@@ -556,12 +568,22 @@ test(
         await view.goto(server.resolvedUrls.local[0]);
         await view.getByText("Get started").click();
         await view.getByRole("button", { name: "Scene", exact: true }).click();
+        const temperature = view.getByRole("slider", {
+          name: "Color temperature",
+        });
+        const intensity = view.getByRole("slider", { name: "Light intensity" });
+        assert.equal(await temperature.inputValue(), "6500");
+        assert.equal(await intensity.inputValue(), "100");
+        await temperature.press("ArrowLeft");
+        await intensity.press("ArrowRight");
         const lights = view.getByRole("group", { name: "Lighting" });
         const selected = lights.locator('[aria-pressed="true"]');
         assert.equal(await selected.innerText(), "Studio");
         for (const name of ["Softbox", "Side light", "Studio"]) {
           await lights.getByRole("button", { name }).click();
           assert.equal(await selected.innerText(), name);
+          assert.equal(await temperature.inputValue(), "6400");
+          assert.equal(await intensity.inputValue(), "101");
           assert.equal(
             await view
               .locator('.backgrounds [aria-pressed="true"]')
@@ -569,6 +591,11 @@ test(
             "Cutting mat",
           );
         }
+        await lights.getByRole("button", { name: "Softbox" }).click();
+        await view.getByRole("button", { name: "Reset", exact: true }).click();
+        assert.equal(await selected.innerText(), "Softbox");
+        assert.equal(await temperature.inputValue(), "6500");
+        assert.equal(await intensity.inputValue(), "100");
         await view.close();
       },
     );

@@ -133,7 +133,33 @@ export function rgb(hex: string) {
   return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
 }
 export const camera = { az: -60, el: 22, zoom: 1, x: 0, y: 0 };
-export type View = {
+export const neutralLight = { temperature: 6500, intensity: 100 };
+
+// Approximate blackbody colors in linear sRGB, sampled every 1000 K
+// from 2500 K and balanced to leave the original studio probes at 6500 K.
+const whitePoints = [
+  [1.978, 0.784, 0.136],
+  [1.5, 0.907, 0.391],
+  [1.247, 0.961, 0.631],
+  [1.096, 0.987, 0.834],
+  [1, 1, 1],
+  [0.934, 1.006, 1.136],
+  [0.887, 1.009, 1.249],
+  [0.851, 1.011, 1.342],
+  [0.824, 1.011, 1.419],
+];
+
+export function lightGain({ temperature, intensity }: typeof neutralLight) {
+  const position = (temperature - 2500) / 1000;
+  const i = Math.min(Math.floor(position), whitePoints.length - 2);
+  return whitePoints[i].map(
+    (value, channel) =>
+      (value + (whitePoints[i + 1][channel] - value) * (position - i)) *
+      (intensity / 100),
+  );
+}
+
+export type View = typeof neutralLight & {
   cam: typeof camera;
   layer: number;
   materials: Material[];

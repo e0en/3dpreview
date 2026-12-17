@@ -396,14 +396,23 @@ nav [aria-pressed="true"]:after {
 }
 .lights {
   grid-template-columns: repeat(3, 1fr);
-  margin-bottom: 18px;
+  margin: 7px 0 5px;
+  container-type: inline-size;
 }
 .lights button {
-  flex: 1;
+  flex-direction: row;
+  gap: 5px;
+  padding: 0;
+  min-height: 36px;
+}
+@container (width < 260px) {
+  .lights i {
+    display: none;
+  }
 }
 .lights i {
-  width: 28px;
-  height: 28px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: radial-gradient(
     circle at 32% 22%,
@@ -724,6 +733,35 @@ input[type="range"] {
   width: 100%;
   margin: 11px 0 19px;
   touch-action: none;
+}
+input[type="range"].temperature {
+  background: linear-gradient(90deg, #f5a24f, #fff4df 50%, #78b5fa);
+}
+.light-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+.light-control span {
+  flex: 0 0 52px;
+}
+.light-control output {
+  flex: 0 0 54px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.light-control input[type="range"] {
+  min-width: 0;
+  margin: 0;
+  height: 33px;
+  border-block: 14px solid transparent;
+  background-clip: content-box;
+}
+.light-control + .color-row {
+  margin-top: 9px;
 }
 .layer input {
   margin: 0 8px;

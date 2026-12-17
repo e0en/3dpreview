@@ -498,7 +498,8 @@ override useCarbon:bool = true;
   }
   diffuse+=vec3f(.8*(1.-floorInfluence)*max(-shell.z,0.)*facing);
   if(fruit){
-    return vec4f(peelColor(f.road)*diffuse+.045*sky(reflect(-s.eye.xyz,n),.48),1.);
+    let peel=peelColor(f.road)*diffuse+.045*sky(reflect(-s.eye.xyz,n),.48);
+    return vec4f(peel*s.light.yzw,1.);
   }
   var pigment=linear(m.tint.rgb);
   diffuse+=covered*pigment*.5*vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
@@ -523,7 +524,7 @@ override useCarbon:bool = true;
   }
   col=mix(col,reflected,reflectance);
   if(useGlitter && (bits&1u)!=0u){col=shadeParticles(col,f,local,diffuse,true);}
-  return vec4f(col,1.);
+  return vec4f(col*s.light.yzw,1.);
 }
 @vertex fn screen(@builtin(vertex_index) i:u32)->@builtin(position) vec4f {
   return vec4f(f32((i<<1u)&2u)*2.-1.,f32(i&2u)*2.-1.,.999,1.);
@@ -606,8 +607,9 @@ fn tabletop(plane:vec3f,q:vec3f,uv:vec2f,base:vec3f)->vec3f {
   let base=linear(s.background.rgb);
   let kind=s.background.w;
   if(kind>=2.){
-    if(s.eye.z<=-.10){return vec4f(base,1.);}
-    return vec4f(mix(base,tabletop(plane,q,uv,base),smoothstep(-.10,0.,s.eye.z)),1.);
+    if(s.eye.z<=-.10){return vec4f(base*s.light.yzw,1.);}
+    let table=mix(base,tabletop(plane,q,uv,base),smoothstep(-.10,0.,s.eye.z));
+    return vec4f(table*s.light.yzw,1.);
   }
   var color=base;
   if(s.eye.z>0.){
@@ -727,7 +729,8 @@ fn reflection(uv:vec2f,base:vec3f,glass:bool)->vec3f {
     }
   }
   let weight=select(.18+.29*fresnel,.23+.49*fresnel,glass);
-  return base*(1.-weight*reflected.a)+weight*reflected.rgb;
+  let gain=select(s.light.yzw,vec3f(1),glass);
+  return base*(1.-weight*reflected.a)+weight*reflected.rgb*gain;
 }
 // Resolve coverage in linear HDR before tone mapping.
 // A fully uncovered swatch keeps its chosen display colour.
@@ -736,4 +739,12 @@ fn reflection(uv:vec2f,base:vec3f,glass:bool)->vec3f {
   let sampleColor=textureLoad(hdr,vec2i(pos.xy),0);
   let rgb=max(sampleColor.rgb,vec3f(0));
   return vec4f(select(displayColor(rgb),srgb(rgb),sampleColor.a==0.),1.);
+}
+
+// Without the floor, resolved alpha is the fraction of covered MSAA samples.
+// Tone map the strand color before premultiplying for the canvas.
+@fragment fn cutout(@builtin(position) pos:vec4f)->@location(0) vec4f {
+  let c=textureLoad(hdr,vec2i(pos.xy),0);
+  if(c.a==0.){return vec4f(0);}
+  return vec4f(displayColor(max(c.rgb/c.a,vec3f(0)))*c.a,c.a);
 }

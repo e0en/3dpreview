@@ -10,7 +10,13 @@ import lights from "./studio.json";
 
 import scene from "./scene.wgsl?raw";
 import shader from "./print.wgsl?raw";
-import { backgrounds, rgb, shaderFeatures, type View } from "./material";
+import {
+  backgrounds,
+  lightGain,
+  rgb,
+  shaderFeatures,
+  type View,
+} from "./material";
 import { stride, type Model } from "./path";
 
 // Seven camera and framing vectors, five studio directions and two inclusion profiles.
@@ -380,12 +386,20 @@ export async function renderer(
     },
     multisample: { count: 4 },
   });
-  const display = device.createRenderPipeline({
-    layout: "auto",
-    vertex: { module, entryPoint: "screen" },
-    primitive,
-    fragment: { module, entryPoint: "display", targets: [{ format }] },
+  const displayLayout = device.createBindGroupLayout({
+    entries: [{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }],
   });
+  const displayPipeline = (entryPoint: string) =>
+    device.createRenderPipeline({
+      layout: device.createPipelineLayout({
+        bindGroupLayouts: [displayLayout],
+      }),
+      vertex: { module, entryPoint: "screen" },
+      primitive,
+      fragment: { module, entryPoint, targets: [{ format }] },
+    });
+  const display = displayPipeline("display");
+  let cutout: GPURenderPipeline | undefined;
   let hdr: GPUTexture, displayGroup: GPUBindGroup;
   const floorLight = device.createRenderPipeline({
     layout: pipelineLayout,
@@ -483,12 +497,25 @@ export async function renderer(
   let quality = new MotionQuality(),
     busy = false,
     lastView: View | undefined;
-  function exportTarget(size: { width: number; height: number }) {
-    const surface = Object.assign(document.createElement("canvas"), size);
+  function exportTarget(
+    size: { width: number; height: number } | undefined,
+    transparent = false,
+  ) {
+    const { width, height } = size ?? canvas;
+    const surface = Object.assign(document.createElement("canvas"), {
+      width,
+      height,
+    });
     const context = surface.getContext("webgpu");
     if (!context) throw Error("Canvas unavailable.");
-    context.configure({ device, format, alphaMode: "opaque" });
+    context.configure({
+      device,
+      format,
+      alphaMode: transparent ? "premultiplied" : "opaque",
+    });
     return {
+      transparent,
+      size,
       surface,
       context,
       clientWidth: canvas.clientWidth,
@@ -506,6 +533,7 @@ export async function renderer(
   ) {
     if (!model || (moving && busy)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
+    const transparent = offscreen?.transparent;
     const { clientWidth: w, clientHeight: h } = offscreen ?? canvas;
     if (!w || !h) return;
     const start = performance.now();
@@ -553,7 +581,7 @@ export async function renderer(
           GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
       displayGroup = device.createBindGroup({
-        layout: display.getBindGroupLayout(0),
+        layout: displayLayout,
         entries: [{ binding: 1, resource: hdr.createView() }],
       });
       cameraDepth = device.createTexture({
@@ -583,7 +611,9 @@ export async function renderer(
     const surface = backgrounds[v.bg].floor;
     const glass = surface === "glass";
     const reflect =
-      v.cam.el > 0 && (glass || surface === "paper" || surface === "flat");
+      !transparent &&
+      v.cam.el > 0 &&
+      (glass || surface === "paper" || surface === "flat");
     const divisor = Math.max(
       glass ? 4 : 8,
       Math.max(width, height) / (glass ? 480 : 240),
@@ -626,13 +656,13 @@ export async function renderer(
       v.cam,
       w,
       h,
-      offscreen?.surface.width,
-      offscreen?.surface.height,
+      offscreen?.size?.width,
+      offscreen?.size?.height,
     );
     const sides = 8;
     const u = new Float32Array(uniformFloats);
     u.set(placement, uniformFloats - 8);
-    u[uniformFloats - 4] = softness;
+    u.set([softness, ...lightGain(v)], uniformFloats - 4);
     u.set([
       -sa,
       ca,
@@ -651,7 +681,7 @@ export async function renderer(
       x,
       y,
       v.hidden,
-      offscreen ? 1 : Math.max(1, scale / devicePixelRatio),
+      offscreen?.size ? 1 : Math.max(1, scale / devicePixelRatio),
       ...rgb(backgrounds[v.bg].color ?? v.customColor),
       { flat: 0, paper: 1, mat: 2, oak: 3, glass: 4, stone: 5 }[surface],
       width,
@@ -813,13 +843,17 @@ export async function renderer(
       pass.setIndexBuffer(peelIndices, "uint16");
       pass.drawIndexed(banana.indices.length);
     }
-    pass.setPipeline(floor);
-    pass.draw(3);
+    if (!transparent) {
+      pass.setPipeline(floor);
+      pass.draw(3);
+    }
     pass.end();
     const output = cmd.beginRenderPass({
       colorAttachments: [{ view: target, loadOp: "clear", storeOp: "store" }],
     });
-    output.setPipeline(display);
+    output.setPipeline(
+      transparent ? (cutout ??= displayPipeline("cutout")) : display,
+    );
     output.setBindGroup(0, displayGroup);
     output.draw(3);
     output.end();
