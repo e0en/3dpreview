@@ -12,10 +12,11 @@ import {
   prusaSettings,
   spectrumSettings,
 } from "./palette.ts";
-import { limit, type Model } from "./path.ts";
+import type { Model } from "./path.ts";
 
-const maxFaces = 2_000_000;
-const tooLarge = "Model exceeds 2 million triangles.";
+const unpacked3MFLimit = 400 * 1024 ** 2;
+const maxFaces = 4_000_000;
+const tooLarge = "Model exceeds 4 million triangles.";
 const invalid = "Cannot slice this mesh. Check for open or overlapping faces.";
 
 // Some indexed 3MF exports omit a sliver smaller than one layer. Only
@@ -453,7 +454,8 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
         if (f.originalSize > 2 ** 22) throw Error("3MF settings too large.");
       }
       total += f.originalSize;
-      if (total > limit) throw Error("Unpacked 3MF exceeds 200 MiB.");
+      if (total > unpacked3MFLimit)
+        throw Error("Unpacked 3MF exceeds 400 MiB.");
       return true;
     },
   });
@@ -575,7 +577,14 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
         }
       }
     });
-    parser.write(new TextDecoder().decode(data)).close();
+    const decoder = new TextDecoder();
+    const chunkSize = 1024 ** 2;
+    for (let i = 0; i < data.length; i += chunkSize) {
+      parser.write(
+        decoder.decode(data.subarray(i, i + chunkSize), { stream: true }),
+      );
+    }
+    parser.write(decoder.decode()).close();
   }
   let repair: Model["repair"];
   let instances = 0,

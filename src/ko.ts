@@ -291,15 +291,15 @@ const labels: Record<string, string> = {
   "Enter a whole infill percentage from 0 to 100.":
     "인필 밀도는 0부터 100 사이의 정수로 입력하세요.",
   "Invalid OBJ geometry.": "OBJ의 꼭짓점 또는 면 정보가 올바르지 않습니다.",
-  "Model exceeds 2 million triangles.":
-    "모델의 삼각형 수가 200만 개를 초과합니다.",
+  "Model exceeds 4 million triangles.":
+    "모델의 삼각형 수가 400만 개를 초과합니다.",
   "Cannot slice this mesh. Check for open or overlapping faces.":
     "슬라이싱할 수 없습니다. 모델에 구멍이 있거나 면이 겹치는지 확인하세요.",
   "Open-ended mesh. Enable Spiral vase in Slice settings to preview it.":
     "위나 아래가 열린 모델입니다. 슬라이싱 설정에서 화병 모드를 켜세요.",
   "Invalid 3MF paint data.": "3MF 채색 정보가 올바르지 않습니다.",
   "3MF settings too large.": "3MF 설정이 너무 큽니다.",
-  "Unpacked 3MF exceeds 200 MiB.": "압축을 푼 3MF가 200 MiB를 초과합니다.",
+  "Unpacked 3MF exceeds 400 MiB.": "압축을 푼 3MF가 400 MiB를 초과합니다.",
   "Too many 3MF materials.": "3MF 재질이 너무 많습니다.",
   "Invalid 3MF transform.": "3MF 변환 정보가 올바르지 않습니다.",
   "Invalid or too complex 3MF assembly.":

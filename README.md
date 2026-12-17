@@ -27,6 +27,7 @@ Label shared images and videos as renders.
 ## Limits
 
 - Up to 1 GiB for G-code and BGCode (including decoded data), 200 MiB for other files.
+- Up to 4 million triangles per model. For 3MF files, extracted models and settings together can total up to 400 MiB.
 - No support generation, printability checks, or G-code export.
 - Approximate colors and finishes. Mixed colors can vary with zoom. Views from above sample up to 12 extrusion layers vertically. The visible bead uses its local elliptical thickness, buried beads use their mean thickness, and the deepest material acts as a solid backing. No OBJ texture maps.
 - Video export requires a compatible browser encoder.

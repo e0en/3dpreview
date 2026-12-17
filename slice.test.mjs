@@ -2070,6 +2070,37 @@ f 4 1 5 8`);
         );
       },
     );
+    await t.test("3MF object IDs survive a split UTF-8 character", async () => {
+      const prefix = '<model><resources><object id="';
+      const xml =
+        " ".repeat(1024 ** 2 - prefix.length - 1) +
+        prefix +
+        '가">' +
+        tetra +
+        '</object></resources><build><item objectid="가"/></build></model>';
+      const result = await read(
+        "split.3mf",
+        zipSync({ "3D/3dmodel.model": strToU8(xml) }),
+      );
+      assert.ok(result.layers > 0);
+    });
+    await t.test(
+      "3MF checks the total unpacked size before extraction",
+      async () => {
+        const zip = zipSync(
+          { ...files, "3D/other.model": strToU8("<model/>") },
+          { level: 0 },
+        );
+        // Set the first entry's declared size without allocating a large fixture.
+        const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+        const directory = view.getUint32(zip.length - 6, true);
+        view.setUint32(directory + 24, 400 * 1024 ** 2, true);
+        assert.equal(
+          (await read("large.3mf", zip)).error,
+          "Unpacked 3MF exceeds 400 MiB.",
+        );
+      },
+    );
     const model = await read("part.3mf", zipSync(files));
     const thin = await read(
       "part.3mf",

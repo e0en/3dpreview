@@ -17,7 +17,7 @@ import {
   prusaSettings,
 } from "./palette.ts";
 
-export const limit = 200 * 1024 ** 2;
+const limit = 200 * 1024 ** 2;
 const pathLimit = 1024 ** 3;
 
 export function checkFileSize(name: string, size: number) {

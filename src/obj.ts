@@ -90,7 +90,7 @@ export function parseObj(bytes: Uint8Array, mtl: string, maxFaces: number) {
       if (ids.at(-1) === ids[0]) ids.pop();
       if (ids.length < 3) throw Error(invalid);
       if (faces.length / 3 + ids.length - 2 > maxFaces)
-        throw Error("Model exceeds 2 million triangles.");
+        throw Error("Model exceeds 4 million triangles.");
       if (!slots.has(color)) {
         if (slots.size === 32) throw Error("Up to 32 filaments are supported.");
         if (color) palette.color(slots.size, color);
