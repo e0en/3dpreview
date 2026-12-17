@@ -318,7 +318,7 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
   let coverage=PI*radius*radius*(1.+.8*variation*variation)*rate/f.perimeter;
   let distant=mix(base,tint*diffuse,min(1.,coverage*opacity));
   if(detail<=0.){return distant;}
-  let blur=pixelMM()/sqrt(3.*facing);
+  let blur=pixelMM()/sqrt(3.*facing)*select(1.,1.9,glitter);
   let reach=2.*(radius*(1.+2.*variation)+blur);
   let first=max(0,i32(floor((f.road.x-reach)*4.)));
   let last=i32(floor((f.road.x+reach)*4.));
@@ -355,7 +355,7 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
     let spot=(1.-smoothstep(1.-edge,1.+edge,dist))*r*r/(filtered.x*filtered.y);
     let tilt=vec3f(random01(key+3u),random01(key+4u),random01(key+5u))*2.-1.;
     let flake=normalize(n+.85*(tilt-n*dot(tilt,n)));
-    let color=tint*mix(diffuse,sky(reflect(-s.eye.xyz,flake),.1),.9);
+    let color=tint*mix(diffuse,sky(reflect(-s.eye.xyz,flake),.1),.84);
     let amount=opacity*mix(1.5,.5,rank);
     result=mix(result,color,min(1.,spot*amount));
   }

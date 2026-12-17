@@ -13,7 +13,7 @@ export const presetColors: Record<string, string | undefined> = {
   Marble: "#C5BDB7",
   Clear: "#EFF9FF",
   "Carbon Fiber": "#363B42",
-  Galaxy: "#20212B",
+  Galaxy: "#20201F",
 };
 export const swatches = [
   "#EF663D",

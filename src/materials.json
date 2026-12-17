@@ -12,11 +12,11 @@
   {
     "roughness": 40,
     "transmission": 0,
-    "color": "#D6D8DC",
-    "diameter": 0.06,
-    "density": 3,
-    "variation": 0.46,
-    "opacity": 0.85,
-    "softness": 0.16
+    "color": "#D4D7DA",
+    "diameter": 0.056,
+    "density": 2.85,
+    "variation": 0.5,
+    "opacity": 0.68,
+    "softness": 0.1
   }
 ]
