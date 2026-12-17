@@ -12,10 +12,10 @@ Preview FDM prints layer by layer in a WebGPU browser. Your files stay on your d
 - Inspect G-code and BGCode layer by layer, including multicolor prints.
 - Preview spiral vase mode and import OBJ colors from MTL files.
 - Adjust filament colors and finishes. Tune color temperature and intensity for each of three lighting presets.
-- Detect ColorMix BGCode by project or profile name and common CMYW, CMYK and CMYWK palettes. Use each tool’s original color with the matched preset’s optical settings.
-- Choose ColorMix colors from **Color**. Toggle **ColorMix** below **Glitter** to blend alternating layers across all filament slots. For opaque ordinary filaments the blend uses 30% transmission without changing the surface settings.
-- Slice constant-ratio Bambu Studio 3MF sublayers into physical filament paths. ColorMix estimates absorption and scattering from filament colors, transmission and thickness. Editing a physical tool updates every mix that uses it. The browser generates its own paths at the selected layer height.
-- Slice Prusa Full Spectrum 3MF projects using their virtual mixing ratios. Recognized physical swatches use ColorMix colors and finishes. Other tools retain their project colors. The layer sequence is approximate. Fuzzy skin is not simulated.
+- Detect color mixing in BGCode by project or profile name and common CMYW, CMYK and CMYWK palettes. Use each tool’s original color with the matched preset’s optical settings.
+- Choose mixing swatches under **Color**. Toggle **Color mixing** below **Glitter** to blend alternating layers across all filament slots. For opaque ordinary filaments the blend uses 30% transmission without changing the surface settings.
+- Slice constant-ratio Bambu Studio 3MF sublayers into physical filament paths. The viewer estimates absorption and scattering from filament colors, transmission and thickness. Editing a physical tool updates every mix that uses it. The browser generates its own paths at the selected layer height.
+- Slice Prusa Full Spectrum 3MF projects using their virtual mixing ratios. Recognized physical swatches use the corresponding color mixing presets. Other tools retain their project colors. The layer sequence is approximate. Fuzzy skin is not simulated.
 - Export watermarked PNGs with the scene or a transparent background.
 - Record watermarked turntable videos and timelapses.
 - Switch between English and Korean.
@@ -27,7 +27,7 @@ Label shared images and videos as renders.
 
 - Up to 1 GiB for G-code and BGCode (including decoded data), 200 MiB for other files.
 - No support generation, printability checks, or G-code export.
-- Approximate colors and finishes. ColorMix blends can vary with zoom. Views from above sample up to 12 extrusion layers vertically. The visible bead uses its local elliptical thickness, buried beads use their mean thickness, and the deepest material acts as a solid backing. No OBJ texture maps.
+- Approximate colors and finishes. Mixed colors can vary with zoom. Views from above sample up to 12 extrusion layers vertically. The visible bead uses its local elliptical thickness, buried beads use their mean thickness, and the deepest material acts as a solid backing. No OBJ texture maps.
 - Video export requires a compatible browser encoder.
 
 ## Build

@@ -468,6 +468,11 @@ function AppSettings({
           </div>
           <p className="intro">{t("Preview layers, colors and finishes.")}</p>
           <p>{t("Open STL, OBJ, STEP, 3MF, G-code or BGCode.")}</p>
+          <p>
+            {t(
+              "Turn on Color mixing under Filament to preview how alternating layers blend.",
+            )}
+          </p>
           <div className="privacy">
             <ShieldCheck />
             {t("Files stay on your device.")}
@@ -480,9 +485,7 @@ function AppSettings({
           <p className="render-note">{t(renderWarning)}</p>
           <h3>{t("Limitations")}</h3>
           <ul>
-            <li>
-              {t("ColorMix blends are approximate and may vary with zoom.")}
-            </li>
+            <li>{t("Mixed colors are approximate and may vary with zoom.")}</li>
             <li>{t("No printability checks or G-code export.")}</li>
             <li>
               {t(
@@ -2162,7 +2165,7 @@ function App() {
                 {colorMix.map(({ name, settings }) => (
                   <Swatch
                     key={settings.color}
-                    name={`ColorMix · ${t(name)}`}
+                    name={`${t("Color mixing")} · ${t(name)}`}
                     color={settings.color}
                     selected={settings.color === current.color.toUpperCase()}
                     onChange={(color) => edit({ color })}
@@ -2211,7 +2214,7 @@ function App() {
                 onClick={() => change({ blend: !state.blend })}
               >
                 <Layers />
-                ColorMix
+                {t("Color mixing")}
                 <i />
               </button>
             </>

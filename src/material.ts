@@ -9,9 +9,9 @@ export const names = [
   "Marble",
   "Clear",
   "Carbon Fiber",
-  "ColorMix",
+  "Color mixing",
 ];
-export const colorMixPreset = names.indexOf("ColorMix");
+export const colorMixPreset = names.indexOf("Color mixing");
 export const presetColors: Record<string, string | undefined> = {
   Marble: "#C5BDB7",
   Clear: "#EFF9FF",

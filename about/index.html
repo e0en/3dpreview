@@ -6,7 +6,7 @@
     <title>About 3D Print Preview</title>
     <meta
       name="description"
-      content="Preview FDM layers and filament finishes locally in your browser. Learn which files you can open, what stays private and how to share renders."
+      content="Preview FDM layers, color mixing and filament finishes locally in your browser. Learn which files you can open, what stays private and how to share renders."
     />
     <link rel="icon" href="/icon.svg" />
     <link rel="canonical" href="https://3dpreview.2501.dev/about/" />
@@ -14,7 +14,7 @@
     <meta property="og:title" content="About 3D Print Preview" />
     <meta
       property="og:description"
-      content="Preview FDM layers and filament finishes locally in your browser. Learn which files you can open, what stays private and how to share renders."
+      content="Preview FDM layers, color mixing and filament finishes locally in your browser. Learn which files you can open, what stays private and how to share renders."
     />
     <meta property="og:url" content="https://3dpreview.2501.dev/about/" />
     <meta property="og:image" content="https://3dpreview.2501.dev/share.jpg" />
@@ -69,6 +69,22 @@
           </p>
         </div>
       </div>
+      <h2 data-ko="색상 혼합">Color mixing</h2>
+      <p
+        data-ko="필라멘트 탭에서 글리터 아래의 색상 혼합을 켜면 모든 슬롯에 적용됩니다. 색상에서 청록과 노랑을 골라 두 색을 번갈아 쌓은 부분이 어떻게 보이는지 확인해 보세요."
+      >
+        In the Filament tab, turn on Color mixing below Glitter to blend
+        alternating layers across all slots. Try cyan and yellow under Color to
+        see how they blend where the two filaments alternate.
+      </p>
+      <p
+        data-ko="지원하는 BGCode, Prusa Full Spectrum 3MF, Bambu Studio의 고정 비율 서브레이어 3MF를 열면 색상 혼합이 자동으로 켜집니다. 슬롯의 색상을 바꾸면 해당 필라멘트가 들어간 혼합색도 바뀝니다."
+      >
+        Color mixing turns on automatically for recognized BGCode blends, Prusa
+        Full Spectrum 3MF projects and Bambu Studio 3MF projects with
+        constant-ratio sublayers. Changing a slot’s color updates every blend
+        that uses it.
+      </p>
       <h2 data-ko="렌더링 공유하기">Share a render</h2>
       <p
         data-ko="PNG는 바로 다운로드하거나 공유할 수 있습니다. 회전 영상과 타임랩스는 인코딩이 끝나면 다운로드 또는 공유를 선택하세요. 공유 버튼은 지원하는 브라우저에서만 표시됩니다. 공유하는 파일에는 렌더링 워터마크가 들어갑니다."

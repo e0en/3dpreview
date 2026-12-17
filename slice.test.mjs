@@ -722,7 +722,7 @@ test(
         await dialog.getByText("Limitations").waitFor();
         await dialog
           .getByRole("listitem")
-          .filter({ hasText: "ColorMix" })
+          .filter({ hasText: "Mixed colors" })
           .waitFor();
         assert.equal(
           await dialog
@@ -847,6 +847,7 @@ test(
         await page.getByLabel("Language", { exact: true }).selectOption("auto");
         await click("앱 정보");
         await page.getByText("제한 사항").waitFor();
+        await page.getByText(/필라멘트 탭에서 색상 혼합/).waitFor();
         await page.close();
       },
     );
@@ -882,7 +883,7 @@ test(
       },
     );
     await t.test(
-      "ColorMix colors and blending are independent filament controls",
+      "Mixing swatches and the color mixing switch are independent filament controls",
       async () => {
         const page = await browser.newPage();
         await page.goto(server.resolvedUrls.local[0]);
@@ -890,14 +891,14 @@ test(
         const panel = page.locator(".filament");
         const colors = panel.getByRole("group", { name: "Filament colors" });
         const blend = panel.getByRole("switch", {
-          name: "ColorMix",
+          name: "Color mixing",
           exact: true,
         });
         assert.deepEqual(await panel.getByRole("switch").allTextContents(), [
           "Silk",
           "Particles",
           "Glitter",
-          "ColorMix",
+          "Color mixing",
         ]);
         const values = () =>
           panel
@@ -908,7 +909,7 @@ test(
         await blend.click();
         for (const { name, settings } of colorMix) {
           const swatch = colors.getByRole("button", {
-            name: "ColorMix · " + name,
+            name: "Color mixing · " + name,
           });
           await swatch.click();
           assert.equal(await swatch.getAttribute("aria-pressed"), "true");
@@ -917,7 +918,9 @@ test(
         }
         assert.equal(await blend.getAttribute("aria-checked"), "true");
         await blend.click();
-        await colors.getByRole("button", { name: "ColorMix · Cyan" }).click();
+        await colors
+          .getByRole("button", { name: "Color mixing · Cyan" })
+          .click();
         assert.equal(await blend.getAttribute("aria-checked"), "false");
         assert.equal(await hex.inputValue(), "#00BBD6");
         await page.close();

@@ -46,8 +46,11 @@ const labels: Record<string, string> = {
   "Never share renders as photos of prints.":
     "렌더링 이미지를 실물 사진으로 공유하지 마세요.",
   Limitations: "제한 사항",
-  "ColorMix blends are approximate and may vary with zoom.":
-    "ColorMix 혼합색은 근사값이며 확대 배율에 따라 달라질 수 있습니다.",
+  "Color mixing": "색상 혼합",
+  "Turn on Color mixing under Filament to preview how alternating layers blend.":
+    "필라멘트 탭에서 색상 혼합을 켜면 번갈아 쌓인 층의 색이 어떻게 섞이는지 볼 수 있습니다.",
+  "Mixed colors are approximate and may vary with zoom.":
+    "혼합색은 근사값이며 확대 배율에 따라 달라질 수 있습니다.",
   "Blend alternating layers across all filament slots":
     "모든 필라멘트 슬롯에서 교대로 쌓인 층의 색을 혼합합니다.",
   "Gold Glitter": "골드 글리터",
