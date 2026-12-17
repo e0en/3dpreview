@@ -149,9 +149,8 @@ export type LayerTask = Layers & {
     paint?: PaintData;
     contours: SimplePolygon[][];
   }[];
-  texture?: Handoff;
-  spectrum?: Handoff;
-  mixes?: Palette["mixes"];
+  texture?: MessagePort;
+  spectrum?: MessagePort;
   sublayers?: Pick<Palette, "sublayers" | "colors">;
 };
 
@@ -352,26 +351,25 @@ const manifold = init({ locateFile: () => wasm }).then((api) => {
   return api;
 });
 
-type Handoff = { previous?: MessagePort; following?: MessagePort };
-
-// Connect batches in dispatch order, regardless of which worker finishes first.
-function chain() {
-  let input: MessagePort | undefined;
-  return (last: boolean, ports: MessagePort[]) => {
-    const previous = input;
-    const channel = last ? undefined : new MessageChannel();
-    input = channel?.port2;
-    if (previous) ports.push(previous);
-    if (channel) ports.push(channel.port1);
-    return { previous, following: channel?.port1 };
+// Firefox can stall if a port with a queued message moves between workers.
+// Keep pending state in the coordinator and give each batch a fresh port.
+function chain<T>(initial: T) {
+  let pending: Promise<T> = Promise.resolve(initial);
+  return (ports: MessagePort[]) => {
+    const { port1, port2 } = new MessageChannel();
+    pending.then((state) => port1.postMessage(state));
+    pending = receive<T>(port1).then((state) => {
+      port1.close();
+      return state;
+    });
+    ports.push(port2);
+    return port2;
   };
 }
+
 function receive<T>(port: MessagePort) {
   return new Promise<T>((resolve) => {
-    port.onmessage = ({ data }) => {
-      port.close();
-      resolve(data);
-    };
+    port.onmessage = ({ data }) => resolve(data);
   });
 }
 
@@ -382,7 +380,6 @@ export async function sliceRange({
   range,
   texture: random,
   spectrum,
-  mixes,
   sublayers,
   ...layers
 }: LayerTask) {
@@ -404,27 +401,25 @@ export async function sliceRange({
   if (random) {
     // Compute geometry concurrently. Only the random sequence must advance in layer order.
     roads = Array.from(roads);
-    const seed = random.previous ? await receive<number>(random.previous) : 1;
+    const seed = await receive<number>(random);
     const texture = wallTexture(seed);
     for (const road of roads)
       if (road.fuzzy) road.points = texture.apply(road.points, road.fuzzy);
-    random.following?.postMessage(texture.seed());
-    random.following?.close();
+    random.postMessage(texture.seed());
+    random.close();
   }
   const palette = Object.assign(new Palette(), sublayers);
   let finished: Iterable<PrintPath> = finishPaths(roads, layers.min[2]);
   if (spectrum) {
     // Resolve paint in parallel before waiting for the fractional shares.
     finished = Array.from(finished);
-    const state = spectrum.previous
-      ? await receive<Palette["mixes"]>(spectrum.previous)
-      : mixes!;
+    const state = await receive<Palette["mixes"]>(spectrum);
     for (const path of finished) {
       if (!palette.sublayers.has(path.tool))
         path.tool = physicalTool(state, path.tool, path.z);
     }
-    spectrum.following?.postMessage(state);
-    spectrum.following?.close();
+    spectrum.postMessage(state);
+    spectrum.close();
   }
   try {
     return parse(finished, palette);
@@ -466,8 +461,9 @@ async function parallelLayers(
   // Batches are dispatched in order. Only the shared neighbours need to be retained.
   const caches = stacks.map(() => [] as SimplePolygon[][]);
   const spiral = layers.settings.spiralVase;
-  const texture = !spiral && stacks.some((s) => s.fuzzy) ? chain() : undefined;
-  const spectrum = !spiral && palette.mixes.size ? chain() : undefined;
+  const texture = !spiral && stacks.some((s) => s.fuzzy) ? chain(1) : undefined;
+  const spectrum =
+    !spiral && palette.mixes.size ? chain(palette.mixes) : undefined;
   const sublayers =
     !spiral && palette.sublayers.size
       ? { sublayers: palette.sublayers, colors: palette.colors }
@@ -511,14 +507,12 @@ async function parallelLayers(
           worker.onmessage = ({ data }) =>
             data.error ? reject(Error(data.error)) : resolve(data.model);
           const ports: MessagePort[] = [];
-          const last = next === batches;
           const task: LayerTask = {
             ...layers,
             range,
             volumes: volumes(range, initial),
-            texture: texture?.(last, ports),
-            spectrum: spectrum?.(last, ports),
-            mixes: spectrum && index === 0 ? palette.mixes : undefined,
+            texture: texture?.(ports),
+            spectrum: spectrum?.(ports),
             sublayers,
           };
           worker.postMessage(task, ports);

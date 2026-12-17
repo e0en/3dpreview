@@ -686,6 +686,28 @@ test(
                   `
                   if (self.name === "serial" || self.name === "parallel" || self.name === "blocked")
                     Object.defineProperty(navigator,"hardwareConcurrency",{value:self.name === "serial" ? 1 : 4});
+                  // Reproduce the Firefox handoff constraint even when Chromium
+                  // would deliver a queued message to a newly transferred port.
+                  if (self.name === "parallel") {
+                    const peers = new WeakMap();
+                    const sent = new WeakSet();
+                    self.MessageChannel = class extends MessageChannel {
+                      constructor() {
+                        super();
+                        peers.set(this.port1, this.port2);
+                        peers.set(this.port2, this.port1);
+                      }
+                    };
+                    self.Worker = class extends Worker {
+                      postMessage(data, transfer = []) {
+                        for (const port of transfer) {
+                          if (sent.has(peers.get(port))) throw Error("Both ends transferred");
+                          sent.add(port);
+                        }
+                        super.postMessage(data, transfer);
+                      }
+                    };
+                  }
                   if (self.name === "blocked") self.Worker = class { constructor(){ throw Error("Blocked"); } };
                 ` + readFileSync("dist/assets/" + worker, "utf8"),
                 );
