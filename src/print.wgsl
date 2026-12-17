@@ -231,7 +231,13 @@ fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3
   let edge=1.-clamp(dot(normal,s.eye.xyz),0.,1.);
   let extinction=pow(transmission,mm);
   let through=extinction*(1.-.85*edge*edge);
-  let blur=clamp(rough*rough+.055*sqrt(mm)+.04*(1.-detail),.025,1.);
+  // Air gaps scatter more light at the joins than at the crown of a bead.
+  // Average the flank slope when individual layers are smaller than a pixel.
+  let cosine=clamp(dot(local,shell),0.,1.);
+  let flank=mix(.3,1.-cosine*cosine,detail);
+  let clarity=smoothstep(.03,.9,transmission);
+  let scatter=clarity*(1.-exp(-mm*(.045+.2*flank)));
+  let blur=clamp(rough*rough+mix(.055,.04,clarity)*sqrt(mm)+.16*scatter+.04*(1.-detail),.025,1.);
   var background=sky(ray,sqrt(blur));
   if(s.eye.z>0.){
     let distance=max(0.,start.z+s.size.z)/max(.001,-ray.z);
@@ -245,7 +251,10 @@ fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3
   }
   let haze=transmission*smoothstep(.55,.95,min(tint.r,min(tint.g,tint.b)));
   let body=pigment*diffuse+vec3f(.04,.08,.15)*haze;
-  let light=mix(body,background*pow(tint,vec3f(mm*mix(.6,1.,haze))),through);
+  // Light scattered near the surface passes through less pigment than the direct beam.
+  let beam=background*pow(tint,vec3f(mm*mix(.6-.1*clarity,1.,haze)));
+  let scattered=diffuse*mix(sqrt(pigment),pigment,.45);
+  let light=mix(mix(body,beam,through),scattered,scatter*mix(.4,1.,through));
   // A thin shell has low average density. One closer sample picks out
   // supporting strands without adding a glow to the whole of a solid wall.
   let across=normalize(vec3f(local.xy,.001));
@@ -263,8 +272,8 @@ fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3
   let lift=(.06+.16*face)*(1.-upper)*(1.-smoothstep(.08,.46,luminance))*smoothstep(1.,2.,mm/f.dim.x);
   let warm=vec3f(1.28,1.,.68);
   let relief=light*shade+warm*lift+.46*contact+mix(vec3f(1.),warm,face)*ridge;
-  let soft=light+vec3f(.075,.11,.15)*(.55+.6*h);
-  return mix(light,mix(soft,relief,detail),haze);
+  let soft=light+mix(vec3f(.075,.11,.15)*(.55+.6*h),diffuse*(.025+.03*h),clarity);
+  return mix(light,mix(soft,relief,detail),haze*(1.-.22*clarity));
 }
 
 fn particleHash(value:u32)->u32 {
