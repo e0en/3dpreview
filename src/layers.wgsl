@@ -53,7 +53,8 @@ fn layerDepth(z:f32)->u32 {
 // Desktop lighting.glsl slabTransmission and layer_transport.glsl appendSlab,
 // evaluated from the backing towards the observer. The denominator accounts
 // for repeated diffuse returns between the two surfaces.
-fn overBacking(m:Medium,mm:f32,back:vec3f)->vec3f {
+struct Slab { reflection:vec3f, transmission:vec3f }
+fn slab(m:Medium,mm:f32)->Slab {
   let k=m.absorption;
   let scatter=m.scattering;
   let total=k+scatter;
@@ -64,6 +65,13 @@ fn overBacking(m:Medium,mm:f32,back:vec3f)->vec3f {
   let conservative=b*mm<vec3f(.0001);
   let t=select(2.*b*e/den,1./(1.+total*mm),conservative);
   let r=select(scatter*lost/den,scatter*mm/(1.+total*mm),conservative);
+  return Slab(r,t);
+}
+
+fn overBacking(m:Medium,mm:f32,back:vec3f)->vec3f {
+  let layer=slab(m,mm);
+  let r=layer.reflection;
+  let t=layer.transmission;
   return r+t*t*back/max(1.-r*back,vec3f(1e-6));
 }
 
@@ -113,15 +121,37 @@ fn roofColor(world:vec2f,z:f32,h:f32,side:f32,slot:u32,base:vec4f)->vec4f {
   return vec4f(color,opacityLimit);
 }
 
+// Desktop mixedWall checks for a return to the exposed tool or its
+// first different neighbor. A third tool on both sides is not enough.
+fn wallTransition(seen:ptr<function,u32>,slot:u32,calibrated:bool)->bool {
+  let bit=1u<<slot;
+  let repeated=(*seen & bit)!=0u;
+  if(!calibrated || countOneBits(*seen)==1u){*seen|=bit;}
+  return repeated;
+}
+
 // Repeated stripes form a diffuse backing. Combine their absorption and
 // scattering before computing reflectance, then traverse the exposed road.
-fn wallColor(front:Medium,dim:vec2f,tint:vec3f,k:vec3f,scatter:vec3f,resolved:f32)->vec3f {
+fn wallColor(slot:u32,dim:vec2f,tint:vec3f,k:vec3f,scatter:vec3f,resolved:f32)->vec3f {
+  let front=s.media[slot];
+  // Desktop mixedWall only runs on transmitting roads. Opaque roads
+  // still contribute their absorption to adjacent translucent layers.
+  if(front.blendTransmission==0. && (u32(s.materials[slot].finish.w)&8u)!=0u){return tint;}
   let den=k+scatter+sqrt(k*(k+2.*scatter));
   let backing=select(tint,scatter/max(den,vec3f(1e-6)),den>vec3f(1e-6));
-  // The desktop four-direction quadrature has vertical component 1/(2*ior)
-  // on a wall. Limit the path from mid-layer to the mean horizontal chord.
+  if(resolved==0.){return backing;}
   let mm=min(1.5*dim.y,dim.x*PI*.25);
-  let color=overBacking(front,mm,backing);
-  // Below pixel resolution, use the mixed medium to suppress layer aliasing.
-  return mix(backing,select(tint,color,front.blendTransmission>0.),resolved);
+  let exposed=overBacking(front,mm,backing);
+  return mix(backing,select(tint,exposed,front.blendTransmission>0.),resolved);
+}
+
+// A single boundary retains the exposed material's slab reflection.
+// Only a repeated stack replaces it, reserving the transmitted flux.
+fn wallLight(mixed:bool,medium:Medium,mm:f32,pigment:vec3f,diffuse:vec3f,background:vec3f)->vec3f {
+  let layer=slab(medium,mm);
+  let flux=layer.transmission;
+  let direct=exp(-medium.scatterPerMM*mm);
+  let forward=exp(-.28*medium.scatterPerMM*mm);
+  let transmittedLight=mix(diffuse,background,mix(forward,1.,direct));
+  return diffuse*select(layer.reflection,min(pigment,1.-flux),mixed)+transmittedLight*flux;
 }

@@ -61,6 +61,7 @@ export const colorMix = [
     name: "Cyan",
     color: "#00BBD6",
     clear: 47,
+    scatter: 2.64,
   },
   {
     code: "M",
@@ -68,6 +69,7 @@ export const colorMix = [
     name: "Magenta",
     color: "#DC00AE",
     clear: 45,
+    scatter: 3.62,
   },
   {
     code: "Y",
@@ -75,8 +77,17 @@ export const colorMix = [
     name: "Yellow",
     color: "#F6EC00",
     clear: 20,
+    reference: 34,
+    scatter: 10,
   },
-  { code: "W", aliases: [], name: "White", color: "#FFFFFF", clear: 17 },
+  {
+    code: "W",
+    aliases: [],
+    name: "White",
+    color: "#FFFFFF",
+    clear: 17,
+    scatter: 10,
+  },
   {
     code: "K",
     aliases: ["#000000", "#808080"],
@@ -90,6 +101,7 @@ export const colorMix = [
     name: "Gold Glitter",
     color: "#DDCAA9",
     clear: 55,
+    scatter: 0.65,
     glitter: true,
   },
   {
@@ -98,19 +110,32 @@ export const colorMix = [
     name: "Silver Glitter",
     color: "#A4A09F",
     clear: 55,
+    scatter: 0.65,
     glitter: true,
   },
-].map(({ code, aliases, name, color, clear, glitter = false }) => ({
-  code,
-  aliases,
-  name,
-  settings: {
-    ...material(colorMixPreset, color),
+].map(
+  ({
+    code,
+    aliases,
+    name,
+    color,
     clear,
-    glitter,
-    rough: glitter ? 38 : 16,
-  },
-}));
+    reference = clear,
+    scatter = 1,
+    glitter = false,
+  }) => ({
+    code,
+    aliases,
+    name,
+    optics: { color, reference, scatter },
+    settings: {
+      ...material(colorMixPreset, color),
+      clear,
+      glitter,
+      rough: glitter ? 38 : 16,
+    },
+  }),
+);
 
 // Tool numbers in BGCode are independent of the order of first extrusion.
 export function detectColorMix(
@@ -211,12 +236,17 @@ export function mixingProfile(
       (m.color === model.colors[tool] &&
         p.code === code &&
         p.aliases.includes(color)),
-  )?.settings;
+  )?.optics;
 }
 
 // Invert a 1 mm Kubelka–Munk slab once per slot. Use the linear swatch as
 // thick-layer reflectance and its relative tint for the transmitted light.
-export function colorMixMedium(color: string, clear: number, reference = 0) {
+export function colorMixMedium(
+  color: string,
+  clear: number,
+  reference = 0,
+  scatter = 1,
+) {
   const pigment = rgb(color).map((c) =>
     c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
   );
@@ -228,13 +258,17 @@ export function colorMixMedium(color: string, clear: number, reference = 0) {
   const k = reference > 0 && reference < 100 ? -Math.log(reference / 100) : 0;
   for (const channel of pigment) {
     const dye = Math.max(1e-6, channel / peak);
-    const r = k ? (channel * k) / (k - Math.log(dye)) : channel;
+    const albedo = k ? (channel * k) / (k - Math.log(dye)) : channel;
     // A clipped display channel does not imply zero spectral transmission.
     const t = Math.max(1e-6, (clear / 100) * (k ? dye : Math.max(0.04, dye)));
+    // Match desktop materialMedium. Scattering changes the reflected
+    // fraction only for light that can travel through the pigment.
+    const odds = scatter + t * (1 - albedo) * (1 - scatter);
+    const r = Math.min(1, (scatter * albedo) / odds);
     const u = 1 - r * r;
     const b = Math.log(Math.max(1, (u + Math.hypot(u, 2 * r * t)) / (2 * t)));
     absorption.push((b * (1 - r)) / (1 + r));
-    scattering.push(u === 0 ? 1 / t - 1 : (2 * r * b) / u);
+    scattering.push(u < 0.001 ? 1 / t - 1 : (2 * r * b) / u);
   }
   return { absorption, scattering };
 }

@@ -5,6 +5,8 @@ import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
 import {
   MotionQuality,
+  livePixelBudget,
+  wallPrepassHeight,
   autoPngSamples,
   jitter,
   refinementDelay,
@@ -33,7 +35,8 @@ import { stride, type Model } from "./path";
 const header = 28 + 5 * 4 + 2 * 8;
 const media = header + 32 * 8;
 const stacks = media + 32 * 8;
-const uniformFloats = stacks + 256 * 4 + 12;
+const frameInfo = stacks + 256 * 4;
+const uniformFloats = frameInfo + 16;
 
 const params = new URLSearchParams(location.search);
 function setting(name: string, fallback: number, max: number) {
@@ -782,7 +785,7 @@ export async function renderer(
     const start = performance.now();
     const nativeScale = Math.min(
       Math.max(devicePixelRatio, 1.5),
-      Math.sqrt(3500000 / (w * h)),
+      Math.sqrt(livePixelBudget / (w * h)),
       device.limits.maxTextureDimension2D / Math.max(w, h),
     );
     const motion = quality.settings(moving, start);
@@ -836,15 +839,20 @@ export async function renderer(
       canvas.width = width;
       canvas.height = height;
     }
-    if (!depth || depth.width !== width || depth.height !== height) {
-      previous = undefined;
-      history.forEach(({ texture }) => texture.destroy());
-      history = [];
+    // Temporal reprojection shares the depth attachment with the shading pass.
+    const sampleWalls =
+      !temporal &&
+      v.blend &&
+      model.tools.length > 1 &&
+      !model.sublayers &&
+      v.materials.some((m) => m.preset === colorMixPreset);
+    const preHeight = sampleWalls
+      ? wallPrepassHeight(width, height, device.limits.maxTextureDimension2D)
+      : height;
+    const resized = !depth || depth.width !== width || depth.height !== height;
+    if (resized) {
       msaa?.destroy();
       depth?.destroy();
-      normals?.destroy();
-      normals = imageTarget(width, height);
-      cameraDepth?.destroy();
       const target = (format: GPUTextureFormat) =>
         device.createTexture({
           size: [width, height],
@@ -860,8 +868,16 @@ export async function renderer(
         layout: displayLayout,
         entries: [{ binding: 1, resource: hdr.createView() }],
       });
+    }
+    if (resized || cameraDepth.height !== preHeight) {
+      previous = undefined;
+      history.forEach(({ texture }) => texture.destroy());
+      history = [];
+      normals?.destroy();
+      normals = imageTarget(width, preHeight);
+      cameraDepth?.destroy();
       cameraDepth = device.createTexture({
-        size: [width, height],
+        size: [width, preHeight],
         format: depthStencil.format,
         usage:
           GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
@@ -940,7 +956,7 @@ export async function renderer(
     const sides = 8;
     const u = new Float32Array(uniformFloats);
     const transmitting = v.materials.some((m) => m.clear > 0);
-    if (model.beadProfile) u.set(model.beadProfile, uniformFloats - 12);
+    if (model.beadProfile) u.set(model.beadProfile, frameInfo);
     const useColumns = v.blend && model.tools.length > 1;
     if (useColumns)
       u.set(
@@ -948,10 +964,11 @@ export async function renderer(
           Math.max(dx + 2, dy + 2, columnWidth * 0.08),
           Math.max(0.001, dz / 262142),
         ],
-        uniformFloats - 10,
+        frameInfo + 2,
       );
-    u.set([...placement, +transmitting], uniformFloats - 8);
-    u.set([softness, ...lightGain(v)], uniformFloats - 4);
+    u.set([...placement, +transmitting], frameInfo + 4);
+    u.set([softness, ...lightGain(v)], frameInfo + 8);
+    u.set([dx / 2, dy / 2, sample % 2], frameInfo + 12);
     u.set([
       -sa,
       ca,
@@ -1020,11 +1037,13 @@ export async function renderer(
         const { absorption, scattering } = colorMixMedium(
           tint,
           clear,
-          profile?.clear,
+          profile?.reference,
+          profile?.scatter,
         );
         u[media + i * 8 + 3] = clear / 100;
         u.set(absorption, media + i * 8);
         u.set(scattering, media + i * 8 + 4);
+        u[media + i * 8 + 7] = profile?.scatter ?? 0;
       }
     });
     if (v.blend && model.sublayers) {

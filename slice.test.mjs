@@ -21,7 +21,7 @@ import {
   neutralLight,
   useDarkWatermark,
 } from "./src/material.ts";
-import { autoPngSamples } from "./src/quality.ts";
+import { autoPngSamples, wallPrepassHeight } from "./src/quality.ts";
 import { memoryWarning } from "./src/memory.ts";
 import {
   checkFileSize,
@@ -400,6 +400,26 @@ test("ColorMix cyan absorbs red and keeps its dye ratio when transparency change
     assert.ok(k[0] > 13);
     assert.ok(bulk[1] < 0.4 && bulk[1] > 0.3);
     assert.ok(Math.abs(bulk[2] - 0.67244) < 0.00001);
+  }
+});
+
+test("ColorMix uses desktop dye reference and scattering for recognized swatches", () => {
+  const model = {
+    tools: [0, 1, 2],
+    colors: ["#00FFFF", "#FF0080", "#FFFF00"],
+    colorMix: { 0: "C", 1: "M", 2: "Y" },
+  };
+  // desktop/lighting.glsl materialMedium at the catalogued transmission.
+  for (const [slot, channel, k, s] of [
+    [0, 1, 0.374534, 0.893553],
+    [1, 0, 0.032203, 1.138067],
+    [2, 1, 0.089355, 3.635055],
+  ]) {
+    const material = importedMaterial(model, slot);
+    const { color, reference, scatter } = mixingProfile(model, slot, material);
+    const medium = colorMixMedium(color, material.clear, reference, scatter);
+    assert.ok(Math.abs(medium.absorption[channel] - k) < 1e-6);
+    assert.ok(Math.abs(medium.scattering[channel] - s) < 1e-6);
   }
 });
 
@@ -2326,6 +2346,13 @@ test("social cards are present before the viewer loads", () => {
   assert.ok(statSync("dist/share.jpg").size > 0);
 });
 
+test("ColorMix supersamples height within the texture and pixel budgets", () => {
+  assert.equal(wallPrepassHeight(1323, 717, 8192), 2868);
+  assert.equal(wallPrepassHeight(800, 3000, 8192), 8192);
+  assert.equal(wallPrepassHeight(4000, 2000, 8192), 3500);
+  assert.equal(wallPrepassHeight(5000, 4000, 8192), 4000);
+});
+
 test("ColorMix respects layer thickness, wall resolution and opaque filaments", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
@@ -2348,7 +2375,7 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       s.columnExtent=1.;
       s.eye.z=1.;
       // Pure scattering white over opaque black gives R = S*d / (1 + S*d).
-      s.media[0]=Medium(vec3f(0),.5,vec3f(10));
+      s.media[0]=Medium(vec3f(0),.5,vec3f(10),10.);
       s.materials[0].tint=vec4f(1);
       result[0]=roofColor(vec2f(0),.3,.1,0.,0u,vec4f(1)).r;
       result[1]=roofColor(vec2f(0),.4,.2,0.,0u,vec4f(1)).r;
@@ -2356,7 +2383,7 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       // At 0.8 radii the chord is 60% of the central thickness.
       result[5]=roofColor(vec2f(0),.3,.1,.8,0u,vec4f(1)).r;
       // The buried absorber has half-return thickness 0.1 mm.
-      s.media[1]=Medium(vec3f(3.465736),.5,vec3f(0));
+      s.media[1]=Medium(vec3f(3.465736),.5,vec3f(0),0.);
       result[3]=roofColor(vec2f(0),.3,.1,0.,0u,vec4f(1)).r;
       s.media[1].blendTransmission=0.;
       s.materials[1].tint=vec4f(1);
@@ -2364,9 +2391,32 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       // K=1 and S=4 give 50% bulk reflection. A resolved wall adds
       // the return from the exposed road, unless that road is opaque.
       let dim=vec2f(.45,.1);
-      result[6]=wallColor(s.media[0],dim,vec3f(1),vec3f(1),vec3f(4),0.).r;
-      result[7]=wallColor(s.media[0],dim,vec3f(1),vec3f(1),vec3f(4),1.).r;
-      result[8]=wallColor(s.media[1],dim,vec3f(0),vec3f(1),vec3f(4),1.).r;
+      let k=vec3f(1);
+      let scatter=vec3f(4);
+      result[6]=wallColor(0u,dim,vec3f(1),k,scatter,0.).r;
+      result[7]=wallColor(0u,dim,vec3f(1),k,scatter,1.).r;
+      result[8]=wallColor(1u,dim,vec3f(0),k,scatter,1.).r;
+      // Desktop uses the bulk return below pixel resolution and keeps
+      // the exposed opaque black road independent of its neighbors.
+      s.materials[0].finish.w=8.;
+      s.materials[1].finish.w=8.;
+      result[9]=wallColor(0u,dim,vec3f(1),k,scatter,0.).r;
+      result[10]=wallColor(1u,dim,vec3f(0),k,scatter,0.).r;
+      // At 50% transmission, reflection is capped at 50%. A weaker
+      // return is added once without another transmission multiplier.
+      let white=vec3f(1);
+      result[11]=wallLight(true,s.media[0],.1,white,white,white).r;
+      result[12]=wallLight(true,s.media[0],.1,vec3f(.2),white,white).r;
+      // Scan from M down through K,C and then up through C. Seeing
+      // C twice does not repeat M or K. Tool numbers are arbitrary.
+      var seen=1u<<15u;
+      wallTransition(&seen,31u,true);
+      wallTransition(&seen,7u,true);
+      result[13]=f32(wallTransition(&seen,7u,true));
+      result[14]=f32(wallTransition(&seen,31u,true));
+      result[15]=f32(wallTransition(&seen,15u,true));
+      // At an isolated boundary, the original slab returns half the light.
+      result[16]=wallLight(false,s.media[0],.1,vec3f(.2),white,white).r;
     }`;
   const samples = await page.evaluate(async (code) => {
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
@@ -2378,11 +2428,11 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       },
     });
     const output = device.createBuffer({
-      size: 36,
+      size: 68,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     const readback = device.createBuffer({
-      size: 36,
+      size: 68,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     const column = device.createBuffer({
@@ -2412,7 +2462,7 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
     }
     pass.dispatchWorkgroups(1);
     pass.end();
-    cmd.copyBufferToBuffer(output, 0, readback, 0, 36);
+    cmd.copyBufferToBuffer(output, 0, readback, 0, 68);
     device.queue.submit([cmd.finish()]);
     await readback.mapAsync(GPUMapMode.READ);
     return [...new Float32Array(readback.getMappedRange())];
@@ -2429,6 +2479,14 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       500,
       714,
       0,
+      500,
+      0,
+      1000,
+      700,
+      0,
+      1000,
+      1000,
+      1000,
     ],
   );
 });

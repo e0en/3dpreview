@@ -15,7 +15,11 @@
 @fragment fn surfaceNormal(f:Varying)->@location(0) vec4f {
   return vec4f(.5+.5*beadNormal(f),f32(f.slot+1u)/255.);
 }
-fn normalAt(p:vec2i)->vec3f {return textureLoad(normals,p,0).xyz*2.-1.;}
+fn prepassScale()->f32 {return f32(textureDimensions(surface).y)/s.size.y;}
+fn prepass(p:vec2i)->vec2i {
+  return vec2i(p.x,i32((f32(p.y)+.5)*prepassScale()));
+}
+fn normalAt(p:vec2i)->vec3f {return textureLoad(normals,prepass(p),0).xyz*2.-1.;}
 
 struct Varying {
   // Depth and shading pipelines must produce identical MSAA sample positions.
@@ -115,8 +119,8 @@ fn depthSlope(pixel:vec2i, step:vec2i, depth:f32, run:f32, layer:f32, tangent:ve
     let delta=i*step;
     let end=pixel+2*delta;
     if(any(end<vec2i(0))||any(end>=vec2i(s.size.xy))){continue;}
-    let mid=textureLoad(surface,pixel+delta,0);
-    let far=textureLoad(surface,end,0);
+    let mid=textureLoad(surface,prepass(pixel+delta),0);
+    let far=textureLoad(surface,prepass(end),0);
     if(mid>=1.||far>=1.){continue;}
     let error=abs(depth-2.*mid+far)*s.eye.w/layer;
     let turn=max(abs(dot(tangent,normalAt(pixel+delta).xy)),abs(dot(tangent,normalAt(end).xy)));
@@ -134,7 +138,7 @@ fn stackNormal(f:Varying,local:vec3f)->vec4f {
   let coverage=1.-smoothstep(2.,5.,span/s.pan.w);
   if(coverage==0.){return fallback;}
   let pixel=vec2i(f.clip.xy);
-  let depth=textureLoad(surface,pixel,0);
+  let depth=textureLoad(surface,prepass(pixel),0);
   let radius=clamp(ceil(2.*span),3.,18.);
   var across=local.xy/max(.001,length(local.xy));
   let tangent=vec2f(-across.y,across.x);
@@ -185,7 +189,7 @@ fn shellNormal(f:Varying,local:vec3f)->vec4f {
   let trust=coverage*(1.-smoothstep(.89,.995,abs(local.z)))*smoothstep(0.,.18,dot(wall,s.eye.xyz));
   let fallback=vec4f(normalize(mix(local,wall,trust)),trust);
   let pixel=vec2i(f.clip.xy);
-  let depth=textureLoad(surface,pixel,0);
+  let depth=textureLoad(surface,prepass(pixel),0);
   let tangent=vec3f(-wall.y,wall.x,0);
   let horizontal=abs(dot(s.up.xyz,tangent))>abs(dot(s.right.xyz,tangent));
   let axis=select(vec2i(0,-1),vec2i(1,0),horizontal);
@@ -245,15 +249,25 @@ fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32)->f32 {
 fn sky(r:vec3f,width:f32)->vec3f {
   return textureSampleLevel(environment,panoramaSampler,panorama(r),width*6.).rgb;
 }
-fn surfaceReflection(n:vec3f,axis:vec3f,width:f32,sigma:f32)->vec3f {
+fn surfaceReflection(n:vec3f,axis:vec3f,width:f32,sigma:f32,floorHeight:f32)->vec3f {
   if(sigma<.001){return sky(reflect(-s.eye.xyz,n),width);}
   var result=vec3f(0);
   var sum=0.;
+  // Interleave the 17 glossy reflection directions across successive
+  // refinement samples. A moving view keeps the centered nine directions.
+  let offset=select(0.,.5,floorHeight>=0. && width<.25 && s.oddSample!=0.);
   for(var i=-4;i<=4;i++){
-    let x=.52*f32(i);
+    if(i==4 && offset>0.){break;}
+    let x=.52*(f32(i)+offset);
     let flank=n*cos(x*sigma)+axis*sin(x*sigma);
     let w=exp(-.5*x*x)*max(0.,dot(flank,s.eye.xyz));
-    result+=w*sky(reflect(-s.eye.xyz,flank),width);
+    let ray=reflect(-s.eye.xyz,flank);
+    var light=sky(ray,width);
+    if(floorHeight>=0. && ray.z<0.){
+      let weight=(1.-width)*(1.-smoothstep(.7,2.5,floorHeight/(-ray.z)));
+      light=mix(light,linear(s.background.rgb),weight);
+    }
+    result+=w*light;
     sum+=w;
   }
   return result/max(sum,.0001);
@@ -273,13 +287,20 @@ fn thickness(start:vec3f)->f32 {
   let step=2.*s.eye.xyz/s.size.w;
   var q=start/(s.center.w*s.size.w)+.5-.5*step;
   var total=0.;
-  while(all(q>=vec3f(0)) && all(q<=vec3f(1))){
+  // Only the deposited volume can attenuate the beam. Pad the XY bounds
+  // for the splat and trilinear sampling at mip 1.
+  let halfSize=.5*s.center.w*s.size.w;
+  let bounds=min(vec3f(halfSize),vec3f(s.halfXY+5.*s.center.w,halfSize));
+  let exit=(bounds+sign(s.eye.xyz)*start)/max(abs(s.eye.xyz),vec3f(1e-8));
+  let stop=min(exit.x,min(exit.y,exit.z));
+  let count=i32(floor(.5*stop/s.center.w+.5));
+  for(var i=0;i<count;i++){
     total+=textureSampleLevel(density,volumeSampler,q,1.).r;
     q-=step;
   }
   return total*2.*s.center.w;
 }
-fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3f,local:vec3f,detail:f32,rough:f32,calibrated:bool)->vec3f {
+fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3f,local:vec3f,detail:f32,rough:f32,calibrated:bool,mixedWall:bool)->vec3f {
   let start=f.world-s.center.xyz;
   let normal=normalize(mix(shell,local,mix(.18,1.,detail)));
   let ray=normalize(mix(-s.eye.xyz,refract(-s.eye.xyz,normal,1./1.5),.3));
@@ -312,9 +333,12 @@ fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3
   let body=pigment*diffuse+vec3f(.04,.08,.15)*haze;
   // Light scattered near the surface passes through less pigment than the direct beam.
   let beam=background*pow(tint,vec3f(mm*mix(.6-.1*clarity,1.,haze)));
-  // The calibrated medium already includes diffuse scattering. Only
-  // attenuate the transmitted beam through the remaining print.
-  if(calibrated){return mix(body,beam,through);}
+  if(calibrated){
+    let roof=mix(body,beam,through);
+    let top=smoothstep(.75,.98,abs(shell.z));
+    if(f.stack!=0u || top>=1.){return roof;}
+    return mix(wallLight(mixedWall,s.media[f.slot],mm,pigment,diffuse,background),roof,top);
+  }
   let scattered=diffuse*mix(sqrt(pigment),pigment,.45);
   let light=mix(mix(body,beam,through),scattered,scatter*mix(.4,1.,through));
   // A thin shell has low average density. One closer sample picks out
@@ -444,7 +468,7 @@ fn weldedNormal(f:Varying, bead:vec3f)->vec3f {
   let delta=round(vec2f(dot(stepWorld,s.right.xyz),dot(stepWorld,s.up.xyz))/pixelMM());
   let q=vec2i(f.clip.xy)+vec2i(delta*vec2f(1,-1));
   if(all(delta==vec2f(0))||any(q<vec2i(0))||any(q>=vec2i(s.size.xy))){return bead;}
-  let other=textureLoad(surface,q,0);
+  let other=textureLoad(surface,prepass(q),0);
   let dz=pixelMM()*s.up.z*delta.y+s.eye.z*(f.clip.z-other)*s.eye.w;
   let facing=normalAt(q);
   let contact=smoothstep(.02,.23,-dot(facing.xy,across))*smoothstep(.1,.5,facing.z)*(1.-smoothstep(.35,.55,abs(dz)/dim.y));
@@ -494,7 +518,8 @@ fn peelColor(mm:vec3f)->vec3f {
 
 // Convolving box filters of lengths 2, 3 and 4 preserves the proportions
 // of all three repeating layer patterns regardless of the centre slot.
-fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
+// Alpha marks a repeated stack. Single boundaries keep their original transport.
+fn layerMix(f:Varying, shell:vec3f, confidence:f32, wallPixels:f32, base:vec4f)->vec4f {
   let wall=normalize(vec3f(shell.xy,.0001));
   let facing=dot(wall,s.eye.xyz);
   if(facing<.12 || s.up.z<.15){return base;}
@@ -502,24 +527,30 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
   // unless the depth fit recovered a slope across several layers.
   let rise=mix(s.up.z,s.up.z*dot(shell,s.eye.xyz)/max(.01,dot(shell.xy,s.eye.xy)),confidence);
   let px=pixelMM();
-  let pitch=rise*f.dim.y/px;
+  let calibrated=(u32(s.materials[f.slot].finish.w)&8u)!=0u;
+  let scale=prepassScale();
+  let pitch=scale*select(rise,s.up.z,calibrated)*f.dim.y/px;
   // Below one pixel per layer, stagger the samples to break up coherent
   // bands on curved walls instead of visiting the same pixel repeatedly.
-  let narrow=pitch<.8;
+  let narrow=!calibrated && pitch<.8;
   // Aim at neighbouring bead centres, even from a pixel on the flank.
-  let phase=(f.world.z-f.section.x)/f.dim.y+.5;
-  let pixel=vec2i(f.clip.xy);
+  let phase=select((f.world.z-f.section.x)/f.dim.y+.5,0.,calibrated);
+  // The covered MSAA centroid may be on a different road from the
+  // pixel center. Project the same fragment into the taller prepass.
+  let row=(.5-.5*project(f.world).y)*s.size.y*scale;
+  let pixel=vec2i(i32(f.clip.x),i32(row));
   var k=6.*s.media[f.slot].absorption;
   var scatter=6.*s.media[f.slot].scattering;
   var seen=1u<<f.slot;
   var repeated=false;
-  for(var side=-1;side<=1;side+=2){
+  // Screen Y increases downwards. Visit lower layers first, as on desktop.
+  for(var side=1;side>=-1;side-=2){
     var last=f.slot;
     for(var i=1;i<=3;i++){
       let dy=i32(round(f32(side*i)*max(1.,pitch)+phase*max(0.,pitch-1.)));
       let dx=select(0,side*(i-2),narrow);
       let q=pixel+vec2i(dx,dy);
-      if(any(q<vec2i(0)) || any(q>=vec2i(s.size.xy))){break;}
+      if(any(q<vec2i(0)) || any(q>=vec2i(textureDimensions(surface)))){break;}
       let sampleNormal=textureLoad(normals,q,0);
       let id=u32(round(255.*sampleNormal.a));
       if(id==0u || id>32u){break;}
@@ -527,12 +558,12 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
       let normal=sampleNormal.xy*2.-1.;
       if(dot(normal,wall.xy)<.75*length(normal)){break;}
       let depth=(f.clip.z-textureLoad(surface,q,0))*s.eye.w;
-      let delta=s.eye.xyz*depth+(s.right.xyz*f32(dx)-s.up.xyz*f32(dy))*px;
-      if(abs(dot(wall,delta))>f.dim.x+.65*abs(delta.z)+.5*px){break;}
+      let delta=s.eye.xyz*depth+(s.right.xyz*f32(dx)-s.up.xyz*(f32(dy)/scale))*px;
+      if(calibrated){
+        if((u32(s.materials[slot].finish.w)&8u)==0u || abs(dot(shell,delta))>f.dim.x+.5*px){break;}
+      }else if(abs(dot(wall,delta))>f.dim.x+.65*abs(delta.z)+.5*px){break;}
       if(slot!=last){
-        let bit=1u<<slot;
-        repeated=repeated || (seen&bit)!=0u;
-        seen|=bit;
+        repeated=repeated || wallTransition(&seen,slot,calibrated);
         last=slot;
       }
       let weight=f32(7-2*i);
@@ -542,8 +573,9 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
   }
   // Preserve single boundaries between solid regions.
   if(!repeated){return base;}
-  let resolved=smoothstep(.5,2.,pitch/s.pan.w);
-  return vec4f(wallColor(s.media[f.slot],f.dim,base.rgb,k,scatter,resolved),base.a);
+  // Desktop resolves the exposed road at the render target's pixel pitch.
+  let resolved=smoothstep(.5,2.,select(pitch/(scale*s.pan.w),wallPixels*s.pan.w,calibrated));
+  return vec4f(wallColor(f.slot,f.dim,base.rgb,k,scatter,resolved),1.);
 }
 
 // Default to the full shader while the requested pipeline compiles.
@@ -643,12 +675,15 @@ override useCarbon:bool = true;
     let peel=peelColor(f.road)*diffuse+.045*sky(reflect(-s.eye.xyz,n),.48);
     return vec4f(peel*s.light.yzw,1.);
   }
+  var mixedWall=false;
   var body=vec4f(linear(m.tint.rgb),m.finish.x);
   if(useColorMix && (bits&4u)!=0u && f.stack!=0u){
     let reach=pow(s.media[f.slot].blendTransmission,f.dim.y);
     body=vec4f(mix(body.rgb,s.stacks[f.stack].rgb,reach),body.a);
   }else if(useColorMix && (bits&4u)!=0u && top<1.){
-    body=mix(body,layerMix(f,shell,fit.w,body),1.-top);
+    let wall=layerMix(f,shell,fit.w,wallPixels,vec4f(body.rgb,0.));
+    mixedWall=wall.a>0. && (bits&8u)!=0u;
+    body=vec4f(mix(body.rgb,wall.rgb,1.-top),body.a);
   }
   if(useColorMix && (bits&4u)!=0u && s.columnExtent>0. && s.eye.z>0.){
     // The column follows print Z. Near a top view it also covers curved walls.
@@ -665,14 +700,18 @@ override useCarbon:bool = true;
   let dfg=vec2f(-1.04,1.04)*a004+ab.zw;
   let width=sqrt(rough*rough+.020*(1.-detail));
   let ray=reflect(-s.eye.xyz,n);
-  let groundWeight=floorInfluence*(1.-width)*(1.-smoothstep(.7,2.5,(origin.z-s.center.z+s.size.z)/max(.001,-ray.z)/(s.eye.w*.2)));
-  let reflected=mix(surfaceReflection(n,axis,width,spread),linear(s.background.rgb),groundWeight)*coneVisibility(origin,ray,width*width);
+  // Each unresolved flank sees a different part of the floor and studio.
+  let perSlope=(bits&8u)!=0u && spread>=.001 && floorInfluence>0.;
+  let height=(origin.z-s.center.z+s.size.z)/(s.eye.w*.2);
+  let groundWeight=floorInfluence*(1.-width)*(1.-smoothstep(.7,2.5,height/max(.001,-ray.z)));
+  let specular=surfaceReflection(n,axis,width,spread,select(-1.,max(0.,height),perSlope));
+  let reflected=mix(specular,linear(s.background.rgb),select(groundWeight,0.,perSlope))*coneVisibility(origin,ray,width*width);
   let reflectance=clamp(.04*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
-    col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,(bits&8u)!=0u);
+    col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,(bits&8u)!=0u,mixedWall);
   }
   if(useSilk && m.finish.y>0.){
-    let silk=surfaceReflection(n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)));
+    let silk=surfaceReflection(n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)),-1.);
     let sheen=mix(pigment,sqrt(pigment),.22)*silk*1.22;
     col=mix(col,sheen,.90*clamp(dfg.x,0.,1.));
   }

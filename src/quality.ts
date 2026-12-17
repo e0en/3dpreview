@@ -1,3 +1,17 @@
+export const livePixelBudget = 3_500_000;
+
+// Sample print Z at desktop export resolution without enlarging the shaded frame.
+export function wallPrepassHeight(
+  width: number,
+  height: number,
+  limit: number,
+) {
+  return Math.max(
+    height,
+    Math.min(height * 4, limit, Math.floor((4 * livePixelBudget) / width)),
+  );
+}
+
 // Don't treat initial upload, shader compilation or an isolated stall as sustained load.
 export class MotionQuality {
   private level = 0;
