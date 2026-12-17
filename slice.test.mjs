@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { zipSync, strToU8 } from "fflate";
 import { chromium } from "playwright-core";
 import init from "manifold-3d";
-import { lightGain, neutralLight } from "./src/material.ts";
+import { lightGain, neutralLight, useDarkWatermark } from "./src/material.ts";
 import { memoryWarning } from "./src/memory.ts";
 import { checkFileSize, parse, read, stride } from "./src/path.ts";
 import { preview } from "vite";
@@ -113,6 +113,14 @@ test("export labels show exact standard ratios and compact viewport ratios", () 
   );
   assert.equal(aspectLabel(585, 933), "≈1:1.59");
   assert.equal(aspectLabel(1280, 822), "≈1.56:1");
+});
+
+test("watermark follows local brightness and stays white on transparent exports", () => {
+  const dark = (...pixels) => useDarkWatermark(new Uint8ClampedArray(pixels));
+  assert.ok(dark(240, 240, 240, 255, 100, 100, 100, 255));
+  assert.ok(dark(0, 255, 0, 255));
+  assert.ok(!dark(35, 35, 35, 255));
+  assert.ok(!dark(255, 255, 255, 0));
 });
 
 test("standard video frames preserve pan and short-side zoom across aspect ratios", () => {

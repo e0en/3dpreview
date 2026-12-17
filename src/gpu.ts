@@ -13,6 +13,7 @@ import shader from "./print.wgsl?raw";
 import {
   backgrounds,
   lightGain,
+  useDarkWatermark,
   rgb,
   shaderFeatures,
   type View,
@@ -26,11 +27,16 @@ const uniformFloats = header + 32 * 8 + 8;
 const icon = new Image();
 icon.src = watermarkURL;
 
-const badge = document.createElement("canvas");
-let badgeSize = 0;
+// Each export has its own canvas. Sample once so the mark stays stable during rotation.
+const marks = new WeakMap<CanvasRenderingContext2D, HTMLCanvasElement>();
 
-function drawBadge(size: number) {
-  const ctx = badge.getContext("2d")!;
+function drawMark(
+  output: CanvasRenderingContext2D,
+  size: number,
+  inset: number,
+) {
+  const mark = document.createElement("canvas");
+  const ctx = mark.getContext("2d")!;
   const font = `600 ${size}px system-ui, sans-serif`;
   ctx.font = font;
   const label = "Rendered with 3D Print Preview";
@@ -38,13 +44,22 @@ function drawBadge(size: number) {
   const textOffset = size + side;
   const w = textOffset + ctx.measureText(label).width + 0.8 * size;
   const h = 2.25 * size;
-  badge.width = Math.ceil(w);
-  badge.height = Math.ceil(h);
+  mark.width = Math.ceil(w);
+  mark.height = Math.ceil(h);
   ctx.font = font;
-  ctx.fillStyle = "rgba(15, 17, 22, 0.70)";
-  ctx.beginPath();
-  ctx.roundRect(0, 0, w, h, size * 0.4);
-  ctx.fill();
+  const { width, height } = output.canvas;
+  const pixels = output.getImageData(
+    width - mark.width - inset,
+    height - mark.height - inset,
+    mark.width,
+    mark.height,
+  );
+  const dark = useDarkWatermark(pixels.data);
+  if (!dark) {
+    ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+    ctx.shadowBlur = size * 0.15;
+    ctx.shadowOffsetY = size * 0.06;
+  }
   ctx.fillStyle = "#fff";
   ctx.textBaseline = "middle";
   ctx.drawImage(
@@ -55,7 +70,13 @@ function drawBadge(size: number) {
     side,
   );
   ctx.fillText(label, textOffset, h / 2);
-  badgeSize = size;
+  if (dark) {
+    ctx.globalCompositeOperation = "source-in";
+    ctx.fillStyle = "#202124";
+    ctx.fillRect(0, 0, mark.width, mark.height);
+  }
+  marks.set(output, mark);
+  return mark;
 }
 
 function watermark(ctx: CanvasRenderingContext2D) {
@@ -65,16 +86,11 @@ function watermark(ctx: CanvasRenderingContext2D) {
     width / 23,
     height / 6,
   );
-  // Composite the entire badge once so overlapping elements share one opacity.
-  if (badgeSize !== size) drawBadge(size);
   const inset = Math.round(size);
+  const mark = marks.get(ctx) ?? drawMark(ctx, size, inset);
   ctx.save();
-  ctx.globalAlpha = 0.5;
-  ctx.drawImage(
-    badge,
-    width - badge.width - inset,
-    height - badge.height - inset,
-  );
+  ctx.globalAlpha = 0.32;
+  ctx.drawImage(mark, width - mark.width - inset, height - mark.height - inset);
   ctx.restore();
 }
 

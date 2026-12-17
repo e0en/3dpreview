@@ -169,3 +169,13 @@ export type View = typeof neutralLight & {
   hidden: number;
   banana: boolean;
 };
+
+export function useDarkWatermark(pixels: Uint8ClampedArray) {
+  let brightness = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const luma =
+      0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2];
+    brightness += luma * (pixels[i + 3] / 255);
+  }
+  return brightness > 140 * (pixels.length / 4);
+}
