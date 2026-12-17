@@ -290,7 +290,6 @@ const labels: Record<string, string> = {
   "Open-ended mesh. Enable Spiral vase in Slice settings to preview it.":
     "위나 아래가 열린 모델입니다. 슬라이싱 설정에서 화병 모드를 켜세요.",
   "Invalid 3MF paint data.": "3MF 채색 정보가 올바르지 않습니다.",
-  "Too many painted triangles.": "채색된 삼각형이 너무 많습니다.",
   "3MF settings too large.": "3MF 설정이 너무 큽니다.",
   "Unpacked 3MF exceeds 200 MiB.": "압축을 푼 3MF가 200 MiB를 초과합니다.",
   "Too many 3MF materials.": "3MF 재질이 너무 많습니다.",

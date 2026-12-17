@@ -224,6 +224,27 @@ test("the first vertex of a painted loop does not interrupt an extrusion", () =>
   assert.ok(paths.every((p) => !p.closed));
 });
 
+test("paint lookup includes faces beyond four million decoded triangles", () => {
+  let code = "8";
+  for (let depth = 0; depth < 6; depth++) code = code.repeat(4) + "3";
+  const surface = {
+    vertices: [],
+    faces: [],
+    paint: [],
+    transform: new Matrix4(),
+  };
+  for (let i = 0; i < 1024; i++) {
+    const x = i % 32;
+    const y = Math.floor(i / 32);
+    surface.vertices.push(x, y, 0, x + 1, y, 0, x, y + 1, 0);
+    surface.faces.push(3 * i, 3 * i + 1, 3 * i + 2);
+    surface.paint.push(code);
+  }
+  const paint = surfacePaint([surface], 0);
+  assert.equal(paint(31.1, 31.2, 0, 0.1), 1);
+  assert.equal(paint(31.1, 31.2, 1, 0.1), 0);
+});
+
 test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => {
   const palette = projectPalette({
     [spectrumSettings]: strToU8(

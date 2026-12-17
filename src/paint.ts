@@ -84,7 +84,6 @@ export function surfacePaint(surfaces: Surface[], base: number) {
   );
   const tools: number[] = [];
   function emit(face: Triangle, tool = base) {
-    if (tools.length >= 4000000) throw Error("Too many painted triangles.");
     const offset = tools.length * 9;
     if (offset >= positions.length) {
       const larger = new Float32Array(positions.length * 2);
