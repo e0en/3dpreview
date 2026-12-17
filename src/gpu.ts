@@ -9,6 +9,7 @@ import profiles from "./materials.json";
 import lights from "./studio.json";
 
 import scene from "./scene.wgsl?raw";
+import layersShader from "./layers.wgsl?raw";
 import shader from "./print.wgsl?raw";
 import {
   backgrounds,
@@ -146,7 +147,12 @@ export async function renderer(
   });
   const format = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format, alphaMode: "opaque" });
-  const module = device.createShaderModule({ code: scene + shader });
+  // 768² columns of 12 packed u32 layers fit in the density grid’s 160³ pairs.
+  const columnWidth = 768;
+  const module = device.createShaderModule({
+    code:
+      scene + shader + layersShader.replace("COLUMN_WIDTH", columnWidth + "u"),
+  });
   const errors = (await module.getCompilationInfo()).messages.filter(
     (x) => x.type === "error",
   );
@@ -263,6 +269,11 @@ export async function renderer(
         texture: { viewDimension: "3d" },
         visibility: GPUShaderStage.FRAGMENT,
       },
+      {
+        binding: 9,
+        buffer: { type: "read-only-storage" },
+        visibility: GPUShaderStage.FRAGMENT,
+      },
       { binding: 7, texture: {}, visibility: GPUShaderStage.FRAGMENT },
       { binding: 6, texture: {}, visibility: GPUShaderStage.FRAGMENT },
       { binding: 4, sampler: {}, visibility: GPUShaderStage.FRAGMENT },
@@ -302,6 +313,31 @@ export async function renderer(
     buffers: [{ arrayStride: stride * 4, stepMode: "instance", attributes }],
   };
   const primitive: GPUPrimitiveState = { topology: "triangle-strip" };
+  const roofPipeline = device.createRenderPipeline({
+    layout: "auto",
+    primitive,
+    vertex: { ...vertex, entryPoint: "footprint" },
+    fragment: {
+      module,
+      entryPoint: "storeLayer",
+      targets: [{ format: "r8unorm", writeMask: 0 }],
+    },
+  });
+  const roofGroup = device.createBindGroup({
+    layout: roofPipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: uniforms } },
+      { binding: 1, resource: { buffer: volume.scratch } },
+    ],
+  });
+  const roofTarget = device
+    .createTexture({
+      size: [columnWidth, columnWidth],
+      format: "r8unorm",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    .createView();
+  let columnsReady = false;
   const depthStencil: GPUDepthStencilState = {
     format: "depth24plus-stencil8",
     depthWriteEnabled: true,
@@ -682,6 +718,7 @@ export async function renderer(
             oak.createView(),
             normals.createView(),
             volume.transmission,
+            { buffer: volume.scratch },
           ].map((resource, binding) => ({ resource, binding })),
         }),
       );
@@ -743,6 +780,15 @@ export async function renderer(
     const u = new Float32Array(uniformFloats);
     const transmitting = v.materials.some((m) => m.clear > 0);
     if (model.beadProfile) u.set(model.beadProfile, uniformFloats - 12);
+    const useColumns = v.blend && model.tools.length > 1;
+    if (useColumns)
+      u.set(
+        [
+          Math.max(dx + 2, dy + 2, columnWidth * 0.08),
+          Math.max(0.001, dz / 262142),
+        ],
+        uniformFloats - 10,
+      );
     u.set([...placement, +transmitting], uniformFloats - 8);
     u.set([softness, ...lightGain(v)], uniformFloats - 4);
     u.set([
@@ -882,11 +928,11 @@ export async function renderer(
       remaining -= count;
       return count;
     });
-    function paths(pass: GPURenderPassEncoder) {
+    function paths(pass: GPURenderPassEncoder, vertices = (sides + 1) * 2) {
       counts.forEach((count, i) => {
         if (count > 0) {
           pass.setVertexBuffer(0, buffers[i]);
-          pass.draw((sides + 1) * 2, count);
+          pass.draw(vertices, count);
         }
       });
     }
@@ -902,6 +948,20 @@ export async function renderer(
       transmissionKey = "";
       shadowLight = -1;
       volumeKey = key;
+      columnsReady = false;
+    }
+    if (useColumns && !columnsReady) {
+      cmd.clearBuffer(volume.scratch);
+      const roof = cmd.beginRenderPass({
+        colorAttachments: [
+          { view: roofTarget, loadOp: "clear", storeOp: "discard" },
+        ],
+      });
+      roof.setPipeline(roofPipeline);
+      roof.setBindGroup(0, roofGroup);
+      paths(roof, 4);
+      roof.end();
+      columnsReady = true;
     }
     const dyeKey = transmitting
       ? v.materials

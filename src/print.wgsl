@@ -29,7 +29,8 @@ struct Varying {
   @location(6) @interpolate(perspective,centroid) perimeter:f32,
   @location(7) @interpolate(perspective,centroid) straight:vec3f,
   @location(8) @interpolate(perspective,centroid) ends:vec2f,
-  @location(9) @interpolate(flat) stack:u32
+  @location(9) @interpolate(flat) stack:u32,
+  @location(10) @interpolate(perspective,centroid) section:vec2f
 }
 fn beadNormal(f:Varying)->vec3f {
   if(f.slot==32u){return normalize(f.normal);}
@@ -82,6 +83,7 @@ fn project(p:vec3f)->vec4f {
   o.slot=u32(packed)%32u;
   o.stack=u32(packed)>>9u;
   o.dim=dim;
+  o.section=vec2f(mix(a.z,b.z,f32(end)),section.x);
   return o;
 }
 
@@ -502,11 +504,8 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
   // bands on curved walls instead of visiting the same pixel repeatedly.
   let narrow=pitch<.8;
   let pixel=vec2i(f.clip.xy);
-  var sum=6.*base;
-  var transmission=6.*s.media[f.slot].blendTransmission;
   var k=6.*s.media[f.slot].absorption;
   var scatter=6.*s.media[f.slot].scattering;
-  var total=6.;
   var seen=1u<<f.slot;
   var repeated=false;
   for(var side=-1;side<=1;side+=2){
@@ -520,7 +519,6 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
       let id=u32(round(255.*sampleNormal.a));
       if(id==0u || id>32u){break;}
       let slot=id-1u;
-      let other=s.materials[slot];
       let normal=sampleNormal.xy*2.-1.;
       if(dot(normal,wall.xy)<.75*length(normal)){break;}
       let depth=(f.clip.z-textureLoad(surface,q,0))*s.eye.w;
@@ -533,22 +531,14 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
         last=slot;
       }
       let weight=f32(7-2*i);
-      sum+=weight*vec4f(linear(other.tint.rgb),other.finish.x);
-      transmission+=weight*s.media[slot].blendTransmission;
       k+=weight*s.media[slot].absorption;
       scatter+=weight*s.media[slot].scattering;
-      total+=weight;
     }
   }
   // Preserve single boundaries between solid regions.
   if(!repeated){return base;}
-  let average=sum/total;
-  if(transmission==0.){return average;}
-  // Thick-layer reflectance of the combined medium. The common weight
-  // cancels in this ratio. Only light crossing a layer sees other dyes.
-  let den=k+scatter+sqrt(k*(k+2.*scatter));
-  let reflected=select(average.rgb,scatter/max(den,vec3f(1e-6)),den>vec3f(1e-6));
-  return vec4f(mix(average.rgb,reflected,pow(transmission/total,f.dim.y)),average.a);
+  let resolved=smoothstep(.5,2.,pitch/s.pan.w);
+  return vec4f(wallColor(s.media[f.slot],f.dim,base.rgb,k,scatter,resolved),base.a);
 }
 
 // Default to the full shader while the requested pipeline compiles.
@@ -654,6 +644,11 @@ override useCarbon:bool = true;
     body=vec4f(mix(body.rgb,s.stacks[f.stack].rgb,reach),body.a);
   }else if(useColorMix && (bits&4u)!=0u && top<1.){
     body=mix(body,layerMix(f,shell,fit.w,body),1.-top);
+  }
+  if(useColorMix && (bits&4u)!=0u && s.columnExtent>0. && s.eye.z>0.){
+    // The column follows print Z. Near a top view it also covers curved walls.
+    let weight=mix(select(0.,top,shell.z>0.),1.,s.eye.z*s.eye.z);
+    body=mix(body,roofColor(f.world.xy,f.section.x,f.dim.y,f.section.y,f.slot,body),weight);
   }
   var pigment=body.rgb;
   diffuse+=covered*pigment*.5*vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);

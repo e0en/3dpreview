@@ -2175,3 +2175,110 @@ test("social cards are present before the viewer loads", () => {
   }
   assert.ok(statSync("dist/share.jpg").size > 0);
 });
+
+test("ColorMix respects layer thickness, wall resolution and opaque filaments", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
+    args: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("http://localhost/", (route) =>
+    route.fulfill({ body: "", contentType: "text/html" }),
+  );
+  await page.goto("http://localhost/");
+  const code =
+    readFileSync("src/scene.wgsl", "utf8") +
+    readFileSync("src/layers.wgsl", "utf8").replace("COLUMN_WIDTH", "1u") +
+    `
+    var<private> s:Scene;
+    @group(0) @binding(0) var<storage,read_write> result:array<f32>;
+    @compute @workgroup_size(1) fn check(){
+      s.columnStep=.001;
+      s.columnExtent=1.;
+      s.eye.z=1.;
+      // Pure scattering white over opaque black gives R = S*d / (1 + S*d).
+      s.media[0]=Medium(vec3f(0),.5,vec3f(10));
+      s.materials[0].tint=vec4f(1);
+      result[0]=roofColor(vec2f(0),.3,.1,0.,0u,vec4f(1)).r;
+      result[1]=roofColor(vec2f(0),.4,.2,0.,0u,vec4f(1)).r;
+      result[2]=roofColor(vec2f(0),.3,.1,0.,1u,vec4f(0)).r;
+      // At 0.8 radii the chord is 60% of the central thickness.
+      result[5]=roofColor(vec2f(0),.3,.1,.8,0u,vec4f(1)).r;
+      // The buried absorber has half-return thickness 0.1 mm.
+      s.media[1]=Medium(vec3f(3.465736),.5,vec3f(0));
+      result[3]=roofColor(vec2f(0),.3,.1,0.,0u,vec4f(1)).r;
+      s.media[1].blendTransmission=0.;
+      s.materials[1].tint=vec4f(1);
+      result[4]=roofColor(vec2f(0),.3,.1,0.,0u,vec4f(1)).r;
+      // K=1 and S=4 give 50% bulk reflection. A resolved wall adds
+      // the return from the exposed road, unless that road is opaque.
+      let dim=vec2f(.45,.1);
+      result[6]=wallColor(s.media[0],dim,vec3f(1),vec3f(1),vec3f(4),0.).r;
+      result[7]=wallColor(s.media[0],dim,vec3f(1),vec3f(1),vec3f(4),1.).r;
+      result[8]=wallColor(s.media[1],dim,vec3f(0),vec3f(1),vec3f(4),1.).r;
+    }`;
+  const samples = await page.evaluate(async (code) => {
+    const device = await (await navigator.gpu.requestAdapter()).requestDevice();
+    const pipeline = await device.createComputePipelineAsync({
+      layout: "auto",
+      compute: {
+        module: device.createShaderModule({ code }),
+        entryPoint: "check",
+      },
+    });
+    const output = device.createBuffer({
+      size: 36,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
+    const readback = device.createBuffer({
+      size: 36,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    const column = device.createBuffer({
+      size: 48,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    // Black at 0.2 mm, white at 0.1 mm.
+    device.queue.writeBuffer(
+      column,
+      0,
+      new Uint32Array([(201 << 14) | (50 << 5) | 1, (101 << 14) | (50 << 5)]),
+    );
+    const cmd = device.createCommandEncoder();
+    const pass = cmd.beginComputePass();
+    pass.setPipeline(pipeline);
+    for (const [group, binding, buffer] of [
+      [0, 0, output],
+      [1, 9, column],
+    ]) {
+      pass.setBindGroup(
+        group,
+        device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(group),
+          entries: [{ binding, resource: { buffer } }],
+        }),
+      );
+    }
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    cmd.copyBufferToBuffer(output, 0, readback, 0, 36);
+    device.queue.submit([cmd.finish()]);
+    await readback.mapAsync(GPUMapMode.READ);
+    return [...new Float32Array(readback.getMappedRange())];
+  }, code);
+  assert.deepEqual(
+    samples.map((x) => Math.round(x * 1000)),
+    [
+      500,
+      667,
+      0,
+      Math.round(1000 / (2 - 0.5 ** (Math.PI / 4))),
+      1000,
+      375,
+      500,
+      714,
+      0,
+    ],
+  );
+});

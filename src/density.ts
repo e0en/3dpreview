@@ -113,6 +113,7 @@ export async function densityGrid(
     fillDensity(cmd);
   }
   return {
+    scratch: mass,
     view: density.createView(),
     transmission: dye.createView(),
     fillTransmission,

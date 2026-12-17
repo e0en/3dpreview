@@ -27,7 +27,7 @@ Label shared images and videos as renders.
 
 - Up to 1 GiB for G-code and BGCode (including decoded data), 200 MiB for other files.
 - No support generation, printability checks, or G-code export.
-- Approximate colors and finishes. ColorMix blends can vary with zoom. No OBJ texture maps.
+- Approximate colors and finishes. ColorMix blends can vary with zoom. Views from above sample up to 12 extrusion layers vertically. The visible bead uses its local elliptical thickness, buried beads use their mean thickness, and the deepest material acts as a solid backing. No OBJ texture maps.
 - Video export requires a compatible browser encoder.
 
 ## Build
