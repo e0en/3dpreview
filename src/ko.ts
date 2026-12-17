@@ -262,6 +262,7 @@ const labels: Record<string, string> = {
     "WebGPU 호환 그래픽 장치를 찾지 못했습니다. 하드웨어 가속을 확인하거나 다른 기기에서 시도하세요.",
   "The browser could not create a WebGPU canvas. Close other graphics tabs and reload.":
     "WebGPU 캔버스를 만들지 못했습니다. 그래픽을 사용하는 다른 탭을 닫고 새로고침하세요.",
+  Reload: "새로고침",
   "The graphics device disconnected. Reload to try again.":
     "그래픽 장치 연결이 끊겼습니다. 새로고침하세요.",
   "Canvas unavailable.": "캔버스를 사용할 수 없습니다.",

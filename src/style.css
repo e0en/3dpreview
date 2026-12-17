@@ -291,6 +291,11 @@ strong {
   bottom: 12px;
   transform: translateX(-50%);
 }
+.failure > button {
+  margin: 14px auto 0;
+  min-height: 44px;
+  min-width: 120px;
+}
 .failure details {
   margin-top: 10px;
   font-size: 12px;

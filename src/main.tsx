@@ -25,6 +25,7 @@ import {
   ExternalLink,
   Trash2,
   Layers,
+  RefreshCw,
   RotateCcw,
   Minus,
   Plus,
@@ -1968,6 +1969,9 @@ function App() {
                 </details>
               </>
             )}
+            <button className="primary" onClick={() => location.reload()}>
+              <RefreshCw /> {t("Reload")}
+            </button>
           </div>
         ) : (
           busy &&

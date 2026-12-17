@@ -675,7 +675,11 @@ test(
     await t.test(
       "the demo and textures download while WebGPU starts",
       async (t) => {
-        const page = await browser.newPage({ serviceWorkers: "block" });
+        const page = await browser.newPage({
+          serviceWorkers: "block",
+          viewport: { width: 375, height: 812 },
+          hasTouch: true,
+        });
         t.after(() => page.close());
         await page.addInitScript(() => {
           const adapter = new Promise((resolve) => {
@@ -696,6 +700,16 @@ test(
         await page
           .getByText(/WebGPU found no compatible graphics adapter/)
           .waitFor();
+        const url = page.url();
+        await page
+          .getByRole("alert")
+          .getByRole("button", { name: "Reload" })
+          .tap();
+        await page.waitForFunction(
+          () => performance.getEntriesByType("navigation")[0].type === "reload",
+        );
+        assert.equal(page.url(), url);
+        await page.getByText("Starting WebGPU…").waitFor();
       },
     );
     await t.test("gallery links open the selected demo offline", async () => {
