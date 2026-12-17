@@ -261,54 +261,57 @@ test(
       executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
     });
     t.after(() => browser.close());
-    await t.test(
-      "demo links open offline and copy only the selected model",
-      async () => {
-        const page = await browser.newPage({
-          viewport: { width: 375, height: 812 },
-        });
-        const base = server.resolvedUrls.local[0];
-        await page.goto(base);
-        await page.evaluate(async () => {
-          localStorage.setItem("demo", "gridfinity");
-          await navigator.serviceWorker.ready;
-        });
-        await page.context().setOffline(true);
-        for (const id of [
-          "benchy",
-          "benchy-indx-8t",
-          "twist-vase",
-          "gridfinity",
-        ]) {
-          const link = base + "?demo=" + id;
-          await page.goto(link);
-          assert.equal(await page.getByLabel("Demo model").inputValue(), id);
-          assert.equal(await page.locator(".about-dialog[open]").count(), 0);
-        }
-        await page.goto(base + "?demo=multicolor&extra=private");
-        await page.evaluate(() => {
-          navigator.clipboard.writeText = async (value) => {
-            window.copied = value;
-          };
-        });
-        await page.getByRole("button", { name: "Copy demo link" }).click();
-        assert.equal(
-          await page.evaluate(() => window.copied),
-          base + "?demo=benchy-indx-8t",
-        );
+    await t.test("gallery links open the selected demo offline", async () => {
+      const page = await browser.newPage({
+        viewport: { width: 375, height: 812 },
+      });
+      const base = server.resolvedUrls.local[0];
+      await page.goto(base);
+      await page.evaluate(async () => {
+        localStorage.setItem("demo", "gridfinity");
+        await navigator.serviceWorker.ready;
+      });
+      await page.context().setOffline(true);
+      await page.goto(new URL("/about/", base).href);
+      await page.getByRole("link", { name: "Gallery", exact: true }).click();
+      await page.evaluate(() =>
+        Promise.all(Array.from(document.images, (img) => img.decode())),
+      );
+      const links = await page
+        .locator(".grid a")
+        .evaluateAll((nodes) => nodes.map((a) => a.href));
+      assert.equal(links.length, 4);
+      for (const link of links) {
+        await page.goto(link);
         assert.equal(
           await page.getByLabel("Demo model").inputValue(),
-          "benchy-indx-8t",
+          new URL(link).searchParams.get("demo"),
         );
-        await page.evaluate(() => localStorage.setItem("demo", "gridfinity"));
-        await page.goto(base + "?demo=unknown");
-        assert.equal(
-          await page.getByLabel("Demo model").inputValue(),
-          "gridfinity",
-        );
-        await page.close();
-      },
-    );
+        assert.equal(await page.locator(".about-dialog[open]").count(), 0);
+      }
+      await page.goto(base + "?demo=multicolor&extra=private");
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = async (value) => {
+          window.copied = value;
+        };
+      });
+      await page.getByRole("button", { name: "Copy demo link" }).click();
+      assert.equal(
+        await page.evaluate(() => window.copied),
+        base + "?demo=benchy-indx-8t",
+      );
+      assert.equal(
+        await page.getByLabel("Demo model").inputValue(),
+        "benchy-indx-8t",
+      );
+      await page.evaluate(() => localStorage.setItem("demo", "gridfinity"));
+      await page.goto(base + "?demo=unknown");
+      assert.equal(
+        await page.getByLabel("Demo model").inputValue(),
+        "gridfinity",
+      );
+      await page.close();
+    });
     await t.test(
       "first visit shows About and the menu reopens it offline",
       async () => {
@@ -379,15 +382,15 @@ test(
           .waitFor();
         assert.equal(
           await dialog
-            .getByRole("link", { name: "View on GitHub" })
-            .getAttribute("href"),
-          "https://github.com/e0en/3dpreview",
+            .getByRole("link", { name: /GitHub|Source code/ })
+            .count(),
+          1,
         );
         assert.equal(
           await dialog
-            .getByRole("link", { name: "Source code" })
+            .getByRole("link", { name: "Source code on GitHub" })
             .getAttribute("href"),
-          "/source/",
+          "https://github.com/e0en/3dpreview",
         );
         const [licenses] = await Promise.all([
           intro.waitForEvent("popup"),
@@ -1656,17 +1659,18 @@ test("gyroid stays on its periodic surface through both scan directions", async 
 });
 
 test("social cards are present before the viewer loads", () => {
-  const html = readFileSync("dist/index.html", "utf8");
-  assert.match(html, /property="og:title"/);
-  assert.match(html, /property="og:description"/);
-  assert.match(
-    html,
-    /property="og:url"\s+content="https:\/\/3dpreview\.2501\.dev\/"/,
-  );
-  assert.match(
-    html,
-    /property="og:image"\s+content="https:\/\/3dpreview\.2501\.dev\/share.jpg"/,
-  );
-  assert.match(html, /name="twitter:card" content="summary_large_image"/);
+  for (const path of ["", "gallery/", "about/"]) {
+    const html = readFileSync("dist/" + path + "index.html", "utf8");
+    assert.match(html, /property="og:title"/);
+    assert.match(html, /property="og:description"/);
+    assert.ok(
+      html.includes('content="https://3dpreview.2501.dev/' + path + '"'),
+    );
+    assert.match(
+      html,
+      /property="og:image"\s+content="https:\/\/3dpreview\.2501\.dev\/share.jpg"/,
+    );
+    assert.match(html, /name="twitter:card" content="summary_large_image"/);
+  }
   assert.ok(statSync("dist/share.jpg").size > 0);
 });

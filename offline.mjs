@@ -21,7 +21,7 @@ self.addEventListener('install', e => e.waitUntil(caches.open(key).then(c=>c.add
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('print-preview-')&&k!==key).map(k=>caches.delete(k)))).then(()=>clients.claim())))
 self.addEventListener('fetch',e=>{
  const url=new URL(e.request.url)
- const path=['/index.html','/preview/'].includes(url.pathname)?'/':url.pathname
+ const path=['/index.html','/preview/'].includes(url.pathname)?'/':url.pathname.endsWith('/') && url.pathname!=='/' ? url.pathname+'index.html' : url.pathname
  if(e.request.method!=='GET'||url.origin!==location.origin||!paths.includes(path))return
  if(e.request.mode==='navigate'&&path==='/'){
    if(url.searchParams.has('share')){e.respondWith(caches.open(key).then(c=>c.match('/')));return}

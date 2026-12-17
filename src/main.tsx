@@ -487,6 +487,12 @@ function AppSettings({
           <p>{t("Not affiliated with Prusa Research or Printables.")}</p>
           <div className="row actions">
             <div className="license-links">
+              <a href="/gallery/" target="_blank" rel="noopener">
+                {t("Render gallery")} <ExternalLink />
+              </a>
+              <a href="/about/" target="_blank" rel="noopener">
+                {t("How it works")} <ExternalLink />
+              </a>
               <a href="https://2501.dev/" target="_blank" rel="author noopener">
                 {t("Created by e0en")} · 2501.dev <ExternalLink />
               </a>
@@ -495,17 +501,8 @@ function AppSettings({
                 target="_blank"
                 rel="noopener"
               >
-                {t("View on GitHub")} <ExternalLink />
+                {t("Source code on GitHub")} <ExternalLink />
               </a>
-              {import.meta.env.PROD ? (
-                <a href="/source/" target="_blank" rel="noopener">
-                  {t("Source code")} <ExternalLink />
-                </a>
-              ) : (
-                <a href="/agpl.txt" target="_blank" rel="noopener">
-                  AGPL v3 <ExternalLink />
-                </a>
-              )}
               <a href="/licenses.txt" target="_blank" rel="noopener">
                 {t("Third-party licenses")} <ExternalLink />
               </a>

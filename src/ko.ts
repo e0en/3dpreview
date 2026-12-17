@@ -1,4 +1,6 @@
 const labels: Record<string, string> = {
+  "Render gallery": "렌더링 갤러리",
+  "How it works": "사용 방법",
   "Demo link copied.": "예제 링크를 복사했습니다.",
   "Could not copy the link.": "링크를 복사하지 못했습니다.",
   "Copy demo link": "예제 링크 복사",
@@ -52,8 +54,7 @@ const labels: Record<string, string> = {
   "Not affiliated with Prusa Research or Printables.":
     "Prusa Research나 Printables의 공식 앱이 아닙니다.",
   "Created by e0en": "만든 이 e0en",
-  "View on GitHub": "GitHub에서 보기",
-  "Source code": "소스 코드",
+  "Source code on GitHub": "GitHub에서 소스 코드 보기",
   "Third-party licenses": "오픈 소스 라이선스",
   "Get started": "시작하기",
   Done: "확인",

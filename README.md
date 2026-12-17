@@ -2,7 +2,7 @@
 
 Preview FDM prints layer by layer in a WebGPU browser. Your files stay on your device.
 
-[Try a demo](https://3dpreview.2501.dev/gallery/) · [Viewer guide](https://3dpreview.2501.dev/about/) · Created by e0en at [2501.dev](https://2501.dev/)
+[Try a demo](https://3dpreview.2501.dev/) · Created by e0en at [2501.dev](https://2501.dev/)
 
 ![Eight-color 3DBenchy with the Galaxy filament preset selected for the hull](docs/preview.png)
 
