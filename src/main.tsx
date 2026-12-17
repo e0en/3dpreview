@@ -105,7 +105,7 @@ const linkedDemo = demos.find(
 function demoDefault(id: Demo["id"], tool: number) {
   if (id === "gridfinity") return material(0, swatches[8]);
   if (id === "benchy") return material(2, swatches[0]);
-  if (id === "twist-vase") return { ...material(6, "#35B878"), clear: 80 };
+  if (id === "twist-vase") return material(6, "#35B878");
   return benchyMaterials[tool];
 }
 

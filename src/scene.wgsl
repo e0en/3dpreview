@@ -4,5 +4,9 @@ struct Inclusions { tint:vec4f, distribution:vec4f }
 struct Scene {
   right:vec4f, up:vec4f, eye:vec4f, center:vec4f, pan:vec4f,
   background:vec4f, size:vec4f, directions:array<vec4f,5>,
-  inclusions:array<Inclusions,2>, materials:array<Material,32>, banana:vec4f, light:vec4f
+  inclusions:array<Inclusions,2>, materials:array<Material,32>, banana:vec3f, transmitting:f32, light:vec4f
+}
+
+fn linear(c:vec3f)->vec3f {
+  return select(pow((c+.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(.04045));
 }

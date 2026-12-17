@@ -99,3 +99,25 @@ fn reduce(@builtin(global_invocation_id) id:vec3u) {
   let uv=(vec3f(id)+.5)/vec3f(size);
   textureStore(outputVolume,id,textureSampleLevel(previous,filtering,uv,0.));
 }
+
+// Resolve slot IDs before filtering. Empty cells contribute no dye, and
+// opaque material contributes mass without transmitting light.
+@compute @workgroup_size(4,4,4)
+fn transmission(@builtin(global_invocation_id) id:vec3u) {
+  if(any(id>=textureDimensions(outputVolume))){return;}
+  var sum=vec4f(0);
+  for(var i=0u;i<8u;i++){
+    let offset=vec3u(i&1u,(i>>1u)&1u,i>>2u);
+    let cell=textureLoad(previous,2u*id+offset,0);
+    if(cell.r==0.){continue;}
+    let slot=u32(round(cell.b*255.));
+    sum.a+=cell.r;
+    if(slot<32u){
+      let m=scene.materials[slot];
+      let pigment=linear(m.tint.rgb);
+      let peak=max(.0001,max(pigment.r,max(pigment.g,pigment.b)));
+      sum+=vec4f(cell.r*m.finish.x*pigment/peak,0.);
+    }
+  }
+  textureStore(outputVolume,id,sum/8.);
+}

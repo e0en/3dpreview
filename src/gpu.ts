@@ -234,6 +234,11 @@ export async function renderer(
       { binding: 1, texture: {}, visibility: GPUShaderStage.FRAGMENT },
       { binding: 2, sampler: {}, visibility: GPUShaderStage.FRAGMENT },
       {
+        binding: 8,
+        texture: { viewDimension: "3d" },
+        visibility: GPUShaderStage.FRAGMENT,
+      },
+      {
         binding: 3,
         texture: { viewDimension: "3d" },
         visibility: GPUShaderStage.FRAGMENT,
@@ -253,6 +258,7 @@ export async function renderer(
     cameraDepth: GPUTexture,
     lightGroups: GPUBindGroup[] = [],
     shadowLight = -1,
+    transmissionKey = "",
     volumeKey = "";
   const pipelineLayout = device.createPipelineLayout({
     bindGroupLayouts: [layout, lighting],
@@ -654,6 +660,7 @@ export async function renderer(
             cameraDepth.createView({ aspect: "depth-only" }),
             oak.createView(),
             normals.createView(),
+            volume.transmission,
           ].map((resource, binding) => ({ resource, binding })),
         }),
       );
@@ -713,7 +720,8 @@ export async function renderer(
     );
     const sides = 8;
     const u = new Float32Array(uniformFloats);
-    u.set(placement, uniformFloats - 8);
+    const transmitting = v.materials.some((m) => m.clear > 0);
+    u.set([...placement, +transmitting], uniformFloats - 8);
     u.set([softness, ...lightGain(v)], uniformFloats - 4);
     u.set([
       -sa,
@@ -843,8 +851,19 @@ export async function renderer(
           [...counts, banana.mass.length / stride],
         );
       else volume.rebuild(cmd, buffers, counts);
+      transmissionKey = "";
       shadowLight = -1;
       volumeKey = key;
+    }
+    const dyeKey = transmitting
+      ? v.materials
+          .map((m) => (m.clear ? m.color + "/" + m.clear : ""))
+          .join(",")
+      : "";
+    if (transmissionKey !== dyeKey) {
+      if (transmitting) volume.fillTransmission(cmd);
+      transmissionKey = dyeKey;
+      shadowLight = -1;
     }
     if (shadowLight !== v.light) {
       const bake = cmd.beginRenderPass({

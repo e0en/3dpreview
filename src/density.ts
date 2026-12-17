@@ -21,42 +21,70 @@ export async function densityGrid(
       layout: "auto",
       compute: { module, entryPoint },
     });
-  const [deposit, fill, reduce] = await Promise.all(
-    ["deposit", "fill", "reduce"].map(pipeline),
+  const [deposit, fill, reduce, transmission] = await Promise.all(
+    ["deposit", "fill", "reduce", "transmission"].map(pipeline),
   );
   const mass = device.createBuffer({
     size: gridSize ** 3 * 2 * Uint32Array.BYTES_PER_ELEMENT,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
   });
-  const density = device.createTexture({
-    dimension: "3d",
-    size: [gridSize, gridSize, gridSize],
-    format: "rgba8unorm",
-    mipLevelCount: 5,
-    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-  });
+  const grid = (size: number, mipLevelCount: number) =>
+    device.createTexture({
+      dimension: "3d",
+      size: [size, size, size],
+      format: "rgba8unorm",
+      mipLevelCount,
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+  const density = grid(gridSize, 5);
+  const dye = grid(gridSize / 2, 4);
   const sampler = device.createSampler({
     minFilter: "linear",
     magFilter: "linear",
     mipmapFilter: "linear",
   });
-  const levels = Array.from({ length: 5 }, (_, i) =>
-    density.createView({ baseMipLevel: i, mipLevelCount: 1 }),
-  );
-  const mipGroups = levels.map((view, i) =>
-    device.createBindGroup({
-      layout: (i === 0 ? fill : reduce).getBindGroupLayout(0),
-      entries: [
-        { binding: 3, resource: view },
-        ...(i === 0
-          ? [{ binding: 0, resource: { buffer: mass } }]
-          : [
-              { binding: 4, resource: levels[i - 1] },
-              { binding: 5, resource: sampler },
-            ]),
-      ],
-    }),
-  );
+  function mipChain(
+    texture: GPUTexture,
+    first: GPUComputePipeline,
+    inputs: GPUBindGroupEntry[],
+  ) {
+    const levels = Array.from({ length: texture.mipLevelCount }, (_, i) =>
+      texture.createView({ baseMipLevel: i, mipLevelCount: 1 }),
+    );
+    const groups = levels.map((view, i) => {
+      const pipeline = i === 0 ? first : reduce;
+      const group = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 3, resource: view },
+          ...(i === 0
+            ? inputs
+            : [
+                { binding: 4, resource: levels[i - 1] },
+                { binding: 5, resource: sampler },
+              ]),
+        ],
+      });
+      return { pipeline, group };
+    });
+    return (cmd: GPUCommandEncoder) => {
+      const pass = cmd.beginComputePass();
+      groups.forEach(({ pipeline, group }, i) => {
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group);
+        const n = Math.ceil((texture.width >> i) / 4);
+        pass.dispatchWorkgroups(n, n, n);
+      });
+      pass.end();
+    };
+  }
+  const fillDensity = mipChain(density, fill, [
+    { binding: 0, resource: { buffer: mass } },
+  ]);
+  const fillTransmission = mipChain(dye, transmission, [
+    { binding: 2, resource: { buffer: uniforms } },
+    { binding: 4, resource: density.createView({ mipLevelCount: 1 }) },
+  ]);
   function rebuild(
     cmd: GPUCommandEncoder,
     buffers: GPUBuffer[],
@@ -81,16 +109,13 @@ export async function densityGrid(
       );
       pass.dispatchWorkgroups(Math.ceil(count / 64));
     });
-    mipGroups.forEach((group, i) => {
-      pass.setPipeline(i === 0 ? fill : reduce);
-      pass.setBindGroup(0, group);
-      const n = Math.ceil((gridSize >> i) / 4);
-      pass.dispatchWorkgroups(n, n, n);
-    });
     pass.end();
+    fillDensity(cmd);
   }
   return {
     view: density.createView(),
+    transmission: dye.createView(),
+    fillTransmission,
     sampler,
     rebuild,
   };

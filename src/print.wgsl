@@ -10,6 +10,7 @@
 @group(2) @binding(0) var shadowMap:texture_2d<f32>;
 @group(2) @binding(1) var mirrorMap:texture_2d<f32>;
 
+@group(1) @binding(8) var dye:texture_3d<f32>;
 @group(1) @binding(7) var normals:texture_2d<f32>;
 @fragment fn surfaceNormal(f:Varying)->@location(0) vec4f {
   return vec4f(.5+.5*beadNormal(f),1.);
@@ -83,9 +84,6 @@ fn pixelMM()->f32 { return 2.*s.up.w/s.size.y; }
 fn panorama(d:vec3f)->vec2f {
   return vec2f(atan2(d.y,d.x+1e-8)/(2.*PI)+.5,.5-asin(clamp(d.z,-1.,1.))/PI);
 }
-fn linear(c:vec3f)->vec3f {
-  return select(pow((c+.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(.04045));
-}
 // Khronos PBR Neutral.
 fn displayColor(input:vec3f)->vec3f {
   let darkest=min(input.r,min(input.g,input.b));
@@ -158,18 +156,23 @@ fn shellNormal(f:Varying,local:vec3f)->vec4f {
   return vec4f(normalize(mix(fallback.xyz,fit,coverage)),coverage);
 }
 
-// The cone footprint selects the density mip. Distances are in millimetres.
-fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32)->f32 {
-  let pitch=s.center.w;
-  let size=pitch*s.size.w;
-  let origin=p-s.center.xyz;
+fn volumeInterval(origin:vec3f,dir:vec3f,size:f32)->vec2f {
   let safeDir=select(vec3f(.000001),dir,abs(dir)>vec3f(.000001));
   let a=(-.5*size-origin)/safeDir;
   let b=(.5*size-origin)/safeDir;
   let lo=min(a,b);
   let hi=max(a,b);
-  var start=max(0.,max(lo.x,max(lo.y,lo.z)));
-  let stop=min(hi.x,min(hi.y,hi.z));
+  return vec2f(max(0.,max(lo.x,max(lo.y,lo.z))),min(hi.x,min(hi.y,hi.z)));
+}
+
+// The cone footprint selects the density mip. Distances are in millimetres.
+fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32)->f32 {
+  let pitch=s.center.w;
+  let size=pitch*s.size.w;
+  let origin=p-s.center.xyz;
+  let bounds=volumeInterval(origin,dir,size);
+  var start=bounds.x;
+  let stop=bounds.y;
   var stepLength=max(.85*pitch,start*aperture*.45);
   var openArea=1.;
   for(var i=0;i<21&&start<stop&&openArea>.01;i++){
@@ -639,10 +642,39 @@ fn tabletop(plane:vec3f,q:vec3f,uv:vec2f,base:vec3f)->vec3f {
   }
   return vec4f(mix(base,color,smoothstep(.001,.07,s.eye.z)),0.);
 }
+// Trace in voxels. A wider cone averages thin walls over more cells, so
+// integrate the density over the distance covered by each sample.
+fn floorVisibility(origin:vec3f,dir:vec3f,aperture:f32)->vec3f {
+  let bounds=volumeInterval(origin,dir,s.size.w);
+  var t=bounds.x;
+  var depth=0.;
+  var path=vec4f(0);
+  while(t<bounds.y && (depth<5. || s.transmitting>0.)){
+    let stepSize=min(clamp(.7*t*aperture,.8,11.),bounds.y-t);
+    let mid=t+.5*stepSize;
+    let footprint=clamp(mid*aperture,1.,16.);
+    let uv=(origin+mid*dir)/s.size.w+.5;
+    let lod=log2(footprint);
+    let mass=textureSampleLevel(density,volumeSampler,uv,lod).r;
+    if(s.transmitting>0.){
+      path+=textureSampleLevel(dye,volumeSampler,uv,max(0.,lod-1.))*stepSize;
+    }
+    depth+=mass*stepSize*inverseSqrt(footprint);
+    t+=stepSize;
+  }
+  let open=exp(-1.25*depth);
+  if(path.a<=0. || open>=1.){return vec3f(open);}
+  // The slider and dye specify transmission per millimetre of material
+  // along the covered part of the cone.
+  let mm=path.a*s.center.w/(1.-open);
+  let through=pow(min(path.rgb/path.a,vec3f(1)),vec3f(mm));
+  return vec3f(open)+(1.-open)*through;
+}
+
 // Cache relative incident light on the table.
 // Sample an extended source around each studio direction.
 @fragment fn floorLight(@builtin(position) pos:vec4f)->@location(0) vec4f {
-  let p=s.center.xyz+vec3f((pos.xy-1.5*s.size.w)*s.center.w,-s.size.z);
+  let p=vec3f(pos.xy-1.5*s.size.w,-s.size.z/s.center.w);
   var total=vec3f(0);
   var incident=vec3f(0);
   for(var i=0u;i<5u;i++){
@@ -651,13 +683,19 @@ fn tabletop(plane:vec3f,q:vec3f,uv:vec2f,base:vec3f)->vec3f {
     let axis=normalize(vec3f(dir.xy,max(.3,dir.z)));
     let side=normalize(vec3f(-axis.y,axis.x,0));
     let up=cross(axis,side);
-    var visible=0.;
-    for(var j=0;j<7;j++){
+    var visible=vec3f(0);
+    var weight=0.;
+    const samples=13;
+    for(var j=0;j<samples;j++){
       let angle=2.39996323*f32(j)+f32(i);
-      let ray=normalize(axis+.48*s.light.x*sqrt(f32(j)/7.)*(cos(angle)*side+sin(angle)*up));
-      visible+=coneVisibility(p,ray,.45*s.light.x);
+      let radius=.48*s.light.x*sqrt((f32(j)+.5)/f32(samples));
+      let ray=normalize(axis+radius*(cos(angle)*side+sin(angle)*up));
+      if(ray.z>0.){
+        visible+=ray.z*floorVisibility(p,ray,.45*s.light.x);
+        weight+=ray.z;
+      }
     }
-    incident+=sector*visible/7.;
+    incident+=sector*(visible/weight);
     total+=sector;
   }
   return vec4f(incident/max(total,vec3f(.001)),1.);
