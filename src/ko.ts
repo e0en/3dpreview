@@ -46,7 +46,17 @@ const labels: Record<string, string> = {
   "Never share renders as photos of prints.":
     "렌더링 이미지를 실물 사진으로 공유하지 마세요.",
   Limitations: "제한 사항",
-  "ColorMix is not supported.": "ColorMix는 지원하지 않습니다.",
+  "ColorMix blends are approximate and may vary with zoom.":
+    "ColorMix 혼합색은 근사값이며 확대 배율에 따라 달라질 수 있습니다.",
+  "Blend alternating layers across all filament slots":
+    "모든 필라멘트 슬롯에서 교대로 쌓인 층의 색을 혼합합니다.",
+  "Gold Glitter": "골드 글리터",
+  "Silver Glitter": "실버 글리터",
+  Cyan: "시안",
+  Magenta: "마젠타",
+  Yellow: "노랑",
+  White: "흰색",
+  Black: "검정",
   "No printability checks or G-code export.":
     "출력 가능 여부 확인과 G-code 내보내기는 지원하지 않습니다.",
   "Requires WebGPU. G-code and BGCode up to 1 GiB, other files up to 200 MiB.":

@@ -10,6 +10,7 @@ import {
   projectPalette,
   projectSettings,
   prusaSettings,
+  spectrumSettings,
 } from "./palette.ts";
 import { limit, type Model } from "./path.ts";
 
@@ -403,7 +404,12 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
     filter: (f) => {
       if (!/\.model$/i.test(f.name)) {
         if (
-          ![projectSettings, prusaSettings, ...modelSettings].includes(f.name)
+          ![
+            projectSettings,
+            prusaSettings,
+            spectrumSettings,
+            ...modelSettings,
+          ].includes(f.name)
         )
           return false;
         if (f.originalSize > 2 ** 22) throw Error("3MF settings too large.");
@@ -438,8 +444,19 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
     const materials = new Map<string, number>();
     const path = "/" + file.replace(/^\//, "");
     const parser = new SaxesParser();
+    let versionTag = false,
+      extendedPaint = false;
+    parser.on("text", (value) => {
+      if (versionTag) extendedPaint = Number(value) >= 2;
+    });
+    parser.on("closetag", () => {
+      versionTag = false;
+    });
     parser.on("opentag", ({ name, attributes: a }) => {
       switch (name.split(":").pop()) {
+        case "metadata":
+          versionTag = a.name === "slic3rpe:MmPaintingVersion";
+          break;
         case "model":
           if (a.unit) scale = units.get(a.unit) ?? NaN;
           break;
@@ -464,6 +481,7 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
             faces: [],
             components: [],
             paint: [],
+            extendedPaint,
             tool: materials.get(a.pid + "/" + a.pindex),
           };
           parts.set(path + "#" + a.id, part);
@@ -546,7 +564,7 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
         place(child, matrix, part.id, tool, depth + 1);
       return;
     }
-    const { vertices, faces, paint } = part;
+    const { vertices, faces, paint, extendedPaint } = part;
     if ((expanded += faces.length / 3) > maxFaces) throw Error(tooLarge);
     function add(slot: number, start: number, end: number) {
       if (end === start) return;
@@ -565,6 +583,7 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
         vertices,
         faces: indices,
         paint: paint.slice(start, end),
+        extendedPaint,
         transform: matrix,
       });
       groups.set(slot, group);

@@ -12,6 +12,9 @@ Preview FDM prints layer by layer in a WebGPU browser. Your files stay on your d
 - Inspect G-code and BGCode layer by layer, including multicolor prints.
 - Preview spiral vase mode and import OBJ colors from MTL files.
 - Adjust filament colors and finishes. Tune color temperature and intensity for each of three lighting presets.
+- Detect ColorMix BGCode by project or profile name and common CMYW, CMYK and CMYWK palettes. Match swatches by tool number.
+- Choose ColorMix colors from **Color**. Toggle **ColorMix** below **Glitter** to blend alternating layers across all filament slots. For opaque ordinary filaments the blend uses 30% transmission without changing the surface settings.
+- Slice Prusa Full Spectrum 3MF projects using their physical colors and virtual mixing ratios. The layer sequence is approximate. Fuzzy skin is not simulated.
 - Export watermarked PNGs with the scene or a transparent background.
 - Record watermarked turntable videos and timelapses.
 - Switch between English and Korean.
@@ -23,7 +26,7 @@ Label shared images and videos as renders.
 
 - Up to 1 GiB for G-code and BGCode (including decoded data), 200 MiB for other files.
 - No support generation, printability checks, or G-code export.
-- Approximate colors and finishes. No ColorMix or OBJ texture maps.
+- Approximate colors and finishes. ColorMix blends can vary with zoom. No OBJ texture maps.
 - Video export requires a compatible browser encoder.
 
 ## Build

@@ -1,3 +1,6 @@
+import { Matrix4 } from "three";
+import { surfacePaint } from "./src/paint.ts";
+import { projectPalette, spectrumSettings } from "./src/palette.ts";
 import { infill } from "./src/infill.ts";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -5,7 +8,18 @@ import { test } from "node:test";
 import { zipSync, strToU8 } from "fflate";
 import { chromium } from "playwright-core";
 import init from "manifold-3d";
-import { lightGain, neutralLight, useDarkWatermark } from "./src/material.ts";
+import {
+  colorMix,
+  detectColorMix,
+  importedMaterial,
+  colorMixMedium,
+  material,
+  restoreMaterial,
+  shaderFeatures,
+  lightGain,
+  neutralLight,
+  useDarkWatermark,
+} from "./src/material.ts";
 import { memoryWarning } from "./src/memory.ts";
 import {
   checkFileSize,
@@ -53,6 +67,177 @@ G1 X20 E1`),
   assert.notEqual(runs[1], runs[2]);
   assert.ok(path[0] < 0 && path[6] < 0.42);
   assert.ok(path.at(-stride + 3) > 20 && path.at(-2) < 0.42);
+});
+
+test("ColorMix BGCode matches physical tools even when extrusion starts out of order", () => {
+  for (const [order, colors] of [
+    ["CMYW", ["#00ffff", "#ff0080", "#ffff00", "#ffffff"]],
+    ["CMYK", ["#00FFFF", "#FF00FF", "#FFFF00", "#000000"]],
+    ["CMYKW", ["#00FFFF", "#FF0080", "#FFFF00", "#808080", "#FFFFFF"]],
+    [
+      "CMYWKGS",
+      [
+        "#00FFFF",
+        "#FF00FF",
+        "#FFFF00",
+        "#FFFFFF",
+        "#000000",
+        "#FFFF80",
+        "#C0C0C0",
+      ],
+    ],
+  ]) {
+    const tools = colors.map((_, t) => t).reverse();
+    const slots = detectColorMix(tools, colors, "unnamed.bgcode", {});
+    assert.equal(
+      tools
+        .map((t) => slots[t])
+        .reverse()
+        .join(""),
+      order,
+    );
+    for (const [i, t] of tools.entries()) {
+      assert.deepEqual(
+        importedMaterial({ tools, colors, colorMix: slots }, i),
+        colorMix.find((p) => p.code === order[t]).settings,
+      );
+    }
+  }
+  const colors = ["#FFFFFF", "#000000"];
+  assert.equal(detectColorMix([1, 0], colors, "regular.bgcode", {}), undefined);
+  assert.deepEqual(
+    detectColorMix([1, 0], colors, "colormix_shady_fish.bgcode", {}),
+    { 0: "W", 1: "K" },
+  );
+  assert.deepEqual(
+    detectColorMix([2, 0], ["#014578", , "#FFFFFF"], "model.bgcode", {
+      filament_settings_id: "Prusament PLA ColorMix Cyan;;PLA",
+    }),
+    { 0: "C", 2: "W" },
+  );
+  assert.deepEqual(detectColorMix([3, 1, 0, 2], [], "cube-CMYK.bgcode", {}), {
+    0: "C",
+    1: "M",
+    2: "Y",
+    3: "K",
+  });
+});
+
+test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => {
+  const palette = projectPalette({
+    [spectrumSettings]: strToU8(
+      JSON.stringify({
+        physical_extruders: [
+          { id: 1, color: "#123456" },
+          { id: 2, color: "#ABCDEF" },
+        ],
+        virtual_extruders: [
+          {
+            id: 26,
+            components: [
+              { extruder: 1, ratio: 0.25 },
+              { extruder: 2, ratio: 0.75 },
+            ],
+          },
+        ],
+      }),
+    ),
+  });
+  const surface = {
+    vertices: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+    faces: [0, 1, 2],
+    paint: ["09EC"],
+    transform: new Matrix4(),
+    extendedPaint: true,
+  };
+  const paint = surfacePaint([surface], 0);
+  const tool = paint(0.2, 0.2, 0, 1);
+  assert.equal(tool, 25);
+  assert.throws(
+    () => surfacePaint([{ ...surface, paint: ["0EC"] }], 0),
+    /paint data/,
+  );
+  assert.equal(
+    surfacePaint([{ ...surface, paint: ["EC"], extendedPaint: false }], 0)(
+      0.2,
+      0.2,
+      0,
+      1,
+    ),
+    16,
+  );
+  const paths = Array.from({ length: 8 }, (_, i) => ({
+    points: [
+      [0, 0],
+      [10, 0],
+    ],
+    z: 0.2 * (i + 1),
+    height: 0.2,
+    width: 0.45,
+    closed: false,
+    tool,
+  }));
+  const m = parse(
+    paths.flatMap((p) => [p, p]),
+    palette,
+  );
+  assert.deepEqual(m.colors, ["#123456", "#ABCDEF"]);
+  const tools = m.layers.map(
+    (end) => m.tools[m.chunks[0][(end - 1) * stride + 8] % 32],
+  );
+  assert.deepEqual(tools, [1, 0, 1, 1, 1, 0, 1, 1]);
+  assert.throws(
+    () =>
+      projectPalette({
+        [spectrumSettings]: strToU8(
+          JSON.stringify({
+            physical_extruders: [],
+            virtual_extruders: [
+              { id: 5, components: [{ extruder: 9, ratio: 1 }] },
+            ],
+          }),
+        ),
+      }),
+    /paint data/,
+  );
+});
+
+test("ColorMix survives saved materials and includes opaque black", () => {
+  const black = colorMix.find((p) => p.name === "Black").settings;
+  assert.equal(black.clear, 0);
+  const plain = material(0, black.color);
+  assert.equal(shaderFeatures([plain, material(6)], false).useColorMix, 0);
+  assert.equal(shaderFeatures([plain, material()], true).useColorMix, 1);
+  assert.equal(shaderFeatures([plain, black], false).useColorMix, 0);
+  for (const { settings } of colorMix) {
+    const restored = restoreMaterial(JSON.stringify(settings));
+    assert.deepEqual(restored, settings);
+    assert.equal(shaderFeatures([plain, restored], true).useColorMix, 1);
+  }
+});
+
+test("ColorMix coefficients remain finite for opaque and transparent swatches", () => {
+  for (const color of ["#000000", "#FFFFFF", "#00BBD6", "#232323"]) {
+    for (const clear of [0, 50, 100]) {
+      const { absorption, scattering } = colorMixMedium(color, clear);
+      for (const value of [...absorption, ...scattering])
+        assert.ok(Number.isFinite(value) && value >= 0);
+    }
+  }
+  const white = colorMixMedium("#FFFFFF", 50);
+  assert.ok(white.absorption.every((k) => k === 0));
+  assert.deepEqual(white.scattering, [1, 1, 1]);
+});
+
+test("ColorMix coefficients reproduce the swatch and 1 mm transmission", () => {
+  const { absorption, scattering } = colorMixMedium("#808080", 40);
+  const k = absorption[0],
+    s = scattering[0];
+  const b = Math.sqrt(k * (k + 2 * s));
+  const reflectance = s / (k + s + b);
+  const transmission = b / (b * Math.cosh(b) + (k + s) * Math.sinh(b));
+  assert.ok(Math.abs(reflectance - 0.2158605) < 1e-6);
+  assert.ok(Math.abs(transmission - 0.4) < 1e-6);
 });
 
 test("lighting gains preserve neutral colors and scale linear light", () => {
@@ -549,6 +734,48 @@ test(
         await page.close();
       },
     );
+    await t.test(
+      "ColorMix colors and blending are independent filament controls",
+      async () => {
+        const page = await browser.newPage();
+        await page.goto(server.resolvedUrls.local[0]);
+        await page.getByText("Get started").click();
+        const panel = page.locator(".filament");
+        const colors = panel.getByRole("group", { name: "Filament colors" });
+        const blend = panel.getByRole("switch", {
+          name: "ColorMix",
+          exact: true,
+        });
+        assert.deepEqual(await panel.getByRole("switch").allTextContents(), [
+          "Silk",
+          "Particles",
+          "Glitter",
+          "ColorMix",
+        ]);
+        const values = () =>
+          panel
+            .getByRole("slider")
+            .evaluateAll((inputs) => inputs.map((input) => input.value));
+        const initial = await values();
+        const hex = page.getByLabel("Hex color", { exact: true });
+        await blend.click();
+        for (const { name, settings } of colorMix) {
+          const swatch = colors.getByRole("button", {
+            name: "ColorMix · " + name,
+          });
+          await swatch.click();
+          assert.equal(await swatch.getAttribute("aria-pressed"), "true");
+          assert.equal(await hex.inputValue(), settings.color);
+          assert.deepEqual(await values(), initial);
+        }
+        assert.equal(await blend.getAttribute("aria-checked"), "true");
+        await blend.click();
+        await colors.getByRole("button", { name: "ColorMix · Cyan" }).click();
+        assert.equal(await blend.getAttribute("aria-checked"), "false");
+        assert.equal(await hex.inputValue(), "#00BBD6");
+        await page.close();
+      },
+    );
     await t.test("preset icons stay aligned when labels wrap", async () => {
       const page = await browser.newPage();
       await page.goto(server.resolvedUrls.local[0]);
@@ -593,7 +820,14 @@ test(
               );
             const first = swatches[0];
             const last = swatches.at(-1);
-            assert.ok(swatches.every((s) => s.y === first.y));
+            assert.equal(swatches.length, tab === "Filament" ? 17 : 5);
+            for (const [i, swatch] of swatches.entries()) {
+              if (!i) continue;
+              const prev = swatches[i - 1];
+              const wrap = prev.right + 6 + swatch.width > row.x + row.width;
+              assert.equal(swatch.x, wrap ? first.x : prev.right + 6);
+              assert.equal(swatch.y, wrap ? prev.bottom + 6 : prev.y);
+            }
             const picker = await colors
               .locator(".hex:last-child")
               .boundingBox();
@@ -1564,6 +1798,36 @@ f 4 1 5 8`);
     );
     assert.deepEqual(painted.tools.sort(), [0, 1, 2]);
     assert.deepEqual(painted.colors, ["#000000", "#FF3300", "#0000FF"]);
+    const spectrum = await read(
+      "spectrum.3mf",
+      zipSync({
+        "3D/3dmodel.model":
+          strToU8(`<model xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06" unit="centimeter">
+          <metadata name="slic3rpe:MmPaintingVersion">2</metadata>
+          <resources><object id="1">${tetra.replaceAll("<triangle ", '<triangle slic3rpe:mmu_segmentation="09EC" ')}</object></resources>
+          <build><item objectid="1"/></build></model>`),
+        [spectrumSettings]: strToU8(
+          JSON.stringify({
+            physical_extruders: [
+              { id: 1, color: "#D9D4C4" },
+              { id: 2, color: "#3EC0FF" },
+            ],
+            virtual_extruders: [
+              {
+                id: 26,
+                components: [
+                  { extruder: 1, ratio: 0.5 },
+                  { extruder: 2, ratio: 0.5 },
+                ],
+              },
+            ],
+          }),
+        ),
+      }),
+    );
+    assert.deepEqual(spectrum.tools.sort(), [0, 1]);
+    assert.deepEqual(spectrum.colors, ["#D9D4C4", "#3EC0FF"]);
+    assert.ok(spectrum.finite);
     const assembly = await read(
       "parts.3mf",
       zipSync({

@@ -11,6 +11,7 @@ function mid(a: Vector3, b: Vector3) {
 function decodePaint(
   code: string,
   triangle: Triangle,
+  extended: boolean,
   emit: (face: Triangle, tool?: number) => void,
 ) {
   const invalid = "Invalid 3MF paint data.";
@@ -26,7 +27,9 @@ function decodePaint(
       split = token & 3,
       side = token >> 2;
     if (!split) {
-      const state = side === 3 ? 3 + nibble() : side;
+      let state = side === 3 ? 3 + nibble() : side;
+      // Prusa MM painting v2 reserves EC for states 17 and above.
+      if (extended && state === 17) state += nibble() + 16 * nibble();
       emit(face, state ? state - 1 : undefined);
       return;
     }
@@ -61,6 +64,7 @@ export type Surface = {
   faces: number[];
   paint: (string | number | undefined)[];
   transform: Matrix4;
+  extendedPaint?: boolean;
 };
 
 export function surfacePaint(surfaces: Surface[], base: number) {
@@ -81,12 +85,13 @@ export function surfacePaint(surfaces: Surface[], base: number) {
     tools.push(tool);
   }
   const face: Triangle = [new Vector3(), new Vector3(), new Vector3()];
-  for (const { vertices, faces, paint, transform } of surfaces) {
+  for (const { vertices, faces, paint, transform, extendedPaint } of surfaces) {
     for (let i = 0; i < faces.length; i += 3) {
       for (let j = 0; j < 3; j++)
         face[j].fromArray(vertices, 3 * faces[i + j]).applyMatrix4(transform);
       const value = paint[i / 3];
-      if (typeof value === "string") decodePaint(value, face, emit);
+      if (typeof value === "string")
+        decodePaint(value, face, !!extendedPaint, emit);
       else emit(face, value);
     }
   }

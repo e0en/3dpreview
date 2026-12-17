@@ -4,6 +4,7 @@ import {
   type SliceSettings,
 } from "./sliceSettings.ts";
 import { prepareSeam, type Station } from "./seam.ts";
+import { detectColorMix } from "./material.ts";
 import { openBgcode } from "@chestnutlabs/gcode-bgcode";
 import { unzipSync } from "fflate";
 
@@ -36,6 +37,8 @@ export type Model = {
   high: number[];
   tools: number[];
   colors: string[];
+  // Presence enables blending. Full Spectrum projects can keep their own physical colors.
+  colorMix?: Record<number, string>;
   sliceSettings?: SliceSettings;
   repair?: "winding" | "gap" | "vase" | "base";
 };
@@ -62,6 +65,8 @@ export async function read(
   }
   if (/\.(stl|obj|step|stp)$/i.test(name)) return slice();
   let sourceBytes = bytes.byteLength;
+  const sourceName = name;
+  let metadata: Record<string, string> | undefined;
   let palette = new Palette();
   if (name.toLowerCase().endsWith(".3mf")) {
     const plates: string[] = [];
@@ -105,11 +110,20 @@ export async function read(
     });
     sourceBytes += gcode.byteLength;
     bytes = gcode;
+    metadata = settings;
     palette.set(settings.filament_colour);
     palette.set(settings.extruder_colour, true);
   }
   report?.(sourceBytes);
-  return { model: parse(bytes, palette, report, sourceBytes) };
+  const model = parse(bytes, palette, report, sourceBytes);
+  if (metadata)
+    model.colorMix = detectColorMix(
+      model.tools,
+      model.colors,
+      sourceName === name ? name : sourceName + " " + name,
+      metadata,
+    );
+  return { model };
 }
 
 export type PrintPath = {
@@ -534,7 +548,7 @@ export function parse(
       skin: isSkin = false,
       tool: active,
     } of input) {
-      tool = active;
+      tool = palette.mixes.get(active)?.(z) ?? active;
       h = height;
       w = width;
       perimeter = closed;

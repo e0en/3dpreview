@@ -1194,6 +1194,14 @@ footer svg {
     bottom: 3px;
   }
 }
+@media (max-width: 353px) and (min-height: 531px) {
+  aside:not(.expanded):has(.filament) {
+    height: auto;
+  }
+  aside:not(.expanded) .filament .colors {
+    margin-bottom: 0;
+  }
+}
 @media (max-width: 365px) and (min-height: 531px) {
   nav,
   .settings {

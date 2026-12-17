@@ -69,6 +69,9 @@ import { demos, type Demo } from "./demo";
 import {
   names,
   presetColors,
+  colorMix,
+  colorMixPreset,
+  importedMaterial,
   matches,
   restoreMaterial,
   restorePresets,
@@ -477,7 +480,9 @@ function AppSettings({
           <p className="render-note">{t(renderWarning)}</p>
           <h3>{t("Limitations")}</h3>
           <ul>
-            <li>{t("ColorMix is not supported.")}</li>
+            <li>
+              {t("ColorMix blends are approximate and may vary with zoom.")}
+            </li>
             <li>{t("No printability checks or G-code export.")}</li>
             <li>
               {t(
@@ -793,6 +798,7 @@ function App() {
     cam: camera,
     layer: 1,
     materials: [first(demo)],
+    blend: false,
     bg: demoBackground(demo),
     light: 0,
     ...neutralLight,
@@ -1148,6 +1154,12 @@ function App() {
       hidden: 0,
       banana: false,
       layer: m.layers.length,
+      blend:
+        !!m.colorMix ||
+        (!source &&
+          m.tools.some(
+            (t) => demoMaterials.current.get(t)?.preset === colorMixPreset,
+          )),
       materials: m.tools.map((t, i) => {
         if (!source) {
           if (m.tools.length === 1) return first(example);
@@ -1155,7 +1167,7 @@ function App() {
           if (custom) return custom;
           if (example.id === "benchy-indx-8t") return benchyMaterials[t];
         }
-        return material(0, m.colors[t] || swatches[i % swatches.length]);
+        return importedMaterial(m, i);
       }),
     }));
     expand(false);
@@ -1170,6 +1182,7 @@ function App() {
       demoMaterials.current.set(model.tools[slot], next);
     else if (!file) remember(`lastMaterial:${demo.id}`, JSON.stringify(next));
     change({
+      ...(patch.preset === colorMixPreset && { blend: true }),
       materials: state.materials.map((m, i) => (i === slot ? next : m)),
     });
   }
@@ -2026,11 +2039,7 @@ function App() {
                         (!file && model
                           ? demoDefault(demo.id, model.tools[slot])
                           : undefined) ??
-                          material(
-                            0,
-                            model?.colors[model.tools[slot]] ||
-                              swatches[slot % swatches.length],
-                          ),
+                          (model ? importedMaterial(model, slot) : material()),
                       )
                     }
                   >
@@ -2150,6 +2159,15 @@ function App() {
                     onChange={(color) => edit({ color })}
                   />
                 ))}
+                {colorMix.map(({ name, settings }) => (
+                  <Swatch
+                    key={settings.color}
+                    name={`ColorMix · ${t(name)}`}
+                    color={settings.color}
+                    selected={settings.color === current.color.toUpperCase()}
+                    onChange={(color) => edit({ color })}
+                  />
+                ))}
               </ColorInput>
               {(["rough", "clear"] as const).map((k) => (
                 <label key={k}>
@@ -2159,6 +2177,9 @@ function App() {
                   </span>
                   <input
                     type="range"
+                    aria-label={
+                      k === "rough" ? t("Roughness") : t("Transparency")
+                    }
                     value={current[k]}
                     style={{ backgroundSize: current[k] + "% 100%" }}
                     onChange={(e) => edit({ [k]: +e.target.value })}
@@ -2182,6 +2203,17 @@ function App() {
                   </button>
                 );
               })}
+              <button
+                className="row switch"
+                role="switch"
+                title={t("Blend alternating layers across all filament slots")}
+                aria-checked={state.blend}
+                onClick={() => change({ blend: !state.blend })}
+              >
+                <Layers />
+                ColorMix
+                <i />
+              </button>
             </>
           ) : (
             <>

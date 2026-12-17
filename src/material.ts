@@ -1,3 +1,4 @@
+import type { Model } from "./path.ts";
 import profiles from "./materials.json" with { type: "json" };
 export const names = [
   "PLA",
@@ -8,7 +9,9 @@ export const names = [
   "Marble",
   "Clear",
   "Carbon Fiber",
+  "ColorMix",
 ];
+export const colorMixPreset = names.indexOf("ColorMix");
 export const presetColors: Record<string, string | undefined> = {
   Marble: "#C5BDB7",
   Clear: "#EFF9FF",
@@ -40,6 +43,7 @@ export function material(preset = 0, color = swatches[0]) {
       profiles[0].roughness,
       14,
       70,
+      16,
     ][preset],
     clear: preset === 6 ? 90 : preset === 5 ? profiles[0].transmission : 0,
     silk: preset === 3,
@@ -48,6 +52,144 @@ export function material(preset = 0, color = swatches[0]) {
   };
 }
 export type Material = ReturnType<typeof material>;
+
+// Prusament PLA ColorMix, calibrated against the 5T cone photo in feeder-preview.
+export const colorMix = [
+  {
+    code: "C",
+    aliases: ["#00FFFF"],
+    name: "Cyan",
+    color: "#00BBD6",
+    clear: 47,
+  },
+  {
+    code: "M",
+    aliases: ["#FF0080", "#FF00FF"],
+    name: "Magenta",
+    color: "#DC00AE",
+    clear: 45,
+  },
+  {
+    code: "Y",
+    aliases: ["#FFFF00"],
+    name: "Yellow",
+    color: "#F6EC00",
+    clear: 20,
+  },
+  { code: "W", aliases: [], name: "White", color: "#FFFFFF", clear: 17 },
+  {
+    code: "K",
+    aliases: ["#000000", "#808080"],
+    name: "Black",
+    color: "#000001",
+    clear: 0,
+  },
+  {
+    code: "G",
+    aliases: ["#FFFF80", "#FFD700"],
+    name: "Gold Glitter",
+    color: "#DDCAA9",
+    clear: 55,
+    glitter: true,
+  },
+  {
+    code: "S",
+    aliases: ["#C0C0C0"],
+    name: "Silver Glitter",
+    color: "#A4A09F",
+    clear: 55,
+    glitter: true,
+  },
+].map(({ code, aliases, name, color, clear, glitter = false }) => ({
+  code,
+  aliases,
+  name,
+  settings: {
+    ...material(colorMixPreset, color),
+    clear,
+    glitter,
+    rough: glitter ? 38 : 16,
+  },
+}));
+
+// Tool numbers in BGCode are independent of the order of first extrusion.
+export function detectColorMix(
+  tools: number[],
+  colors: string[],
+  filename: string,
+  settings: Record<string, string>,
+) {
+  const profiles = settings.filament_settings_id?.split(";") ?? [];
+  const marked = /color[ _-]*mix|full[ _-]*spectrum/i;
+  const order = filename
+    .match(/(?:^|[^a-z])(cmy[wkgs]+)(?=[^a-z]|$)/i)?.[1]
+    .toUpperCase();
+  const explicit =
+    !!order ||
+    [
+      filename,
+      settings.printer_settings_id,
+      settings.print_settings_id,
+      ...profiles,
+    ].some((v) => marked.test(v));
+  const slots: Record<number, string> = {};
+  for (const tool of tools) {
+    const profile = profiles[tool] ?? "";
+    const color = colors[tool]?.toUpperCase();
+    const named =
+      marked.test(profile) &&
+      colorMix.find((p) =>
+        profile.toLowerCase().includes(p.name.toLowerCase()),
+      );
+    const match =
+      named ||
+      colorMix.find(
+        (p) => p.settings.color === color || p.aliases.includes(color),
+      ) ||
+      colorMix.find((p) => p.code === order?.[tool]);
+    if (match) slots[tool] = match.code;
+  }
+  const codes = new Set(Object.values(slots));
+  if (
+    explicit ||
+    (codes.has("C") &&
+      codes.has("M") &&
+      codes.has("Y") &&
+      (codes.has("W") || codes.has("K")))
+  )
+    return slots;
+}
+
+export function importedMaterial(
+  model: Pick<Model, "tools" | "colors" | "colorMix">,
+  slot: number,
+) {
+  const tool = model.tools[slot];
+  const code = model.colorMix?.[tool];
+  return (
+    colorMix.find((p) => p.code === code)?.settings ??
+    material(0, model.colors[tool] || swatches[slot % swatches.length])
+  );
+}
+
+// Invert a 1 mm Kubelka–Munk slab once per slot. Use the linear swatch as
+// thick-layer reflectance and its relative tint for the transmitted light.
+export function colorMixMedium(color: string, clear: number) {
+  const pigment = rgb(color).map((c) =>
+    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
+  );
+  const peak = Math.max(...pigment, 1e-6);
+  const absorption = [];
+  const scattering = [];
+  for (const r of pigment) {
+    const t = Math.max(1e-6, (clear / 100) * (r / peak));
+    const u = 1 - r * r;
+    const b = Math.log(Math.max(1, (u + Math.hypot(u, 2 * r * t)) / (2 * t)));
+    absorption.push((b * (1 - r)) / (1 + r));
+    scattering.push(u === 0 ? 1 / t - 1 : (2 * r * b) / u);
+  }
+  return { absorption, scattering };
+}
 
 // Prusa INDX 8T tool numbers differ from the order of first extrusion.
 export const benchyMaterials = [
@@ -62,12 +204,13 @@ export const benchyMaterials = [
 ];
 
 // A single draw can contain strands from every slot. Only omit effects absent from all slots.
-export function shaderFeatures(materials: readonly Material[]) {
+export function shaderFeatures(materials: readonly Material[], blend: boolean) {
   return {
     useTransmission: +materials.some((m) => m.clear > 0),
     useSilk: +materials.some((m) => m.silk),
     useParticles: +materials.some((m) => m.particles),
     useGlitter: +materials.some((m) => m.glitter),
+    useColorMix: +blend,
     useCarbon: +materials.some((m) => m.preset === 7),
   };
 }
@@ -163,6 +306,7 @@ export type View = typeof neutralLight & {
   cam: typeof camera;
   layer: number;
   materials: Material[];
+  blend: boolean;
   bg: number;
   light: number;
   customColor: string;

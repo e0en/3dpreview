@@ -12,6 +12,8 @@ import scene from "./scene.wgsl?raw";
 import shader from "./print.wgsl?raw";
 import {
   backgrounds,
+  colorMixPreset,
+  colorMixMedium,
   lightGain,
   useDarkWatermark,
   rgb,
@@ -22,7 +24,8 @@ import { stride, type Model } from "./path";
 
 // Seven camera and framing vectors, five studio directions and two inclusion profiles.
 const header = 28 + 5 * 4 + 2 * 8;
-const uniformFloats = header + 32 * 8 + 8;
+const media = header + 32 * 8;
+const uniformFloats = media + 32 * 8 + 8;
 
 const icon = new Image();
 icon.src = watermarkURL;
@@ -366,9 +369,9 @@ export async function renderer(
   );
   // Cache each sample count and effect combination, independent of colors and slider values.
   const pathsByEffect = new Map<string, GPURenderPipeline>();
-  function materialPipeline(materials: View["materials"], temporal: boolean) {
+  function materialPipeline(view: View, temporal: boolean) {
     const fullPath = fullPaths[Number(temporal)];
-    const constants = shaderFeatures(materials);
+    const constants = shaderFeatures(view.materials, view.blend);
     const key = Number(temporal) + Object.values(constants).join("");
     const cached = pathsByEffect.get(key);
     if (cached) return cached;
@@ -614,6 +617,7 @@ export async function renderer(
       !temporal ||
       !lastView ||
       lastView.materials !== v.materials ||
+      lastView.blend !== v.blend ||
       lastView.layer !== v.layer ||
       lastView.hidden !== v.hidden ||
       lastView.bg !== v.bg ||
@@ -783,7 +787,7 @@ export async function renderer(
         48 + i * 8,
       ),
     );
-    v.materials.forEach((m, i) =>
+    v.materials.forEach((m, i) => {
       u.set(
         [
           ...rgb(m.color),
@@ -791,11 +795,19 @@ export async function renderer(
           m.clear / 100,
           +m.silk,
           +m.particles,
-          +m.glitter + (m.preset === 7 ? 2 : 0),
+          +m.glitter + (m.preset === 7 ? 2 : 0) + (v.blend ? 4 : 0),
         ],
         header + i * 8,
-      ),
-    );
+      );
+      if (v.blend) {
+        // Opaque ordinary filaments need a mixing estimate without making the surface transparent.
+        const clear = m.clear || (m.preset === colorMixPreset ? 0 : 30);
+        const { absorption, scattering } = colorMixMedium(m.color, clear);
+        u[media + i * 8 + 3] = clear / 100;
+        u.set(absorption, media + i * 8);
+        u.set(scattering, media + i * 8 + 4);
+      }
+    });
     if (temporal) {
       if (!history.length) {
         const frames = [0, 1].map(() =>
@@ -970,7 +982,7 @@ export async function renderer(
       pass.setPipeline(pathDepth);
       paths(pass);
     }
-    pass.setPipeline(materialPipeline(v.materials, temporal));
+    pass.setPipeline(materialPipeline(v, temporal));
     paths(pass);
     if (v.banana) {
       pass.setPipeline(peel);

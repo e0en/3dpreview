@@ -13,7 +13,7 @@
 @group(1) @binding(8) var dye:texture_3d<f32>;
 @group(1) @binding(7) var normals:texture_2d<f32>;
 @fragment fn surfaceNormal(f:Varying)->@location(0) vec4f {
-  return vec4f(.5+.5*beadNormal(f),1.);
+  return vec4f(.5+.5*beadNormal(f),f32(f.slot+1u)/255.);
 }
 fn normalAt(p:vec2i)->vec3f {return textureLoad(normals,p,0).xyz*2.-1.;}
 
@@ -432,11 +432,76 @@ fn peelColor(mm:vec3f)->vec3f {
   return peel;
 }
 
+// Convolving box filters of lengths 2, 3 and 4 preserves the proportions
+// of all three repeating layer patterns regardless of the centre slot.
+fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
+  let wall=normalize(vec3f(shell.xy,.0001));
+  let facing=dot(wall,s.eye.xyz);
+  if(facing<.12 || s.up.z<.15){return base;}
+  // At high zoom the normal follows the bead flank. Use a vertical wall
+  // unless the depth fit recovered a slope across several layers.
+  let rise=mix(s.up.z,s.up.z*dot(shell,s.eye.xyz)/max(.01,dot(shell.xy,s.eye.xy)),confidence);
+  let px=pixelMM();
+  let pitch=rise*f.dim.y/px;
+  // Below one pixel per layer, stagger the samples to break up coherent
+  // bands on curved walls instead of visiting the same pixel repeatedly.
+  let narrow=pitch<.8;
+  let pixel=vec2i(f.clip.xy);
+  var sum=6.*base;
+  var transmission=6.*s.media[f.slot].blendTransmission;
+  var k=6.*s.media[f.slot].absorption;
+  var scatter=6.*s.media[f.slot].scattering;
+  var total=6.;
+  var seen=1u<<f.slot;
+  var repeated=false;
+  for(var side=-1;side<=1;side+=2){
+    var last=f.slot;
+    for(var i=1;i<=3;i++){
+      let dy=side*i32(round(f32(i)*max(1.,pitch)));
+      let dx=select(0,side*(i-2),narrow);
+      let q=pixel+vec2i(dx,dy);
+      if(any(q<vec2i(0)) || any(q>=vec2i(s.size.xy))){break;}
+      let sampleNormal=textureLoad(normals,q,0);
+      let id=u32(round(255.*sampleNormal.a));
+      if(id==0u || id>32u){break;}
+      let slot=id-1u;
+      let other=s.materials[slot];
+      let normal=sampleNormal.xy*2.-1.;
+      if(dot(normal,wall.xy)<.75*length(normal)){break;}
+      let depth=(f.clip.z-textureLoad(surface,q,0))*s.eye.w;
+      let delta=s.eye.xyz*depth+(s.right.xyz*f32(dx)-s.up.xyz*f32(dy))*px;
+      if(abs(dot(wall,delta))>f.dim.x+.65*abs(delta.z)+.5*px){break;}
+      if(slot!=last){
+        let bit=1u<<slot;
+        repeated=repeated || (seen&bit)!=0u;
+        seen|=bit;
+        last=slot;
+      }
+      let weight=f32(7-2*i);
+      sum+=weight*vec4f(linear(other.tint.rgb),other.finish.x);
+      transmission+=weight*s.media[slot].blendTransmission;
+      k+=weight*s.media[slot].absorption;
+      scatter+=weight*s.media[slot].scattering;
+      total+=weight;
+    }
+  }
+  // Preserve single boundaries between solid regions.
+  if(!repeated){return base;}
+  let average=sum/total;
+  if(transmission==0.){return average;}
+  // Thick-layer reflectance of the combined medium. The common weight
+  // cancels in this ratio. Only light crossing a layer sees other dyes.
+  let den=k+scatter+sqrt(k*(k+2.*scatter));
+  let reflected=select(average.rgb,scatter/max(den,vec3f(1e-6)),den>vec3f(1e-6));
+  return vec4f(mix(average.rgb,reflected,pow(transmission/total,f.dim.y)),average.a);
+}
+
 // Default to the full shader while the requested pipeline compiles.
 override useTransmission:bool = true;
 override useSilk:bool = true;
 override useParticles:bool = true;
 override useGlitter:bool = true;
+override useColorMix:bool = true;
 override useCarbon:bool = true;
 
 @fragment fn shade(f:Varying)->@location(0) vec4f {
@@ -521,7 +586,11 @@ override useCarbon:bool = true;
     let peel=peelColor(f.road)*diffuse+.045*sky(reflect(-s.eye.xyz,n),.48);
     return vec4f(peel*s.light.yzw,1.);
   }
-  var pigment=linear(m.tint.rgb);
+  var body=vec4f(linear(m.tint.rgb),m.finish.x);
+  if(useColorMix && (bits&4u)!=0u && top<1.){
+    body=mix(body,layerMix(f,shell,fit.w,body),1.-top);
+  }
+  var pigment=body.rgb;
   diffuse+=covered*pigment*.5*vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
   if(useParticles && m.finish.z>0.){pigment=shadeParticles(pigment,f,n,vec3f(1),false);}
   var col=pigment*diffuse;
@@ -534,8 +603,8 @@ override useCarbon:bool = true;
   let groundWeight=floorInfluence*(1.-width)*(1.-smoothstep(.7,2.5,(origin.z-s.center.z+s.size.z)/max(.001,-ray.z)/(s.eye.w*.2)));
   let reflected=mix(surfaceReflection(n,axis,width,spread),linear(s.background.rgb),groundWeight)*coneVisibility(origin,ray,width*width);
   let reflectance=clamp(.04*dfg.x+dfg.y,0.,1.);
-  if(useTransmission && m.finish.x>0.){
-    col=transmitted(f,pigment,m.finish.x,diffuse,shell,local,detail,rough);
+  if(useTransmission && body.a>0.){
+    col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough);
   }
   if(useSilk && m.finish.y>0.){
     let silk=surfaceReflection(n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)));

@@ -231,6 +231,7 @@ export async function sliceModel(
     report,
     meshBytes,
   );
+  if (palette.mixes.size) model.colorMix = {};
   model.sliceSettings = settings;
   model.repair = repair;
   // The source bounds include the wall thickness and exclude the seam lift.
