@@ -58,7 +58,7 @@ import {
   videoSize,
   standardSizes,
 } from "./turntable";
-import { renderer } from "./gpu";
+import { initialPngSamples, renderer, samplingEnabled } from "./gpu";
 import type { Model } from "./path";
 import {
   hasPreview,
@@ -758,6 +758,7 @@ function App() {
   const png = exportType === "png";
   const [videoResolution, setVideoResolution] = useState("1280");
   const [transparent, setTransparent] = useState(false);
+  const [pngSamples, setPngSamples] = useState(initialPngSamples);
   const [pngResolution, setPngResolution] = useState("native");
   const resolution = png ? pngResolution : videoResolution;
   const setResolution = png ? setPngResolution : setVideoResolution;
@@ -1359,6 +1360,7 @@ function App() {
         exportContext = surface?.context;
         const image = r.draw(state, false, surface ?? true, {
           signal,
+          samples: pngSamples,
           update: setFraction,
         });
         if (!image) throw Error("No preview");
@@ -1639,6 +1641,27 @@ function App() {
               </optgroup>
             </select>
           </label>
+          {png && (
+            <label className="row">
+              {t("Quality")}
+              <select
+                value={pngSamples}
+                disabled={fraction !== null || !samplingEnabled}
+                onChange={(e) => setPngSamples(+e.target.value)}
+              >
+                <option value={0}>{t("Automatic")}</option>
+                <option value={1}>{t("Fast")} (1×)</option>
+                <option value={4}>4×</option>
+                <option value={16}>16×</option>
+                <option value={64}>{t("Maximum")} (64×)</option>
+                {![0, 1, 4, 16, 64].includes(initialPngSamples) && (
+                  <option value={initialPngSamples}>
+                    {initialPngSamples}×
+                  </option>
+                )}
+              </select>
+            </label>
+          )}
           {png && (
             <button
               className="row switch"

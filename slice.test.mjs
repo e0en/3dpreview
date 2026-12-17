@@ -21,6 +21,7 @@ import {
   neutralLight,
   useDarkWatermark,
 } from "./src/material.ts";
+import { autoPngSamples } from "./src/quality.ts";
 import { memoryWarning } from "./src/memory.ts";
 import {
   checkFileSize,
@@ -476,6 +477,14 @@ test("timelapse builds to the selected layer independently of rotation", () => {
       }
     }
   }
+});
+
+test("automatic PNG quality scales with the first two samples and stays within 4–64", () => {
+  assert.equal(autoPngSamples(0), 64);
+  assert.equal(autoPngSamples(32), 32);
+  assert.equal(autoPngSamples(125), 16);
+  assert.equal(autoPngSamples(126), 8);
+  assert.equal(autoPngSamples(1000), 4);
 });
 
 test("video exports preserve the viewport shape with even dimensions", () => {

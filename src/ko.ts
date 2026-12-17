@@ -14,6 +14,9 @@ const labels: Record<string, string> = {
   "Could not copy the image. Save the PNG instead.":
     "이미지를 복사하지 못했습니다. PNG로 저장해 주세요.",
   Language: "언어",
+  Quality: "품질",
+  Fast: "빠르게",
+  Maximum: "최고 품질",
   Automatic: "자동",
   Settings: "설정",
   "Memory use may be high": "메모리 사용량이 높을 수 있습니다",

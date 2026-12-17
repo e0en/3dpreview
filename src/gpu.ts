@@ -3,7 +3,12 @@ import watermarkURL from "../assets/watermark.svg?url";
 import { bananaMesh } from "./banana";
 import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
-import { MotionQuality, jitter, refinementDelay } from "./quality";
+import {
+  MotionQuality,
+  autoPngSamples,
+  jitter,
+  refinementDelay,
+} from "./quality";
 import studioURL from "./studio.bin?url";
 import profiles from "./materials.json";
 import lights from "./studio.json";
@@ -38,8 +43,10 @@ function setting(name: string, fallback: number, max: number) {
 const radius = setting("aaw", 0.75, 2);
 const samples = (name: string) =>
   radius ? Math.max(1, Math.round(setting(name, 64, 256))) : 1;
-const liveSamples = samples("aa"),
-  pngSamples = samples("aaexport");
+const liveSamples = samples("aa");
+export const initialPngSamples =
+  !radius || params.has("aaexport") ? samples("aaexport") : 0;
+export const samplingEnabled = !!radius;
 
 const icon = new Image();
 icon.src = watermarkURL;
@@ -504,6 +511,7 @@ export async function renderer(
     },
   });
   let settledView: View | undefined;
+  let previewSamples = 0;
   let generation = 0,
     wasMoving = false;
   let average: GPUTexture | undefined, averageGroup: GPUBindGroup | undefined;
@@ -520,6 +528,7 @@ export async function renderer(
   }
   function resetSamples() {
     generation++;
+    previewSamples = 0;
     average?.destroy();
     average = undefined;
     averageGroup = undefined;
@@ -680,10 +689,20 @@ export async function renderer(
     v: View,
     moving = false,
     exporting: Target = false,
-    progress?: { signal: AbortSignal; update: (fraction: number) => void },
+    progress?: {
+      samples: number;
+      signal: AbortSignal;
+      update: (fraction: number) => void;
+    },
   ) {
+    const pngSamples = progress?.samples ?? initialPngSamples;
+    const cached =
+      v === settledView ? liveSamples : v === lastView ? previewSamples : 0;
     // WebGPU discards presented canvas contents. Resolve the cached HDR frame again.
-    if (exporting === true && v === settledView && pngSamples === liveSamples) {
+    if (
+      exporting === true &&
+      (pngSamples ? cached === pngSamples : cached >= 16)
+    ) {
       const cmd = device.createCommandEncoder();
       const pass = cmd.beginRenderPass({
         colorAttachments: [
@@ -695,7 +714,7 @@ export async function renderer(
         ],
       });
       pass.setPipeline(display);
-      pass.setBindGroup(0, displayGroup);
+      pass.setBindGroup(0, averageGroup ?? displayGroup);
       pass.draw(3);
       pass.end();
       device.queue.submit([cmd.finish()]);
@@ -703,18 +722,22 @@ export async function renderer(
     }
     const png =
       exporting && (typeof exporting === "boolean" || !exporting.output);
-    const total = png ? pngSamples : moving || exporting ? 1 : liveSamples;
+    const auto = png && !pngSamples;
+    let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
     const start = performance.now();
     if (!frame(v, moving, exporting, 0, total)) return;
     const id = generation;
     async function refine() {
       for (let sample = 1; sample < total; sample++) {
         // Bound GPU backlog so input and export cancellation stay responsive.
-        if (!png || sample % 4 === 0) {
+        if (!png || (auto && sample === 2) || sample % 4 === 0) {
           await device.queue.onSubmittedWorkDone();
           if (id !== generation) return;
-          if (png) progress?.update(sample / total);
-          else {
+          if (png) {
+            if (auto && sample === 2)
+              total = autoPngSamples(performance.now() - start);
+            progress?.update(sample / total);
+          } else {
             const delay = refinementDelay(sample, performance.now() - start);
             if (delay)
               await new Promise((resolve) => setTimeout(resolve, delay));
@@ -1257,7 +1280,7 @@ export async function renderer(
       mix.setBlendConstant([weight, weight, weight, weight]);
       mix.draw(3);
       mix.end();
-      if (!exporting && sample + 1 === total && liveSamples === pngSamples)
+      if (!exporting && sample + 1 === total)
         cmd.copyTextureToTexture({ texture: average! }, { texture: hdr }, [
           width,
           height,
@@ -1292,6 +1315,7 @@ export async function renderer(
     output.draw(3);
     output.end();
     device.queue.submit([cmd.finish()]);
+    if (!moving && !exporting) previewSamples = sample + 1;
     if (moving) {
       const measurement = quality;
       pending = device.queue.onSubmittedWorkDone().then(

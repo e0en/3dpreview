@@ -58,3 +58,11 @@ export function jitter(sample: number, radius: number) {
 export function refinementDelay(completed: number, elapsed: number) {
   return completed === 16 ? Math.max(0, 1000 - elapsed) : 0;
 }
+
+// Aim for one second of rendering, including the two samples already drawn.
+export function autoPngSamples(firstTwoMs: number) {
+  for (const count of [64, 32, 16, 8]) {
+    if (firstTwoMs * count <= 2000) return count;
+  }
+  return 4;
+}
