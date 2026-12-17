@@ -1322,7 +1322,10 @@ function App() {
             ? r.exportTarget(standard, transparent)
             : undefined;
         exportContext = surface?.context;
-        const image = r.draw(state, false, surface ?? true);
+        const image = r.draw(state, false, surface ?? true, {
+          signal,
+          update: setFraction,
+        });
         if (!image) throw Error("No preview");
         if (action === "copy") {
           await navigator.clipboard.write([
@@ -1631,12 +1634,9 @@ function App() {
           )}
           {fraction !== null && !sharing && (
             <div role="status">
-              <progress
-                value={png ? undefined : fraction}
-                aria-label={t("Export progress")}
-              />{" "}
+              <progress value={fraction} aria-label={t("Export progress")} />{" "}
               {png
-                ? t("Rendering")
+                ? t("Rendering") + " " + Math.floor(fraction * 100) + "%"
                 : t("Encoding") + " " + Math.floor(fraction * 100) + "%"}
             </div>
           )}

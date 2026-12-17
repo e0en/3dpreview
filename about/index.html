@@ -85,6 +85,22 @@
         constant-ratio sublayers. Changing a slot’s color updates every blend
         that uses it.
       </p>
+      <h2 data-ko="적층 무늬 줄이기">Reducing moiré</h2>
+      <p
+        data-ko="카메라를 멈추면 16개 샘플을 평균해 가는 적층선이 만드는 물결무늬를 줄입니다. 정지한 채 1초가 지나면 최대 64개까지 이어서 계산합니다. PNG는 처음부터 64개 샘플을 사용합니다."
+      >
+        When you stop moving the camera, the viewer averages 16 samples to
+        reduce interference patterns from fine layers. After one second at rest,
+        it continues to 64 samples. PNG exports use all 64 samples.
+      </p>
+      <p>
+        <a href="https://github.com/e0en/3dpreview/issues/2">@michaelhq</a>
+        <span
+          data-ko="님이 모아레를 제보하고 첫 패치와 실물 출력 비교 사진을 제공했습니다."
+          >reported the moiré and contributed the original supersampling patch
+          and a comparison with a physical print.</span
+        >
+      </p>
       <h2 data-ko="렌더링 공유하기">Share a render</h2>
       <p
         data-ko="PNG는 바로 다운로드하거나 공유할 수 있습니다. 회전 영상과 타임랩스는 인코딩이 끝나면 다운로드 또는 공유를 선택하세요. 공유 버튼은 지원하는 브라우저에서만 표시됩니다. 공유하는 파일에는 렌더링 워터마크가 들어갑니다."

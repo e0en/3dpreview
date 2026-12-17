@@ -924,6 +924,9 @@ fn reflection(uv:vec2f,base:vec3f,glass:bool)->vec3f {
 // Resolve coverage in linear HDR before tone mapping.
 // A fully uncovered swatch keeps its chosen display colour.
 @group(0) @binding(1) var hdr:texture_2d<f32>;
+@fragment fn copyFrame(@builtin(position) pos:vec4f)->@location(0) vec4f {
+  return textureLoad(hdr,vec2i(pos.xy),0);
+}
 @fragment fn display(@builtin(position) pos:vec4f)->@location(0) vec4f {
   let sampleColor=textureLoad(hdr,vec2i(pos.xy),0);
   let rgb=max(sampleColor.rgb,vec3f(0));

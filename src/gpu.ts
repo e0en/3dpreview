@@ -3,7 +3,7 @@ import watermarkURL from "../assets/watermark.svg?url";
 import { bananaMesh } from "./banana";
 import oakURL from "../assets/oak-veneer.jpg?url";
 import { densityGrid, gridSize } from "./density";
-import { MotionQuality } from "./quality";
+import { MotionQuality, jitter, refinementDelay } from "./quality";
 import studioURL from "./studio.bin?url";
 import profiles from "./materials.json";
 import lights from "./studio.json";
@@ -29,6 +29,17 @@ const header = 28 + 5 * 4 + 2 * 8;
 const media = header + 32 * 8;
 const stacks = media + 32 * 8;
 const uniformFloats = stacks + 256 * 4 + 12;
+
+const params = new URLSearchParams(location.search);
+function setting(name: string, fallback: number, max: number) {
+  const value = Number(params.get(name) ?? fallback);
+  return Number.isFinite(value) ? Math.max(0, Math.min(max, value)) : fallback;
+}
+const radius = setting("aaw", 0.75, 2);
+const samples = (name: string) =>
+  radius ? Math.max(1, Math.round(setting(name, 64, 256))) : 1;
+const liveSamples = samples("aa"),
+  pngSamples = samples("aaexport");
 
 const icon = new Image();
 icon.src = watermarkURL;
@@ -465,6 +476,44 @@ export async function renderer(
       fragment: { module, entryPoint, targets: [{ format }] },
     });
   const display = displayPipeline("display");
+
+  const blend: GPUBlendComponent = {
+    srcFactor: "constant",
+    dstFactor: "one-minus-constant",
+  };
+  const accumulate = device.createRenderPipeline({
+    layout: device.createPipelineLayout({ bindGroupLayouts: [displayLayout] }),
+    vertex: { module, entryPoint: "screen" },
+    primitive,
+    fragment: {
+      module,
+      entryPoint: "copyFrame",
+      targets: [
+        { format: "rgba16float", blend: { color: blend, alpha: blend } },
+      ],
+    },
+  });
+  let settledView: View | undefined;
+  let generation = 0,
+    wasMoving = false;
+  let average: GPUTexture | undefined, averageGroup: GPUBindGroup | undefined;
+  function sampleTarget(width: number, height: number) {
+    return device.createTexture({
+      size: [width, height],
+      format: "rgba16float",
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT |
+        GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.COPY_SRC |
+        GPUTextureUsage.COPY_DST,
+    });
+  }
+  function resetSamples() {
+    generation++;
+    average?.destroy();
+    average = undefined;
+    averageGroup = undefined;
+  }
   const orbit = device.createRenderPipeline({
     layout: "auto",
     vertex: { module, entryPoint: "screen" },
@@ -573,6 +622,8 @@ export async function renderer(
   function load(m: Model, demo = false) {
     if (buffers !== fileBuffers?.buffers) buffers.forEach((b) => b.destroy());
     if (!demo && fileBuffers?.model !== m) discardFile();
+    resetSamples();
+    settledView = undefined;
     model = m;
     volumeKey = "";
     quality = new MotionQuality();
@@ -611,14 +662,84 @@ export async function renderer(
       clientHeight: canvas.clientHeight,
     };
   }
+
+  type Target =
+    | boolean
+    | (ReturnType<typeof exportTarget> & { output?: CanvasRenderingContext2D });
   function draw(
     v: View,
     moving = false,
-    exporting:
-      | boolean
-      | (ReturnType<typeof exportTarget> & {
-          output?: CanvasRenderingContext2D;
-        }) = false,
+    exporting: Target = false,
+    progress?: { signal: AbortSignal; update: (fraction: number) => void },
+  ) {
+    // WebGPU discards presented canvas contents. Resolve the cached HDR frame again.
+    if (exporting === true && v === settledView && pngSamples === liveSamples) {
+      const cmd = device.createCommandEncoder();
+      const pass = cmd.beginRenderPass({
+        colorAttachments: [
+          {
+            view: ctx!.getCurrentTexture().createView(),
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ],
+      });
+      pass.setPipeline(display);
+      pass.setBindGroup(0, displayGroup);
+      pass.draw(3);
+      pass.end();
+      device.queue.submit([cmd.finish()]);
+      return exportPng(canvas);
+    }
+    const png =
+      exporting && (typeof exporting === "boolean" || !exporting.output);
+    const total = png ? pngSamples : moving || exporting ? 1 : liveSamples;
+    const start = performance.now();
+    if (!frame(v, moving, exporting, 0, total)) return;
+    const id = generation;
+    async function refine() {
+      for (let sample = 1; sample < total; sample++) {
+        // Bound GPU backlog so input and export cancellation stay responsive.
+        if (!png || sample % 4 === 0) {
+          await device.queue.onSubmittedWorkDone();
+          if (id !== generation) return;
+          if (png) progress?.update(sample / total);
+          else {
+            const delay = refinementDelay(sample, performance.now() - start);
+            if (delay)
+              await new Promise((resolve) => setTimeout(resolve, delay));
+            await new Promise(requestAnimationFrame);
+          }
+        }
+        progress?.signal.throwIfAborted();
+        if (id !== generation || !frame(v, moving, exporting, sample, total))
+          return;
+      }
+      if (!png) settledView = v;
+      if (png) {
+        progress?.update(1);
+        return exportPng(
+          typeof exporting === "object" ? exporting.surface : canvas,
+        );
+      }
+    }
+    if (total === 1 && !png) return;
+    const result = refine().finally(() => {
+      if (generation === id) resetSamples();
+    });
+    if (png)
+      return result.then((blob) => {
+        if (!blob) throw Error("Export interrupted");
+        return blob;
+      });
+    result.catch((error) => onError(String(error)));
+  }
+  function frame(
+    v: View,
+    moving = false,
+    exporting: Target,
+    sample: number,
+    total: number,
   ) {
     if (!model || (moving && pending)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
@@ -637,7 +758,9 @@ export async function renderer(
         offscreen?.surface.width ?? Math.max(1, Math.round(w * scale)),
       height = offscreen?.surface.height ?? Math.max(1, Math.round(h * scale));
     if (
+      !sample &&
       !exporting &&
+      moving === wasMoving &&
       !previous &&
       v === lastView &&
       width === canvas.width &&
@@ -666,7 +789,16 @@ export async function renderer(
       lastView.cam.zoom !== v.cam.zoom
     )
       previous = undefined;
-    lastView = offscreen ? undefined : v;
+
+    if (!sample) {
+      settledView = undefined;
+      resetSamples();
+    } else if (hdr.width !== width || hdr.height !== height) {
+      lastView = undefined;
+      return;
+    }
+    wasMoving = moving;
+    lastView = exporting ? undefined : v;
     if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
       canvas.width = width;
       canvas.height = height;
@@ -690,12 +822,7 @@ export async function renderer(
       depth = target(depthStencil.format);
       msaa = target("rgba16float");
       hdr?.destroy();
-      hdr = device.createTexture({
-        size: [width, height],
-        format: "rgba16float",
-        usage:
-          GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-      });
+      hdr = sampleTarget(width, height);
       displayGroup = device.createBindGroup({
         layout: displayLayout,
         entries: [{ binding: 1, resource: hdr.createView() }],
@@ -925,11 +1052,27 @@ export async function renderer(
       u[16] += offset / width;
       u[17] += offset / height;
     }
+
+    if (sample) {
+      const [jx, jy] = jitter(sample, radius);
+      u[16] += (2 * jx) / width;
+      u[17] -= (2 * jy) / height;
+    }
     device.queue.writeBuffer(uniforms, 0, u);
     const cmd = device.createCommandEncoder();
-    const target = (offscreen?.context ?? ctx!)
-      .getCurrentTexture()
-      .createView();
+
+    // Keep the first draw unchanged. Save it only if a second sample is needed.
+    if (sample === 1) {
+      average = sampleTarget(width, height);
+      averageGroup = device.createBindGroup({
+        layout: displayLayout,
+        entries: [{ binding: 1, resource: average.createView() }],
+      });
+      cmd.copyTextureToTexture({ texture: hdr }, { texture: average }, [
+        width,
+        height,
+      ]);
+    }
     const left = layers[v.layer - 1] ?? layers.at(-1)!;
     let remaining = left;
     const counts = buffers.map((buffer) => {
@@ -1086,10 +1229,41 @@ export async function renderer(
       pass.draw(3);
     }
     pass.end();
+
+    if (sample) {
+      // Blend linear HDR and coverage together before tone mapping.
+      const mix = cmd.beginRenderPass({
+        colorAttachments: [
+          {
+            view: average!.createView(),
+            loadOp: "load",
+            storeOp: "store",
+          },
+        ],
+      });
+      const weight = 1 / (sample + 1);
+      mix.setPipeline(accumulate);
+      mix.setBindGroup(0, displayGroup);
+      mix.setBlendConstant([weight, weight, weight, weight]);
+      mix.draw(3);
+      mix.end();
+      if (!exporting && sample + 1 === total && liveSamples === pngSamples)
+        cmd.copyTextureToTexture({ texture: average! }, { texture: hdr }, [
+          width,
+          height,
+        ]);
+    }
+    if (exporting && sample + 1 < total) {
+      device.queue.submit([cmd.finish()]);
+      return true;
+    }
+    const target = (offscreen?.context ?? ctx!)
+      .getCurrentTexture()
+      .createView();
     const attachments: GPURenderPassColorAttachment[] = [
       { view: target, loadOp: "clear", storeOp: "store" },
     ];
-    let resolveGroup = displayGroup;
+    let resolveGroup = averageGroup ?? displayGroup;
     if (temporal) {
       attachments.push({
         view: history[phase].texture.createView(),
@@ -1123,7 +1297,8 @@ export async function renderer(
     if (offscreen?.output) {
       offscreen.output.drawImage(offscreen.surface, 0, 0);
       watermark(offscreen.output);
-    } else if (exporting) return exportPng(offscreen?.surface ?? canvas);
+    }
+    return true;
   }
   return {
     get pending() {
@@ -1134,6 +1309,9 @@ export async function renderer(
     draw,
     exportTarget,
     prepareWatermark: () => icon.decode(),
-    destroy: () => device.destroy(),
+    destroy: () => {
+      resetSamples();
+      device.destroy();
+    },
   };
 }

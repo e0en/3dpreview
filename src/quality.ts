@@ -37,3 +37,24 @@ export class MotionQuality {
     };
   }
 }
+
+// Keep the first frame centered. Later samples cover a 1.5 pixel footprint.
+function halton(index: number, base: number) {
+  let value = 0,
+    weight = 1;
+  while (index > 0) {
+    weight /= base;
+    value += weight * (index % base);
+    index = Math.floor(index / base);
+  }
+  return value;
+}
+export function jitter(sample: number, radius: number) {
+  return sample === 0
+    ? [0, 0]
+    : [2, 3].map((base) => (halton(sample, base) - 0.5) * 2 * radius);
+}
+
+export function refinementDelay(completed: number, elapsed: number) {
+  return completed === 16 ? Math.max(0, 1000 - elapsed) : 0;
+}
