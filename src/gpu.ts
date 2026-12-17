@@ -15,6 +15,7 @@ import {
   backgrounds,
   colorMixPreset,
   colorMixMedium,
+  mixingProfile,
   lightGain,
   useDarkWatermark,
   rgb,
@@ -835,22 +836,32 @@ export async function renderer(
         48 + i * 8,
       ),
     );
+    const activeModel = model;
     v.materials.forEach((m, i) => {
+      const profile = v.blend ? mixingProfile(activeModel, i, m) : undefined;
+      const tint = profile?.color ?? m.color;
       u.set(
         [
-          ...rgb(m.color),
+          ...rgb(tint),
           m.rough / 100,
           m.clear / 100,
           +m.silk,
           +m.particles,
-          +m.glitter + (m.preset === 7 ? 2 : 0) + (v.blend ? 4 : 0),
+          +m.glitter +
+            (m.preset === 7 ? 2 : 0) +
+            (v.blend ? 4 : 0) +
+            (profile ? 8 : 0),
         ],
         header + i * 8,
       );
       if (v.blend) {
         // Opaque ordinary filaments need a mixing estimate without making the surface transparent.
         const clear = m.clear || (m.preset === colorMixPreset ? 0 : 30);
-        const { absorption, scattering } = colorMixMedium(m.color, clear);
+        const { absorption, scattering } = colorMixMedium(
+          tint,
+          clear,
+          profile?.clear,
+        );
         u[media + i * 8 + 3] = clear / 100;
         u.set(absorption, media + i * 8);
         u.set(scattering, media + i * 8 + 4);

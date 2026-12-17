@@ -279,7 +279,7 @@ fn thickness(start:vec3f)->f32 {
   }
   return total*2.*s.center.w;
 }
-fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3f,local:vec3f,detail:f32,rough:f32)->vec3f {
+fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3f,local:vec3f,detail:f32,rough:f32,calibrated:bool)->vec3f {
   let start=f.world-s.center.xyz;
   let normal=normalize(mix(shell,local,mix(.18,1.,detail)));
   let ray=normalize(mix(-s.eye.xyz,refract(-s.eye.xyz,normal,1./1.5),.3));
@@ -312,6 +312,9 @@ fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3
   let body=pigment*diffuse+vec3f(.04,.08,.15)*haze;
   // Light scattered near the surface passes through less pigment than the direct beam.
   let beam=background*pow(tint,vec3f(mm*mix(.6-.1*clarity,1.,haze)));
+  // The calibrated medium already includes diffuse scattering. Only
+  // attenuate the transmitted beam through the remaining print.
+  if(calibrated){return mix(body,beam,through);}
   let scattered=diffuse*mix(sqrt(pigment),pigment,.45);
   let light=mix(mix(body,beam,through),scattered,scatter*mix(.4,1.,through));
   // A thin shell has low average density. One closer sample picks out
@@ -503,6 +506,8 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
   // Below one pixel per layer, stagger the samples to break up coherent
   // bands on curved walls instead of visiting the same pixel repeatedly.
   let narrow=pitch<.8;
+  // Aim at neighbouring bead centres, even from a pixel on the flank.
+  let phase=(f.world.z-f.section.x)/f.dim.y+.5;
   let pixel=vec2i(f.clip.xy);
   var k=6.*s.media[f.slot].absorption;
   var scatter=6.*s.media[f.slot].scattering;
@@ -511,7 +516,7 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, base:vec4f)->vec4f {
   for(var side=-1;side<=1;side+=2){
     var last=f.slot;
     for(var i=1;i<=3;i++){
-      let dy=side*i32(round(f32(i)*max(1.,pitch)));
+      let dy=i32(round(f32(side*i)*max(1.,pitch)+phase*max(0.,pitch-1.)));
       let dx=select(0,side*(i-2),narrow);
       let q=pixel+vec2i(dx,dy);
       if(any(q<vec2i(0)) || any(q>=vec2i(s.size.xy))){break;}
@@ -664,7 +669,7 @@ override useCarbon:bool = true;
   let reflected=mix(surfaceReflection(n,axis,width,spread),linear(s.background.rgb),groundWeight)*coneVisibility(origin,ray,width*width);
   let reflectance=clamp(.04*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
-    col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough);
+    col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,(bits&8u)!=0u);
   }
   if(useSilk && m.finish.y>0.){
     let silk=surfaceReflection(n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)));

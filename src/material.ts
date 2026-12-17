@@ -193,18 +193,44 @@ export function importedMaterial(
   return preset ? { ...preset, color } : material(0, color);
 }
 
+// BGCode may use display primaries as tool identifiers. Keep the original
+// swatch in the editor and only calibrate an unchanged, recognized alias.
+export function mixingProfile(
+  model: Pick<Model, "tools" | "colors" | "colorMix">,
+  slot: number,
+  m: Material,
+) {
+  if (m.preset !== colorMixPreset) return;
+  const tool = model.tools[slot];
+  const code =
+    model.colorMix === "spectrum" ? undefined : model.colorMix?.[tool];
+  const color = m.color.toUpperCase();
+  return colorMix.find(
+    (p) =>
+      p.settings.color === color ||
+      (m.color === model.colors[tool] &&
+        p.code === code &&
+        p.aliases.includes(color)),
+  )?.settings;
+}
+
 // Invert a 1 mm Kubelka–Munk slab once per slot. Use the linear swatch as
 // thick-layer reflectance and its relative tint for the transmitted light.
-export function colorMixMedium(color: string, clear: number) {
+export function colorMixMedium(color: string, clear: number, reference = 0) {
   const pigment = rgb(color).map((c) =>
     c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
   );
   const peak = Math.max(...pigment, 1e-6);
   const absorption = [];
   const scattering = [];
-  for (const r of pigment) {
+  // Match desktop bodyAlbedo at the catalogued transmission. Moving the
+  // transparency slider changes optical depth without changing the dye.
+  const k = reference > 0 && reference < 100 ? -Math.log(reference / 100) : 0;
+  for (const channel of pigment) {
+    const dye = Math.max(1e-6, channel / peak);
+    const r = k ? (channel * k) / (k - Math.log(dye)) : channel;
     // A clipped display channel does not imply zero spectral transmission.
-    const t = Math.max(1e-6, (clear / 100) * Math.max(0.04, r / peak));
+    const t = Math.max(1e-6, (clear / 100) * (k ? dye : Math.max(0.04, dye)));
     const u = 1 - r * r;
     const b = Math.log(Math.max(1, (u + Math.hypot(u, 2 * r * t)) / (2 * t)));
     absorption.push((b * (1 - r)) / (1 + r));

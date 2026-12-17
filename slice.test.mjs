@@ -12,6 +12,7 @@ import {
   colorMix,
   detectColorMix,
   importedMaterial,
+  mixingProfile,
   colorMixMedium,
   material,
   restoreMaterial,
@@ -360,6 +361,44 @@ test("ColorMix survives saved materials and includes opaque black", () => {
     const restored = restoreMaterial(JSON.stringify(settings));
     assert.deepEqual(restored, settings);
     assert.equal(shaderFeatures([plain, restored], true).useColorMix, 1);
+  }
+});
+
+test("ColorMix calibrates display aliases without replacing edited or ordinary colors", () => {
+  const model = {
+    tools: [1, 0],
+    colors: ["#00ffff", "#FF0080"],
+    colorMix: { 0: "C", 1: "M" },
+  };
+  const cyan = importedMaterial(model, 1);
+  assert.equal(mixingProfile(model, 1, cyan).color, "#00BBD6");
+  assert.equal(cyan.color, "#00ffff");
+  assert.equal(
+    mixingProfile(model, 0, importedMaterial(model, 0)).color,
+    "#DC00AE",
+  );
+  assert.equal(
+    mixingProfile(model, 1, { ...cyan, color: "#014578" }),
+    undefined,
+  );
+  assert.equal(mixingProfile(model, 1, material(0, cyan.color)), undefined);
+});
+
+test("ColorMix cyan absorbs red and keeps its dye ratio when transparency changes", () => {
+  const { color, clear } = colorMix.find((p) => p.code === "C").settings;
+  for (const transparency of [20, clear, 80]) {
+    const { absorption: k, scattering: s } = colorMixMedium(
+      color,
+      transparency,
+      clear,
+    );
+    const bulk = k.map(
+      (a, i) => s[i] / (a + s[i] + Math.sqrt(a * (a + 2 * s[i]))),
+    );
+    assert.equal(bulk[0], 0);
+    assert.ok(k[0] > 13);
+    assert.ok(bulk[1] < 0.4 && bulk[1] > 0.3);
+    assert.ok(Math.abs(bulk[2] - 0.67244) < 0.00001);
   }
 });
 
