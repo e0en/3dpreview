@@ -435,11 +435,11 @@ nav [aria-pressed="true"]:after {
 .lights button:nth-child(3) i {
   background: radial-gradient(
     circle at 90% 38%,
-    #ffeed3,
-    #dc9a59 22%,
-    #383443 57%,
-    #202536 72%,
-    #8194ad
+    #fff,
+    #c5cbd5 22%,
+    #444958 57%,
+    #242935 72%,
+    #8a93a7
   );
 }
 .library .row:first-child {
