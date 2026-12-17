@@ -358,13 +358,45 @@ type Part = Omit<Surface, "transform"> & {
   tool?: number;
   id: string;
 };
-export type Volume = { body: Manifold; tool: number; paint?: Paint };
+type FuzzySkin = {
+  mode: "external" | "all";
+  spacing: number;
+  thickness: number;
+};
+export type Volume = {
+  body: Manifold;
+  tool: number;
+  paint?: Paint;
+  fuzzy?: FuzzySkin;
+};
+
+function fuzzySkin(settings: Record<string, string>): FuzzySkin | undefined {
+  const mode = settings.fuzzy_skin;
+  if (mode !== "external" && mode !== "all") return;
+  const spacing = Number(settings.fuzzy_skin_point_dist ?? 0.8);
+  const thickness = Number(settings.fuzzy_skin_thickness ?? 0.3);
+  if (spacing >= 0.01 && spacing <= 10 && thickness >= 0.01 && thickness <= 10)
+    return { mode, spacing, thickness };
+}
+
 const modelSettings = [
   "Metadata/Slic3r_PE_model.config",
   "Metadata/model_settings.config",
 ];
 
 function assignments(files: Record<string, Uint8Array>) {
+  const defaults: Record<string, string> = {};
+  const overrides = new Map<string, Record<string, string>>();
+  const fuzzyKey = /^fuzzy_skin(?:_point_dist|_thickness)?$/;
+  if (files[prusaSettings]) {
+    for (const line of new TextDecoder()
+      .decode(files[prusaSettings])
+      .split("\n")) {
+      const [key, value] = line.replace(/^;\s*/, "").split("=");
+      if (fuzzyKey.test(key.trim()) && value)
+        defaults[key.trim()] = value.trim();
+    }
+  }
   const tools = new Map<string, number>();
   const ranges = new Map<
     string,
@@ -380,7 +412,13 @@ function assignments(files: Record<string, Uint8Array>) {
       if (name === "object") object = a.id;
       if (name === "part") part = a.id;
       if (name === "volume") range = [+a.firstid, +a.lastid + 1];
-      if (name !== "metadata" || a.key !== "extruder") return;
+      if (name !== "metadata") return;
+      if (a.type === "object" && fuzzyKey.test(a.key)) {
+        const settings = overrides.get(object) ?? {};
+        settings[a.key] = a.value;
+        overrides.set(object, settings);
+      }
+      if (a.key !== "extruder") return;
       const tool = Number(a.value) - 1;
       if (!Number.isInteger(tool) || tool < 0 || tool >= 255) return;
       if (range) {
@@ -395,7 +433,7 @@ function assignments(files: Record<string, Uint8Array>) {
     });
     parser.write(new TextDecoder().decode(files[path])).close();
   }
-  return { tools, ranges };
+  return { tools, ranges, defaults, overrides };
 }
 
 function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
@@ -420,7 +458,7 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
     },
   });
   const palette = projectPalette(files);
-  const { tools, ranges } = assignments(files);
+  const { tools, ranges, defaults, overrides } = assignments(files);
   const parts = new Map<string, Part>();
   const build: Instance[] = [];
   const units = new Map(
@@ -542,13 +580,18 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
   let repair: Model["repair"];
   let instances = 0,
     expanded = 0;
-  const groups = new Map<number, { solids: Manifold[]; surfaces: Surface[] }>();
+  // Objects sharing a tool can have different wall textures.
+  const groups = new Map<
+    string,
+    { tool: number; fuzzy?: FuzzySkin; solids: Manifold[]; surfaces: Surface[] }
+  >();
   function place(
     { key, transform }: Instance,
     parent: Matrix4,
     parentId = "",
     inherited?: number,
     depth = 0,
+    fuzzy?: FuzzySkin,
   ) {
     const part = parts.get(key);
     if (!part || depth > 64 || ++instances > 10000)
@@ -562,16 +605,24 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
       part.tool ??
       inherited ??
       0;
+    if (!parentId)
+      fuzzy = fuzzySkin({ ...defaults, ...overrides.get(part.id) });
     if (part.components.length) {
       for (const child of part.components)
-        place(child, matrix, part.id, tool, depth + 1);
+        place(child, matrix, part.id, tool, depth + 1, fuzzy);
       return;
     }
     const { vertices, faces, paint, paintEncoding } = part;
     if ((expanded += faces.length / 3) > maxFaces) throw Error(tooLarge);
     function add(slot: number, start: number, end: number) {
       if (end === start) return;
-      const group = groups.get(slot) ?? { solids: [], surfaces: [] };
+      const groupKey = JSON.stringify([slot, fuzzy]);
+      const group = groups.get(groupKey) ?? {
+        tool: slot,
+        fuzzy,
+        solids: [],
+        surfaces: [],
+      };
       const indices =
         start === 0 && end === faces.length / 3
           ? faces
@@ -589,7 +640,7 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
         paintEncoding,
         transform: matrix,
       });
-      groups.set(slot, group);
+      groups.set(groupKey, group);
     }
     let start = 0;
     for (const range of ranges.get(part.id) ?? []) {
@@ -612,9 +663,10 @@ function threeMF(api: ManifoldToplevel, bytes: Uint8Array) {
   const root = new Matrix4().makeScale(scale, scale, scale);
   for (const item of build) place(item, root);
   const volumes: Volume[] = [];
-  for (const [tool, { solids, surfaces }] of groups) {
+  for (const { tool, fuzzy, solids, surfaces } of groups.values()) {
     volumes.push({
       tool,
+      fuzzy,
       body: api.Manifold.union(solids),
       paint: surfacePaint(surfaces, tool),
     });

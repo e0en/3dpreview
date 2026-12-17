@@ -1536,6 +1536,22 @@ test(
                       wall[wall.length - stride + 5] === 20
                     );
                   })(),
+                frontWalls:
+                  name === "fuzzy.3mf"
+                    ? [0, 1].map((side) => {
+                        let minY = Infinity;
+                        for (
+                          let i = layers[4] * stride;
+                          i < layers[5] * stride;
+                          i += stride
+                        ) {
+                          const x = chunks[0][i] - side * 20;
+                          if (x > 0 && x < 10)
+                            minY = Math.min(minY, chunks[0][i + 1]);
+                        }
+                        return minY;
+                      })
+                    : undefined,
                 axes:
                   name.toLowerCase() === "cube.stl"
                     ? [0, 1].map((axis) => {
@@ -1942,6 +1958,49 @@ f 4 1 5 8`);
         assert.equal(saved.layers, 1);
       }
     });
+    await t.test(
+      "Prusa fuzzy skin stays on the selected object sharing a tool",
+      async () => {
+        const slicePair = (project, object, spacing = 0.8) =>
+          read(
+            "fuzzy.3mf",
+            zipSync({
+              ...files,
+              "3D/3dmodel.model": strToU8(`<model unit="centimeter"><resources>
+          <object id="1">${tetra}</object><object id="2">${tetra}</object>
+          </resources><build><item objectid="1"/>
+          <item objectid="2" transform="1 0 0 0 1 0 0 0 1 2 0 0"/></build></model>`),
+              "Metadata/Slic3r_PE.config": strToU8(
+                `; fuzzy_skin = ${project}\n; fuzzy_skin_point_dist = ${spacing}\n; fuzzy_skin_thickness = 0.15`,
+              ),
+              "Metadata/Slic3r_PE_model.config":
+                strToU8(`<config><object id="2">
+          <metadata type="object" key="fuzzy_skin" value="${object}"/>
+          </object></config>`),
+            }),
+          );
+        const smooth = await slicePair("none", "none");
+        const right = await slicePair("none", "external");
+        const left = await slicePair("external", "none");
+        assert.equal(right.first, smooth.first);
+        for (const [model, side] of [
+          [right, 1],
+          [left, 0],
+        ]) {
+          assert.ok(model.finite);
+          assert.equal(model.frontWalls[1 - side], smooth.frontWalls[1 - side]);
+          const offset = smooth.frontWalls[side] - model.frontWalls[side];
+          assert.ok(offset > 0 && offset <= 0.151);
+        }
+        assert.ok(
+          (await slicePair("none", "external", 0.3)).middle > right.middle,
+        );
+        assert.equal(
+          (await slicePair("none", "external", 0)).middle,
+          smooth.middle,
+        );
+      },
+    );
     const model = await read("part.3mf", zipSync(files));
     const thin = await read(
       "part.3mf",

@@ -59,6 +59,41 @@ function spiralTurn(
   };
 }
 
+// Keep the same texture on repeated previews, with fresh offsets each layer.
+function wallTexture() {
+  let seed = 1;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  }
+  return (
+    loop: SimplePolygon,
+    { spacing, thickness }: NonNullable<Volume["fuzzy"]>,
+  ) => {
+    const points: SimplePolygon = [];
+    let next = spacing * (0.25 + 0.5 * random());
+    for (let i = 0; i < loop.length; i++) {
+      const a = loop[i],
+        b = loop[(i + 1) % loop.length];
+      const dx = b[0] - a[0],
+        dy = b[1] - a[1];
+      const length = Math.hypot(dx, dy);
+      points.push(a);
+      while (next < length) {
+        if (points.length >= 1_000_000) throw Error("Layer is too complex.");
+        const offset = (2 * random() - 1) * thickness;
+        points.push([
+          a[0] + (dx * next - dy * offset) / length,
+          a[1] + (dy * next + dx * offset) / length,
+        ]);
+        next += spacing * (0.75 + 0.5 * random());
+      }
+      next -= length;
+    }
+    return points;
+  };
+}
+
 function* paths(
   volumes: Volume[],
   min: number[],
@@ -88,12 +123,13 @@ function* paths(
       "Spiral vase requires one unpainted solid taller than three layers.",
     );
   let previous: SimplePolygon | undefined;
+  const texture = wallTexture();
   const stacks = volumes.map((v) => ({ ...v, sections: [] as CrossSection[] }));
   for (let i = 0; i < count; i++) {
     if (i % 10 === 0) progress?.(`Slicing layer ${i + 1} of ${count}…`);
     const z = Math.min(size[2], (i + 1) * layerHeight);
     const height = z - i * layerHeight;
-    for (const { body, sections, tool, paint } of stacks) {
+    for (const { body, sections, tool, paint, fuzzy } of stacks) {
       // Keep three neighbours on each side to find exposed top and bottom skins.
       for (
         let j = sections.length;
@@ -130,12 +166,17 @@ function* paths(
             yield { points: loop, z, height, width, closed: true, tool };
           }
         } else {
-          for (const points of loops)
+          for (const loop of loops) {
+            const points =
+              fuzzy && i > 0 && (wallIndex === 0 || fuzzy.mode === "all")
+                ? texture(loop, fuzzy)
+                : loop;
             yield* painted(
               { points, z, height, width, closed: true, tool },
               paint,
               min[2],
             );
+          }
         }
       }
       if (spiralVase && i >= skins) {
