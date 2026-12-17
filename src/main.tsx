@@ -349,13 +349,16 @@ function InstallApp() {
   );
 }
 
-function AppSettings() {
+function AppSettings({
+  firstVisit,
+  onClose,
+}: {
+  firstVisit: boolean;
+  onClose: () => void;
+}) {
   const t = useTranslation();
   const settings = useRef<HTMLDialogElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [firstVisit, setFirstVisit] = useState(
-    () => !sharedLaunch && !linkedDemo && saved("introSeen") !== "1",
-  );
   useEffect(() => {
     if (firstVisit) {
       dialog.current!.showModal();
@@ -410,7 +413,7 @@ function AppSettings() {
         className="about-dialog"
         aria-labelledby="about-title"
         onKeyDown={(e) => e.stopPropagation()}
-        onClose={() => setFirstVisit(false)}
+        onClose={onClose}
       >
         <form method="dialog">
           <div className="row">
@@ -683,7 +686,13 @@ function download(blob: Blob, name: string) {
 
 function App() {
   const t = useTranslation();
-  const [spinning, spin] = useState(false);
+  const [firstVisit, setFirstVisit] = useState(
+    () => !sharedLaunch && !linkedDemo && saved("introSeen") !== "1",
+  );
+  const [hintPending, setHintPending] = useState(
+    () => saved("turntableSeen") !== "1",
+  );
+  const [spinning, setSpinning] = useState(false);
   const [turntable, setTurntable] = useState(true);
   const [timelapse, setTimelapse] = useState(false);
   const [seconds, setSeconds] = useState(8);
@@ -781,41 +790,90 @@ function App() {
     cam = state.cam;
   const latest = useRef(state);
   latest.current = state;
+  const showHint =
+    hintPending && !firstVisit && !!model && !busy && !fatal && !spinning;
+  useEffect(() => {
+    if (!showHint) return;
+    remember("turntableSeen", "1");
+    const dismiss = () => setHintPending(false);
+    const timer = window.setTimeout(dismiss, 6000);
+    window.addEventListener("pointerdown", dismiss);
+    window.addEventListener("keydown", dismiss);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pointerdown", dismiss);
+      window.removeEventListener("keydown", dismiss);
+    };
+  }, [showHint]);
+
+  const liveAngle = useRef<number | null>(null);
+  function spin(active: boolean) {
+    const az = liveAngle.current;
+    if (!active && az !== null) {
+      liveAngle.current = null;
+      set((s) => ({ ...s, cam: { ...s.cam, az } }));
+    }
+    setSpinning(active);
+  }
   const frame = useRef(0),
     timeout = useRef(0);
   const touches = useRef(new TouchCamera());
   const mouse = useRef<PointerEvent<HTMLCanvasElement> | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!spinning) return;
+    cancelRender();
     const start = performance.now(),
-      angle = latest.current.cam.az;
-    let id: number;
-    function tick(now: number) {
-      const az = turnAngle(angle, Math.max(0, now - start) / 1000, seconds);
-      set((s) => ({ ...s, cam: { ...s.cam, az } }));
+      angle = liveAngle.current ?? latest.current.cam.az;
+    let id: number,
+      stopped = false;
+    async function tick() {
+      const r = gpu.current;
+      if (!r) return;
+      // A late GPU completion shouldn't cost another full display interval.
+      if (r.pending) await r.pending;
+      if (stopped || recording.current) return;
+      const az = turnAngle(angle, (performance.now() - start) / 1000, seconds);
+      liveAngle.current = az;
+      const view = latest.current;
+      r.draw({ ...view, cam: { ...view.cam, az } }, true);
       id = requestAnimationFrame(tick);
     }
     id = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(id);
+    return () => {
+      stopped = true;
+      cancelAnimationFrame(id);
+    };
   }, [spinning, seconds]);
 
+  function cancelRender() {
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    clearTimeout(timeout.current);
+  }
   function render(moving: boolean) {
     if (recording.current) return;
-    cancelAnimationFrame(frame.current);
-    clearTimeout(timeout.current);
-    frame.current = requestAnimationFrame(() =>
-      gpu.current?.draw(latest.current, moving),
-    );
-    if (moving) timeout.current = window.setTimeout(() => render(false), 160);
+    if (moving) {
+      clearTimeout(timeout.current);
+      timeout.current = window.setTimeout(() => render(false), 160);
+      // Coalesce pointer events while the GPU finishes the previous pose.
+      if (frame.current) return;
+    } else cancelRender();
+    const id = requestAnimationFrame(async () => {
+      const r = gpu.current;
+      if (moving && r?.pending) await r.pending;
+      if (frame.current !== id) return;
+      frame.current = 0;
+      r?.draw(latest.current, moving);
+    });
+    frame.current = id;
   }
   useEffect(() => {
     let disposed = false;
     const resize = new ResizeObserver(() => {
       // ResizeObserver runs before paint. Waiting another frame stretches the old image.
       if (recording.current) return;
-      cancelAnimationFrame(frame.current);
-      clearTimeout(timeout.current);
-      gpu.current?.draw(latest.current);
+      cancelRender();
+      if (liveAngle.current === null) gpu.current?.draw(latest.current);
       const c = canvas.current;
       if (exportDialog.current?.open && c && c.clientHeight)
         updateExportSize(c);
@@ -853,14 +911,13 @@ function App() {
       recording.current?.abort();
       resize.disconnect();
       worker.current?.terminate();
-      cancelAnimationFrame(frame.current);
-      clearTimeout(timeout.current);
+      cancelRender();
       gpu.current?.destroy();
     };
   }, []);
   useEffect(() => {
-    if (model) render(true);
-  }, [state, model]);
+    if (model && !spinning) render(true);
+  }, [state, model, spinning]);
   useEffect(() => {
     if (message) {
       const id = setTimeout(() => notify(""), 5000);
@@ -1148,8 +1205,9 @@ function App() {
     typeof navigator.canShare === "function" &&
     (png || (encodedVideo && navigator.canShare({ files: [encodedVideo] })));
   function openExport(type: "png" | "video") {
+    const az = liveAngle.current;
     spin(false);
-    gpu.current?.draw(latest.current);
+    gpu.current?.draw(az === null ? state : { ...state, cam: { ...cam, az } });
     updateExportSize(canvas.current!);
     setExportError("");
     setExportType(type);
@@ -1188,8 +1246,7 @@ function App() {
     recording.current = controller;
     const { signal } = controller;
     let exportContext: GPUCanvasContext | undefined;
-    cancelAnimationFrame(frame.current);
-    clearTimeout(timeout.current);
+    cancelRender();
     setFraction(0);
     setExportError("");
     try {
@@ -1329,7 +1386,10 @@ function App() {
       <header>
         <img src="/icon.svg" alt="" />
         <h1>3D Print Preview</h1>
-        <AppSettings />
+        <AppSettings
+          firstVisit={firstVisit}
+          onClose={() => setFirstVisit(false)}
+        />
         <input
           ref={input}
           type="file"
@@ -1596,9 +1656,10 @@ function App() {
           )}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
+            const az = liveAngle.current ?? cam.az;
             spin(false);
             if (e.pointerType === "touch")
-              touches.current.down(e.nativeEvent, cam);
+              touches.current.down(e.nativeEvent, { ...cam, az });
             else mouse.current = e;
             e.currentTarget.setPointerCapture(e.pointerId);
           }}
@@ -1761,10 +1822,16 @@ function App() {
             title={spinning ? t("Pause turntable") : t("Play turntable")}
             aria-label={spinning ? t("Pause turntable") : t("Play turntable")}
             aria-pressed={spinning}
+            aria-describedby={showHint ? "turntable-hint" : undefined}
             disabled={!model || busy || !!fatal}
             onClick={() => spin(!spinning)}
           >
             {spinning ? <Pause /> : <Play />}
+            {showHint && (
+              <span id="turntable-hint" role="tooltip">
+                {t("Play turntable")}
+              </span>
+            )}
           </button>
           {wide && videoButton}
           <button

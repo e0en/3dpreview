@@ -277,7 +277,7 @@ export async function renderer(
   };
   const primitive: GPUPrimitiveState = { topology: "triangle-strip" };
   const depthStencil: GPUDepthStencilState = {
-    format: "depth24plus",
+    format: "depth24plus-stencil8",
     depthWriteEnabled: true,
     depthCompare: "less",
   };
@@ -302,15 +302,12 @@ export async function renderer(
   const surfaceLayout = device.createPipelineLayout({
     bindGroupLayouts: [layout, lighting, groundLayout],
   });
-  const msaaDepth: GPUDepthStencilState = {
-    ...depthStencil,
-    format: "depth24plus-stencil8",
-  };
+
   const surfacePipeline: GPURenderPipelineDescriptor = {
     layout: surfaceLayout,
     vertex,
     primitive,
-    depthStencil: msaaDepth,
+    depthStencil,
     fragment: {
       module,
       entryPoint: "shade",
@@ -335,19 +332,22 @@ export async function renderer(
   const pathDescriptor: GPURenderPipelineDescriptor = {
     ...surfacePipeline,
     depthStencil: {
-      ...msaaDepth,
+      ...depthStencil,
       depthCompare: "equal",
       depthWriteEnabled: false,
       stencilFront: firstSample,
       stencilBack: firstSample,
     },
   };
-  const fullPath = device.createRenderPipeline(pathDescriptor);
-  // Five switches give at most 32 pipelines, independent of colors and slider values.
+  const fullPaths = [4, 1].map((count) =>
+    device.createRenderPipeline({ ...pathDescriptor, multisample: { count } }),
+  );
+  // Cache each sample count and effect combination, independent of colors and slider values.
   const pathsByEffect = new Map<string, GPURenderPipeline>();
-  function materialPipeline(materials: View["materials"]) {
+  function materialPipeline(materials: View["materials"], temporal: boolean) {
+    const fullPath = fullPaths[Number(temporal)];
     const constants = shaderFeatures(materials);
-    const key = Object.values(constants).join("");
+    const key = Number(temporal) + Object.values(constants).join("");
     const cached = pathsByEffect.get(key);
     if (cached) return cached;
     pathsByEffect.set(key, fullPath);
@@ -356,6 +356,7 @@ export async function renderer(
         .createRenderPipelineAsync({
           ...pathDescriptor,
           label: "Filament " + key,
+          multisample: { count: temporal ? 1 : 4 },
           fragment: { ...pathDescriptor.fragment!, constants },
         })
         .then(
@@ -374,18 +375,20 @@ export async function renderer(
       buffers: [{ arrayStride: 24, attributes: attributes.slice(0, 2) }],
     },
   });
-  const floor = device.createRenderPipeline({
-    layout: surfaceLayout,
-    vertex: { module, entryPoint: "screen" },
-    primitive,
-    depthStencil: { ...msaaDepth, depthWriteEnabled: false },
-    fragment: {
-      module,
-      entryPoint: "floorColor",
-      targets: [{ format: "rgba16float" }],
-    },
-    multisample: { count: 4 },
-  });
+  const floors = [4, 1].map((count) =>
+    device.createRenderPipeline({
+      layout: surfaceLayout,
+      vertex: { module, entryPoint: "screen" },
+      primitive,
+      depthStencil: { ...depthStencil, depthWriteEnabled: false },
+      fragment: {
+        module,
+        entryPoint: "floorColor",
+        targets: [{ format: "rgba16float" }],
+      },
+      multisample: { count },
+    }),
+  );
   const displayLayout = device.createBindGroupLayout({
     entries: [{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }],
   });
@@ -399,6 +402,27 @@ export async function renderer(
       fragment: { module, entryPoint, targets: [{ format }] },
     });
   const display = displayPipeline("display");
+  const orbit = device.createRenderPipeline({
+    layout: "auto",
+    vertex: { module, entryPoint: "screen" },
+    primitive,
+    fragment: {
+      module,
+      entryPoint: "resolveOrbit",
+      targets: [{ format }, { format: "rgba16float" }],
+    },
+  });
+  const previousCamera = device.createBuffer({
+    size: 64,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  const linearSampler = device.createSampler({
+    minFilter: "linear",
+    magFilter: "linear",
+  });
+  let history: { texture: GPUTexture; group: GPUBindGroup }[] = [];
+  let previous: Float32Array | undefined;
+  let phase = 0;
   let cutout: GPURenderPipeline | undefined;
   let hdr: GPUTexture, displayGroup: GPUBindGroup;
   const floorLight = device.createRenderPipeline({
@@ -489,13 +513,15 @@ export async function renderer(
     model = m;
     volumeKey = "";
     quality = new MotionQuality();
+    lastView = undefined;
+    previous = undefined;
     buffers =
       fileBuffers?.model === m ? fileBuffers.buffers : m.chunks.map(upload);
     if (!demo) fileBuffers = { model: m, buffers };
     m.chunks = [];
   }
   let quality = new MotionQuality(),
-    busy = false,
+    pending: Promise<void> | undefined,
     lastView: View | undefined;
   function exportTarget(
     size: { width: number; height: number } | undefined,
@@ -531,34 +557,60 @@ export async function renderer(
           output?: CanvasRenderingContext2D;
         }) = false,
   ) {
-    if (!model || (moving && busy)) return;
+    if (!model || (moving && pending)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
     const transparent = offscreen?.transparent;
     const { clientWidth: w, clientHeight: h } = offscreen ?? canvas;
     if (!w || !h) return;
     const start = performance.now();
-    const scale =
-      Math.min(
-        Math.max(devicePixelRatio, 1.5),
-        Math.sqrt(3500000 / (w * h)),
-        device.limits.maxTextureDimension2D / Math.max(w, h),
-      ) * quality.scale(moving, start);
+    const nativeScale = Math.min(
+      Math.max(devicePixelRatio, 1.5),
+      Math.sqrt(3500000 / (w * h)),
+      device.limits.maxTextureDimension2D / Math.max(w, h),
+    );
+    const motion = quality.settings(moving, start);
+    const scale = nativeScale * motion.scale;
     const width =
         offscreen?.surface.width ?? Math.max(1, Math.round(w * scale)),
       height = offscreen?.surface.height ?? Math.max(1, Math.round(h * scale));
     if (
       !exporting &&
+      !previous &&
       v === lastView &&
       width === canvas.width &&
       height === canvas.height
     )
       return;
+    // The banana has its own geometry outside the camera depth prepass.
+    const temporal =
+      motion.temporal &&
+      !exporting &&
+      !v.banana &&
+      !!lastView &&
+      v.cam !== lastView.cam;
+    if (
+      !temporal ||
+      !lastView ||
+      lastView.materials !== v.materials ||
+      lastView.layer !== v.layer ||
+      lastView.hidden !== v.hidden ||
+      lastView.bg !== v.bg ||
+      lastView.customColor !== v.customColor ||
+      lastView.light !== v.light ||
+      lastView.intensity !== v.intensity ||
+      lastView.temperature !== v.temperature ||
+      lastView.cam.zoom !== v.cam.zoom
+    )
+      previous = undefined;
     lastView = offscreen ? undefined : v;
     if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
       canvas.width = width;
       canvas.height = height;
     }
     if (!depth || depth.width !== width || depth.height !== height) {
+      previous = undefined;
+      history.forEach(({ texture }) => texture.destroy());
+      history = [];
       msaa?.destroy();
       depth?.destroy();
       normals?.destroy();
@@ -571,7 +623,7 @@ export async function renderer(
           format,
           usage: GPUTextureUsage.RENDER_ATTACHMENT,
         });
-      depth = target(msaaDepth.format);
+      depth = target(depthStencil.format);
       msaa = target("rgba16float");
       hdr?.destroy();
       hdr = device.createTexture({
@@ -586,7 +638,7 @@ export async function renderer(
       });
       cameraDepth = device.createTexture({
         size: [width, height],
-        format: "depth24plus",
+        format: depthStencil.format,
         usage:
           GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
@@ -599,7 +651,7 @@ export async function renderer(
             sampler,
             volume.view,
             volume.sampler,
-            cameraDepth.createView(),
+            cameraDepth.createView({ aspect: "depth-only" }),
             oak.createView(),
             normals.createView(),
           ].map((resource, binding) => ({ resource, binding })),
@@ -720,6 +772,46 @@ export async function renderer(
         header + i * 8,
       ),
     );
+    if (temporal) {
+      if (!history.length) {
+        const frames = [0, 1].map(() =>
+          device.createTexture({
+            size: [width, height],
+            format: "rgba16float",
+            usage:
+              GPUTextureUsage.RENDER_ATTACHMENT |
+              GPUTextureUsage.TEXTURE_BINDING,
+          }),
+        );
+        history = frames.map((texture, i) => ({
+          texture,
+          group: device.createBindGroup({
+            layout: orbit.getBindGroupLayout(0),
+            entries: [
+              { buffer: uniforms },
+              hdr.createView(),
+              frames[1 - i].createView(),
+              cameraDepth.createView({ aspect: "depth-only" }),
+              linearSampler,
+              { buffer: previousCamera },
+            ].map((resource, binding) => ({ resource, binding })),
+          }),
+        }));
+      }
+      phase = 1 - phase;
+      const camera = new Float32Array(16);
+      camera.set(u.subarray(0, 12));
+      camera.set([x, y], 12);
+      const params = previous ?? new Float32Array(16);
+      params[14] = x;
+      params[15] = y;
+      device.queue.writeBuffer(previousCamera, 0, params);
+      previous = camera;
+      // Keep the subpixel shift small to preserve fine filament texture.
+      const offset = phase ? 0.25 : -0.25;
+      u[16] += offset / width;
+      u[17] += offset / height;
+    }
     device.queue.writeBuffer(uniforms, 0, u);
     const cmd = device.createCommandEncoder();
     const target = (offscreen?.context ?? ctx!)
@@ -802,6 +894,7 @@ export async function renderer(
       ],
       depthStencilAttachment: {
         view: cameraDepth.createView(),
+        stencilReadOnly: true,
         depthClearValue: 1,
         depthLoadOp: "clear",
         depthStoreOp: "store",
@@ -814,17 +907,22 @@ export async function renderer(
     const pass = cmd.beginRenderPass({
       colorAttachments: [
         {
-          view: msaa.createView(),
-          resolveTarget: hdr.createView(),
+          view: (temporal ? hdr : msaa).createView(),
+          resolveTarget: temporal ? undefined : hdr.createView(),
           loadOp: "clear",
-          storeOp: "discard",
+          storeOp: temporal ? "store" : "discard",
         },
       ],
       depthStencilAttachment: {
-        view: depth.createView(),
-        depthClearValue: 1,
-        depthLoadOp: "clear",
-        depthStoreOp: "discard",
+        // Reuse the normal pass depth instead of rasterizing every strand again.
+        ...(temporal
+          ? { view: cameraDepth.createView(), depthReadOnly: true }
+          : {
+              view: depth.createView(),
+              depthClearValue: 1,
+              depthLoadOp: "clear" as const,
+              depthStoreOp: "discard" as const,
+            }),
         stencilClearValue: 0,
         stencilLoadOp: "clear",
         stencilStoreOp: "discard",
@@ -833,9 +931,11 @@ export async function renderer(
     pass.setBindGroup(0, group);
     pass.setBindGroup(1, lightGroup);
     pass.setBindGroup(2, groundGroup);
-    pass.setPipeline(pathDepth);
-    paths(pass);
-    pass.setPipeline(materialPipeline(v.materials));
+    if (!temporal) {
+      pass.setPipeline(pathDepth);
+      paths(pass);
+    }
+    pass.setPipeline(materialPipeline(v.materials, temporal));
     paths(pass);
     if (v.banana) {
       pass.setPipeline(peel);
@@ -844,26 +944,39 @@ export async function renderer(
       pass.drawIndexed(banana.indices.length);
     }
     if (!transparent) {
-      pass.setPipeline(floor);
+      pass.setPipeline(floors[Number(temporal)]);
       pass.draw(3);
     }
     pass.end();
-    const output = cmd.beginRenderPass({
-      colorAttachments: [{ view: target, loadOp: "clear", storeOp: "store" }],
-    });
+    const attachments: GPURenderPassColorAttachment[] = [
+      { view: target, loadOp: "clear", storeOp: "store" },
+    ];
+    let resolveGroup = displayGroup;
+    if (temporal) {
+      attachments.push({
+        view: history[phase].texture.createView(),
+        loadOp: "clear",
+        storeOp: "store",
+      });
+      resolveGroup = history[phase].group;
+    }
+    const output = cmd.beginRenderPass({ colorAttachments: attachments });
     output.setPipeline(
-      transparent ? (cutout ??= displayPipeline("cutout")) : display,
+      temporal
+        ? orbit
+        : transparent
+          ? (cutout ??= displayPipeline("cutout"))
+          : display,
     );
-    output.setBindGroup(0, displayGroup);
+    output.setBindGroup(0, resolveGroup);
     output.draw(3);
     output.end();
     device.queue.submit([cmd.finish()]);
     if (moving) {
-      busy = true;
       const measurement = quality;
-      device.queue.onSubmittedWorkDone().then(
+      pending = device.queue.onSubmittedWorkDone().then(
         () => {
-          busy = false;
+          pending = undefined;
           measurement.sample(start, performance.now() - start);
         },
         (error) => onError("WebGPU submission failed. " + String(error)),
@@ -875,6 +988,9 @@ export async function renderer(
     } else if (exporting) return exportPng(offscreen?.surface ?? canvas);
   }
   return {
+    get pending() {
+      return pending;
+    },
     load,
     discardFile,
     draw,

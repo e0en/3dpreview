@@ -756,3 +756,46 @@ fn reflection(uv:vec2f,base:vec3f,glass:bool)->vec3f {
   if(c.a==0.){return vec4f(0);}
   return vec4f(displayColor(max(c.rgb/c.a,vec3f(0)))*c.a,c.a);
 }
+
+// Project the current surface back onto the previous unjittered camera.
+struct OrbitCamera { right:vec4f, up:vec4f, eye:vec4f, pans:vec4f }
+@group(0) @binding(2) var history:texture_2d<f32>;
+@group(0) @binding(3) var orbitDepth:texture_depth_2d;
+@group(0) @binding(4) var historySampler:sampler;
+@group(0) @binding(5) var<uniform> previous:OrbitCamera;
+struct OrbitResult { @location(0) color:vec4f, @location(1) sampleColor:vec4f }
+
+@fragment fn resolveOrbit(@builtin(position) pos:vec4f)->OrbitResult {
+  let pixel=vec2i(pos.xy);
+  let jitter=(s.pan.xy-previous.pans.zw)*vec2f(.5,-.5);
+  let current=textureSampleLevel(hdr,historySampler,pos.xy/s.size.xy+jitter,0.);
+  let depth=textureLoad(orbitDepth,pixel,0);
+  var color=current.rgb;
+  if(dot(s.eye.xyz,previous.eye.xyz)>.99 && (depth<1. || s.eye.z>.001)){
+    let clip=(2.*pos.xy/s.size.xy-1.)*vec2f(1,-1)-previous.pans.zw;
+    let plane=s.right.xyz*(clip.x*s.right.w)+s.up.xyz*(clip.y*s.up.w);
+    var distance=(.5-depth)*s.eye.w;
+    if(depth==1.){distance=(-s.size.z-plane.z)/s.eye.z;}
+    let point=plane+distance*s.eye.xyz;
+    let oldClip=vec2f(dot(point,previous.right.xyz)/previous.right.w,
+                      dot(point,previous.up.xyz)/previous.up.w)+previous.pans.xy;
+    if(all(abs(oldClip)<vec2f(1))){
+      let old=textureSampleLevel(history,historySampler,.5+oldClip*vec2f(.5,-.5),0.);
+      let expected=select(.5-dot(point,previous.eye.xyz)/previous.eye.w,1.,depth==1.);
+      if(abs(old.a-expected)<.0012){
+        // Limit stale highlights and newly uncovered edges to the local HDR range.
+        var lo=color;
+        var hi=color;
+        for(var i=0;i<4;i++){
+          let delta=array<vec2i,4>(vec2i(0,1),vec2i(1,0),vec2i(0,-1),vec2i(-1,0));
+          let c=textureLoad(hdr,clamp(pixel+delta[i],vec2i(0),vec2i(s.size.xy)-1),0).rgb;
+          lo=min(lo,c);
+          hi=max(hi,c);
+        }
+        color=mix(color,clamp(old.rgb,lo-.008,hi+.008),.3);
+      }
+    }
+  }
+  let rgb=max(color,vec3f(0));
+  return OrbitResult(vec4f(select(displayColor(rgb),srgb(rgb),current.a==0.),1.),vec4f(color,depth));
+}
