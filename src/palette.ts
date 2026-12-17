@@ -2,10 +2,17 @@ import { SaxesParser } from "saxes";
 
 export type Sublayer = { tool: number; ratio: number };
 
+type Mix = {
+  parts: { extruder: number; ratio: number }[];
+  balance: number[];
+  previousZ: number;
+  selected: number;
+};
+
 export class Palette {
   sublayers = new Map<number, Sublayer[]>();
   colors: string[] = [];
-  mixes = new Map<number, (z: number) => number>();
+  mixes = new Map<number, Mix>();
   extruders: string[] = [];
 
   color(i: number, value: unknown, extruder = false) {
@@ -40,24 +47,25 @@ export class Palette {
 
 export const spectrumSettings = "Metadata/Prusa_Slicer_full_spectrum.json";
 
-// Each painted region uses one physical filament per layer. Carry fractional
-// shares forward so 3:1 and three-way blends keep their ratios over time.
-function layerSelector(parts: { extruder: number; ratio: number }[]) {
-  const balance = parts.map(() => 0);
-  let previousZ = -Infinity,
-    selected = 0;
-  return (z: number) => {
-    if (z !== previousZ) {
-      previousZ = z;
-      selected = 0;
-      for (let i = 0; i < parts.length; i++) {
-        balance[i] += parts[i].ratio;
-        if (balance[i] > balance[selected]) selected = i;
-      }
-      balance[selected]--;
+// Only layers where this region is printed consume a share of its mix.
+export function physicalTool(
+  mixes: Palette["mixes"],
+  active: number,
+  z: number,
+) {
+  const mix = mixes.get(active);
+  if (!mix) return active;
+  const { parts, balance } = mix;
+  if (z !== mix.previousZ) {
+    mix.previousZ = z;
+    mix.selected = 0;
+    for (let i = 0; i < parts.length; i++) {
+      balance[i] += parts[i].ratio;
+      if (balance[i] > balance[mix.selected]) mix.selected = i;
     }
-    return parts[selected].extruder - 1;
-  };
+    balance[mix.selected]--;
+  }
+  return parts[mix.selected].extruder - 1;
 }
 
 function readSpectrum(data: Uint8Array, palette: Palette) {
@@ -93,7 +101,12 @@ function readSpectrum(data: Uint8Array, palette: Palette) {
       Math.abs(parts.reduce((s, p) => s + p.ratio, 0) - 1) > 0.0001
     )
       throw Error(invalid);
-    palette.mixes.set(id - 1, layerSelector(parts));
+    palette.mixes.set(id - 1, {
+      parts,
+      balance: new Array(parts.length).fill(0),
+      previousZ: -Infinity,
+      selected: 0,
+    });
   }
 }
 

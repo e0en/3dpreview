@@ -10,6 +10,7 @@ import { unzipSync } from "fflate";
 
 import {
   Palette,
+  physicalTool,
   type Sublayer,
   projectPalette,
   projectSettings,
@@ -269,7 +270,7 @@ function* roundedPath(
 // Match desktop bead_statistics: sample every 64th ring, including the
 // terminal ring of each open extrusion. The median aspect and height are
 // independent of the currently visible sublayer.
-function beadProfile(chunks: Float32Array[]): [number, number] {
+export function beadProfile(chunks: Float32Array[]): [number, number] {
   const heights: number[] = [],
     aspects: number[] = [];
   let ring = 0;
@@ -298,6 +299,8 @@ function beadProfile(chunks: Float32Array[]): [number, number] {
   const height = median(heights);
   return [height * median(aspects), height];
 }
+
+export class NoPrintablePaths extends Error {}
 
 export function parse(
   input: Uint8Array | Iterable<PrintPath>,
@@ -674,7 +677,7 @@ export function parse(
       }
       let top = z - height;
       for (let part = 0; part < (parts?.length ?? 1); part++) {
-        tool = parts?.[part].tool ?? palette.mixes.get(active)?.(z) ?? active;
+        tool = parts?.[part].tool ?? physicalTool(palette.mixes, active, z);
         h = height * (parts?.[part].ratio ?? 1);
         top = !parts || part === parts.length - 1 ? z : top + h;
         for (let i = 1; i < points.length + Number(closed); i++) {
@@ -692,7 +695,10 @@ export function parse(
         if (!spiralZ) finish();
       }
     }
-    if (!count) throw Error("No printable paths. The model may be too thin.");
+    if (!count)
+      throw new NoPrintablePaths(
+        "No printable paths. The model may be too thin.",
+      );
   } else {
     const bytes = input;
     // Bound the decoded text and line list independently of the file size.

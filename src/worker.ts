@@ -12,17 +12,33 @@ function requestSettings() {
 }
 
 self.onmessage = async ({
-  data: { file, plate, settings, demo, mtl },
+  data,
 }: {
-  data: {
-    file?: File;
-    mtl?: File;
-    demo?: Demo["id"];
-    plate?: string;
-    settings?: SliceSettings | null;
-  };
+  data:
+    | import("./slice.ts").LayerTask
+    | {
+        file?: File;
+        mtl?: File;
+        demo?: Demo["id"];
+        plate?: string;
+        settings?: SliceSettings | null;
+      };
 }) => {
   try {
+    if ("range" in data) {
+      const { sliceRange } = await import("./slice.ts");
+      const model = await sliceRange(data);
+      self.postMessage(
+        { model },
+        {
+          transfer: Array.isArray(model)
+            ? []
+            : (model?.chunks.map((c) => c.buffer) ?? []),
+        },
+      );
+      return;
+    }
+    let { file, plate, settings, demo, mtl } = data;
     const path = demos.find((d) => d.id === demo)?.path;
     if (!file && path) {
       const response = await fetch(path);

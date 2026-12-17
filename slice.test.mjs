@@ -1,4 +1,5 @@
 import { unpackPixels } from "./src/png.ts";
+import { defaults } from "./src/sliceSettings.ts";
 import { Matrix4 } from "three";
 import { painted, surfacePaint } from "./src/paint.ts";
 import { projectPalette, spectrumSettings } from "./src/palette.ts";
@@ -662,6 +663,9 @@ test(
   "public build works offline in Chromium",
   { timeout: 30000 },
   async (t) => {
+    const worker = readdirSync("dist/assets").find((name) =>
+      /^worker-slicer-.*\.js$/.test(name),
+    );
     const policies = readFileSync("dist/_headers", "utf8").split(
       "/assets/worker-slicer-*",
     );
@@ -675,8 +679,18 @@ test(
           name: "slicer-policy-test",
           configurePreviewServer({ middlewares }) {
             middlewares.use((req, res, next) => {
-              if (req.url.startsWith("/assets/worker-slicer-"))
+              if (req.url === "/assets/" + worker) {
                 res.setHeader("Content-Security-Policy", workerPolicy);
+                res.setHeader("Content-Type", "text/javascript");
+                res.end(
+                  `
+                  if (self.name === "serial" || self.name === "parallel" || self.name === "blocked")
+                    Object.defineProperty(navigator,"hardwareConcurrency",{value:self.name === "serial" ? 1 : 4});
+                  if (self.name === "blocked") self.Worker = class { constructor(){ throw Error("Blocked"); } };
+                ` + readFileSync("dist/assets/" + worker, "utf8"),
+                );
+                return;
+              }
               next();
             });
           },
@@ -1558,9 +1572,6 @@ test(
         ]);
       },
     );
-    const worker = readdirSync("dist/assets").find((name) =>
-      /^worker-slicer-.*\.js$/.test(name),
-    );
     const read = (name, data, plate, settings, demo, mtl) =>
       page.evaluate(
         ({ worker, name, data, plate, stride, settings, demo, mtl }) =>
@@ -1970,6 +1981,206 @@ f 4 1 5 8`);
     assert.equal(fixed.height, Math.fround(0.15));
     const api = await init();
     api.setup();
+    function stlBytes({ triVerts, vertProperties }) {
+      const stl = Buffer.alloc(84 + (50 * triVerts.length) / 3);
+      stl.writeUInt32LE(triVerts.length / 3, 80);
+      for (let i = 0; i < triVerts.length; i++) {
+        for (let axis = 0; axis < 3; axis++)
+          stl.writeFloatLE(
+            vertProperties[3 * triVerts[i] + axis],
+            96 + 50 * Math.floor(i / 3) + 12 * (i % 3) + 4 * axis,
+          );
+      }
+
+      return stl;
+    }
+    async function compareWorkers(filename, input, settings = defaults) {
+      const results = await page.evaluate(
+        async ({ worker, bytes, filename, settings }) => {
+          const file = new File([Uint8Array.fromBase64(bytes)], filename);
+          const entry = new URL("/assets/" + worker, location.href).href;
+          async function slice(name) {
+            const job = new Worker(entry, { type: "module", name });
+            let completed = false;
+            try {
+              const model = await new Promise((resolve, reject) => {
+                job.onerror = (e) => reject(Error(e.message));
+                job.onmessage = ({ data }) => {
+                  if (data.progress?.match(/^Slicing layer (\d+) of \1…$/))
+                    completed = true;
+                  if (data.error) reject(Error(data.error));
+                  if (data.model) resolve(data.model);
+                };
+                job.postMessage({ file, settings });
+              });
+              const paths = await new Blob(model.chunks).arrayBuffer();
+              const digest = await crypto.subtle.digest("SHA-256", paths);
+              return {
+                completed,
+                colorMix: model.colorMix,
+                sublayers: model.sublayers,
+                beadProfile: model.beadProfile,
+                layers: model.layers,
+                tools: model.tools,
+                colors: model.colors,
+                digest: [...new Uint8Array(digest)],
+              };
+            } finally {
+              job.terminate();
+            }
+          }
+          return [
+            await slice("serial"),
+            await slice("parallel"),
+            await slice("blocked"),
+          ];
+        },
+        {
+          worker,
+          filename,
+          settings,
+          bytes: Buffer.from(input).toString("base64"),
+        },
+      );
+      const [serial, parallel, blocked] = results;
+      assert.deepEqual(blocked, serial);
+
+      assert.ok(parallel.completed);
+      assert.deepEqual({ ...parallel, completed: serial.completed }, serial);
+      return serial;
+    }
+    await t.test(
+      "parallel slicing preserves all layer boundaries and extrusion runs offline",
+      async () => {
+        // Leave several whole batches empty between the two shells.
+        const sphere = api.Manifold.sphere(5, 80);
+        const { triVerts, vertProperties } = sphere
+          .add(sphere.translate([0, 0, 20]))
+          .getMesh();
+        const stl = stlBytes({ triVerts, vertProperties });
+        const serial = await compareWorkers("sphere.stl", stl);
+        assert.equal(serial.layers.length, 100);
+      },
+    );
+    await t.test(
+      "parallel batches preserve painted tool slots and the fuzzy sequence across objects",
+      async () => {
+        const { triVerts, vertProperties } = api.Manifold.sphere(
+          5,
+          80,
+        ).getMesh();
+        const vertices = [],
+          triangles = [];
+        for (let i = 0; i < vertProperties.length; i += 3)
+          vertices.push(
+            `<vertex x="${vertProperties[i]}" y="${vertProperties[i + 1]}" z="${vertProperties[i + 2]}"/>`,
+          );
+        for (let i = 0; i < triVerts.length; i += 3) {
+          const color = vertProperties[triVerts[i] * 3 + 2] > 0 ? "8" : "4";
+          triangles.push(
+            `<triangle v1="${triVerts[i]}" v2="${triVerts[i + 1]}" v3="${triVerts[i + 2]}" slic3rpe:mmu_segmentation="${color}"/>`,
+          );
+        }
+        const mesh = `<mesh><vertices>${vertices.join("")}</vertices><triangles>${triangles.join("")}</triangles></mesh>`;
+        const model = await compareWorkers(
+          "painted.3mf",
+          zipSync({
+            "3D/3dmodel.model":
+              strToU8(`<model unit="millimeter" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06">
+          <resources><object id="1">${mesh}</object><object id="2">${mesh}</object></resources>
+          <build><item objectid="1"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 12 0 2"/></build></model>`),
+            "Metadata/Slic3r_PE.config": strToU8(
+              "; extruder_colour = #000000;#FF3300\n; fuzzy_skin = all",
+            ),
+            "Metadata/Slic3r_PE_model.config": strToU8(
+              '<config><object id="2"><metadata type="object" key="fuzzy_skin" value="external"/></object></config>',
+            ),
+          }),
+        );
+        assert.deepEqual(model.tools, [0, 1]);
+        assert.deepEqual(model.colors, ["#000000", "#FF3300"]);
+        assert.equal(model.layers.length, 60);
+      },
+    );
+    await t.test(
+      "spiral batches keep the seam, angles and cumulative distance continuous",
+      async () => {
+        const vase = api.Manifold.sphere(8, 112).scale([1, 0.8, 1.5]).getMesh();
+        const model = await compareWorkers("vase.stl", stlBytes(vase), {
+          ...defaults,
+          spiralVase: true,
+        });
+        assert.equal(model.layers.length, 120);
+      },
+    );
+    await t.test(
+      "mixed colors preserve fractional balances and physical sublayer thickness across batches",
+      async () => {
+        const mesh = api.Manifold.cube([8, 8, 12]).getMesh();
+        const vertices = [],
+          triangles = [];
+        for (let i = 0; i < mesh.vertProperties.length; i += 3) {
+          const [x, y, z] = mesh.vertProperties.subarray(i, i + 3);
+          vertices.push(`<vertex x="${x}" y="${y}" z="${z}"/>`);
+        }
+        for (let i = 0; i < mesh.triVerts.length; i += 3) {
+          const [a, b, c] = mesh.triVerts.subarray(i, i + 3);
+          triangles.push(
+            `<triangle v1="${a}" v2="${b}" v3="${c}" slic3rpe:mmu_segmentation="0C"/>`,
+          );
+        }
+        const files = {
+          "3D/3dmodel.model":
+            strToU8(`<model unit="millimeter" xmlns:slic3rpe="http://schemas.slic3r.org/3mf/2017/06"><resources><object id="1"><mesh>
+      <vertices>${vertices.join("")}</vertices><triangles>${triangles.join("")}</triangles></mesh></object></resources>
+      <build><item objectid="1"/><item objectid="1" transform="1 0 0 0 1 0 0 0 1 0 0 16"/></build></model>`),
+        };
+        const spectrum = await compareWorkers(
+          "spectrum.3mf",
+          zipSync({
+            ...files,
+            "Metadata/Slic3r_PE.config": strToU8("; fuzzy_skin = external"),
+            [spectrumSettings]: strToU8(
+              JSON.stringify({
+                physical_extruders: [
+                  { id: 1, color: "#336699" },
+                  { id: 2, color: "#FFFF00" },
+                ],
+                virtual_extruders: [
+                  {
+                    id: 3,
+                    components: [
+                      { extruder: 1, ratio: 0.3 },
+                      { extruder: 2, ratio: 0.7 },
+                    ],
+                  },
+                ],
+              }),
+            ),
+          }),
+        );
+        assert.equal(spectrum.colorMix, "spectrum");
+        assert.equal(spectrum.layers.length, 120);
+        assert.equal(spectrum.tools.length, 2);
+        const stacked = await compareWorkers(
+          "stacked.3mf",
+          zipSync({
+            ...files,
+            "Metadata/project_settings.config": strToU8(
+              JSON.stringify({
+                enable_mixed_color_sublayer: "1",
+                filament_colour: ["#336699", "#FFFF00", "#FFFFFF"],
+                filament_is_mixed: ["0", "0", "1"],
+                filament_mixed_components: ["", "", "2,1"],
+                filament_mixed_sublayer_ratios: ["", "", "0.7,0.3"],
+              }),
+            ),
+          }),
+        );
+        assert.equal(stacked.sublayers.length, 1);
+        assert.ok(stacked.beadProfile.every(Number.isFinite));
+      },
+    );
     const frame = api.Manifold.cube([20, 20, 2], true)
       .subtract(api.Manifold.cube([6, 6, 4], true))
       .getMesh();
