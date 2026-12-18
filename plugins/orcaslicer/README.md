@@ -34,15 +34,17 @@ The host renderer follows the selected file and opens a local page in the defaul
 
 1. In **Prepare**, choose a printer and filament, load the model and click **Slice plate**.
 2. Open **FDM Preview** in the top bar. Widen the window if the tab is missing. Bambu profiles can have an extra Calibration tab.
-3. Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Move **Layer** to inspect infill. The renderer switches back to 4× MSAA when motion stops.
-4. Choose a filament to adjust its color and finish. The number matches Orca's filament list and the T number identifies the G-code tool. The initial finish is PLA. **Hide support, tower and brim** filters those paths without changing the camera framing.
-5. **Save PNG** creates a new transparent image under `~/Pictures/FDM Preview` by default. The page displays the saved path. Label shared images as renders.
+3. Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Move **Layer** to inspect infill. Use **Play turntable** for continuous rotation or **Fit view** to reset the camera.
+4. In **Filament**, select the G-code tool and adjust its color and finish. The initial finish is PLA. In **Scene**, adjust the lighting, choose a background or surface, and toggle supports, the wipe tower and the skirt or brim individually.
+5. Pause rotation and wait for the counter to reach 64 / 64. **Save PNG** saves the current scene under `~/Pictures/FDM Preview` by default. For a cutout, select **Transparent background** beside the save button before saving. Label shared images as renders.
+
+The tab bundles the same React controls and styles as 3dpreview.2501.dev. It runs offline and draws native frames on a 2D canvas without browser WebGPU. The tab follows Orca's slices and supports PNG export. The website's file importer, demo models, banana and video export are outside the plugin. Preferences and saved scenes use the host web view's local storage when available and do not sync with the website.
 
 ## Integration limits
 
-- The same renderer binary produced identical 240-layer Benchy previews in the Linux x86-64 Flatpaks of OrcaSlicer 2.5.1, 2.5.2, 2.5.3 and 2.5.4. The installed version reads the current Flatpak instance's private `/tmp/orcaslicer_<uid>/orcaslicer_model` directory. It leaves Orca's temporary directory and recovery settings unchanged.
+- The 0.4.0 page was tested in the OrcaSlicer 2.5.4 Linux x86-64 Flatpak. The previous page also worked in 2.5.1 through 2.5.3. The installed version reads the current Flatpak instance's private `/tmp/orcaslicer_<uid>/orcaslicer_model` directory. It leaves Orca's temporary directory and recovery settings unchanged.
 - The renderer checks the latest hidden G-code in the session's project Metadata directories about every 1.5 seconds. Orca's file layout and filament usage footer are version dependent. Reslice after edits or a failed slice. Switching plates alone can leave the previous result on screen. A new slice resets the camera, layer and filament overrides.
-- The page uses a session-specific loopback WebSocket. The renderer reads up to 256 MiB of G-code. The longest frame side is capped at 1000 pixels during motion and 2048 pixels at rest. The public website does not need this process.
+- The page uses a session-specific loopback WebSocket. The renderer reads up to 256 MiB of G-code. Frames use lossless RGBA with a 3.5 megapixel target and at most 4096 pixels per side. Motion starts at full resolution with 4× MSAA. Repeated frames over the 30 fps budget reduce resolution first, then enable temporal reprojection for camera movement. At rest, the renderer accumulates up to 64 HDR samples and yields between batches for new input.
 
 ## Build a release
 
@@ -57,10 +59,10 @@ python3 plugins/orcaslicer/build.py
 
 ## Temporary development sessions
 
-For a profile without the permanent plugin, build with `cargo build --locked --release --manifest-path plugins/orcaslicer/Cargo.toml --target-dir native/target` and run `python3 plugins/orcaslicer/run.py --datadir PATH`. This starts a host renderer and registers a temporary page. It redirects Orca's temporary directory into a private cache for the session. After an abnormal exit, recovery files may remain under `~/.cache/fdm-orca` and require manual recovery.
+For a profile without the permanent plugin, bundle the page with `node plugins/orcaslicer/bundle.mjs`, build with `cargo build --locked --release --manifest-path plugins/orcaslicer/Cargo.toml --target-dir native/target` and run `python3 plugins/orcaslicer/run.py --datadir PATH`. This starts a host renderer and registers a temporary page. It redirects Orca's temporary directory into a private cache for the session. After an abnormal exit, recovery files may remain under `~/.cache/fdm-orca` and require manual recovery.
 
 ## Verify
 
-Run `python3 -m unittest discover -s plugins/orcaslicer` to test installation, updates, permissions and removal. Run `cargo test --locked --release --manifest-path plugins/orcaslicer/Cargo.toml --target-dir native/target` to check file detection, reslicing, frame formats, saving and renderer shutdown.
+After building the release, run `node --test plugins/orcaslicer/preview.test.mjs` with Chromium and a compatible GPU to exercise the bundled page with browser WebGPU disabled. Run `python3 -m unittest discover -s plugins/orcaslicer` to test installation, updates, permissions and removal. Run `cargo test --locked --release --manifest-path plugins/orcaslicer/Cargo.toml --target-dir native/target` to check file detection, reslicing, frame limits and saving.
 
 For a manual check, launch the normal icon twice, closing the app between runs. Verify that the page is available both times and that `fdm-orca` runs only after opening the page and exits with OrcaSlicer. Slice a 48 mm tall Benchy at 0.20 mm with a 0.20 mm first layer. Compare the final layer number and color with Orca's Preview. The X1 Carbon, A1 mini and P1S profiles produced 240 layers in OrcaSlicer 2.5.4. With P1S, add a cube in a second filament, arrange both objects and keep the prime tower away from exclusion zones. Check the two colors, then hide the tower. For a Prusa CORE One, reslice a 25 mm cube after changing layer height from 0.20 to 0.15 mm and check that the preview updates. These checks require no printer connection.
