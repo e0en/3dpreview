@@ -18,6 +18,12 @@ void fdm_destroy(FdmPreview *ctx);
 const char *fdm_error(void);
 /* Replace the model on success. plate is NULL or a UTF-8 ZIP entry name. */
 int fdm_load(FdmPreview *ctx, const uint8_t *bytes, size_t len, const char *plate);
+/* Preview slicing. settings is NULL for defaults or UTF-8 JSON.
+   filename selects STL, OBJ or 3MF. xyz has nine doubles per triangle. */
+int fdm_slice_file(FdmPreview *ctx, const uint8_t *bytes, size_t len,
+                   const char *filename, const char *settings);
+int fdm_slice_mesh(FdmPreview *ctx, const double *xyz, size_t triangles,
+                   const char *settings);
 int fdm_clear(FdmPreview *ctx);
 /* xyz contains count consecutive XYZ triples in mm. Layer indices start at 0. */
 int fdm_push_path(FdmPreview *ctx, const double *xyz, size_t count,

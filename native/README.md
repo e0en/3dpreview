@@ -1,6 +1,6 @@
 # Native FDM preview
 
-Render existing G-code and BGCode to a transparent PNG. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
+Slice STL, OBJ and 3MF models or render existing G-code and BGCode to a transparent PNG. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
 
 ## Build and run
 
@@ -17,12 +17,34 @@ cargo build --locked --release
 The executable embeds the shaders and studio lighting. It needs a graphics driver with a compatible wgpu adapter. It runs without Node.js, a browser or a web server.
 
 ```text
-fdm-preview [--model-only] [--view VIEW.json] [--plate ENTRY] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]
+fdm-preview [--model-only] [--view VIEW.json] [--plate ENTRY | --slice SETTINGS.json] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]
 ```
 
 The default is 1024 × 768 with all layers visible. A positive layer count shows the first N layers. The output path must be new. The input stays unchanged. Use the process exit status to detect errors. The renderer uses 4× MSAA and one studio exposure. It writes straight-alpha RGBA without the web watermark. Label shared images as renders.
 
 `--model-only` hides support, purge tower, skirt and brim paths identified by slicer feature comments. The camera still frames the whole print.
+
+## Preview slicing
+
+STL and OBJ inputs use the built-in slicer. A 3MF opens its embedded printer paths when available and otherwise uses the build geometry. Pass `--slice settings.json` to select slicing settings or to reslice a 3MF with embedded paths. Use this example from `native/` after the release build.
+
+```sh
+echo '{"infillPattern":"Gyroid","infillDensity":22}' > target/gyroid.json
+./target/release/fdm-preview --slice target/gyroid.json ../test/cube.stl cube.png 800 600 61
+```
+
+Check that the image shows the exposed gyroid and two walls at layer 61. The 20 mm cube has 100 layers at the default height. The command replaces the sample settings file and creates a new PNG. It leaves the mesh untouched.
+
+| JSON key | Default | Values |
+| --- | --- | --- |
+| nozzle | 0.4 | 0.25, 0.4, 0.6 or 0.8 mm |
+| layerHeight | 0.2 | 0.05 mm to 75% of the nozzle diameter in 0.01 mm steps |
+| infillDensity | 15 | Integer percentage from 0 to 100 |
+| infillPattern | Cubic | Rectilinear, Grid, Aligned, Triangles, Stars, Cubic, Concentric or Gyroid |
+| spiralVase | false | One continuous loop above three solid base layers |
+| fuzzy | omitted | Object with spacing and thickness in mm, and optional all flag for inner walls |
+
+The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. STEP import, mesh repair, OBJ material libraries, painted faces and virtual material assignments remain in the browser. For these features in a native host, submit prepared triangles or the host's finished extrusion paths.
 
 ## Rust integration
 
@@ -42,6 +64,8 @@ fn preview(renderer: &Renderer) -> anyhow::Result<Vec<u8>> {
     renderer.render(&model, &view)
 }
 ```
+
+Call `Model::slice_file(bytes, name, settings)` for a model file, or `Model::slice_mesh(&triangles, settings)` for triangle triples in millimetres. Both return a model without initializing a GPU. Settings use `fdm_preview::slice::SliceSettings`. XY is preserved and the build starts at Z = 0. The limits are four million triangles and 2 m per axis.
 
 For existing paths, pass one continuous path per call with bead-top XYZ, width and height in millimetres, tool number, feature and consecutive zero-based layer index. Repeat the first point to close a loop. For sliced text, pass a buffered reader to `Model::from_gcode`. The library returns tightly packed RGBA8 rows from the top of the image.
 
@@ -68,12 +92,14 @@ Available presets are `pla`, `matte`, `glossy`, `silk`, `galaxy`, `marble`, `cle
 
 ## C and C++ integration
 
-Link against `libfdm_preview.so` on Linux and include [fdm_preview.h](include/fdm_preview.h). The [test client](tests/plugin.c) demonstrates file and path input. Compile and run it from `native/` after building the release library.
+Link against `libfdm_preview.so` on Linux and include [fdm_preview.h](include/fdm_preview.h). The [test client](tests/plugin.c) demonstrates file, mesh and path input. Compile and run it from `native/` after building the release library.
 
 ```sh
 cc -std=c11 -Iinclude tests/plugin.c -Ltarget/release -lfdm_preview -o target/plugin
 LD_LIBRARY_PATH=target/release ./target/plugin
 ```
+
+Use `fdm_slice_file` for model bytes and `fdm_slice_mesh` for nine doubles per triangle. Both take the same optional settings JSON as `--slice` and replace the current model on success.
 
 Keep one handle per serial caller. Create it with `fdm_create`, load a file with `fdm_load` or submit each path with `fdm_push_path`, then call `fdm_render` with a caller-owned output buffer. Inspect `fdm_error()` on failure. Call `fdm_clear` before constructing a replacement model from paths. Release the handle with `fdm_destroy`. GPU initialization happens on the first render. Rendering waits for GPU readback, so run it outside the UI thread.
 

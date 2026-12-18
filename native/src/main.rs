@@ -6,21 +6,28 @@ use std::{
 };
 
 fn main() -> Result<()> {
-    const USAGE: &str = "usage: fdm-preview [--model-only] [--view VIEW.json] [--plate ENTRY] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]";
+    const USAGE: &str = "usage: fdm-preview [--model-only] [--view VIEW.json] [--plate ENTRY | --slice SETTINGS.json] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]";
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "--help" || a == "-h") {
-        println!("{USAGE}\n--model-only hides support, purge tower, skirt and brim paths.");
+        println!(
+            "{USAGE}\n--model-only hides support, purge tower, skirt and brim paths.\nSTL, OBJ and unsliced 3MF use preview slicing. --slice forces mesh slicing with JSON settings."
+        );
         return Ok(());
     }
     let mut view = View::default();
     let mut plate = None;
-
+    let mut settings = None;
     let mut model_only = false;
     while let Some(flag) = args.next_if(|s| s.to_string_lossy().starts_with("--")) {
         match flag.to_str() {
             Some("--model-only") => model_only = true,
             Some("--view") => {
                 view = serde_json::from_reader(File::open(args.next().context(USAGE)?)?)?
+            }
+            Some("--slice") => {
+                settings = Some(serde_json::from_reader(File::open(
+                    args.next().context(USAGE)?,
+                )?)?)
             }
             Some("--plate") => {
                 plate = Some(
@@ -52,14 +59,31 @@ fn main() -> Result<()> {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let model = if ext == "gcode" && plate.is_none() {
+    let mesh = matches!(ext.as_str(), "stl" | "obj");
+    ensure!(
+        settings.is_none() || mesh || ext == "3mf",
+        "--slice requires STL, OBJ or 3MF."
+    );
+    ensure!(
+        plate.is_none() || (settings.is_none() && ext == "3mf"),
+        "--plate requires a sliced 3MF without --slice."
+    );
+    let model = if ext == "gcode" {
         Model::from_gcode(std::io::BufReader::new(file))?
     } else {
         let mut bytes = Vec::new();
-        let limit = if ext == "3mf" { 200 << 20 } else { 1 << 30 };
+        let limit = if mesh || ext == "3mf" {
+            200 << 20
+        } else {
+            1 << 30
+        };
         file.take(limit + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 <= limit, "Input exceeds size limit.");
-        Model::from_bytes(&bytes, plate.as_deref())?
+        if mesh || settings.is_some() {
+            Model::slice_file(&bytes, &ext, settings.unwrap_or_default())?
+        } else {
+            Model::from_bytes(&bytes, plate.as_deref())?
+        }
     };
     let renderer = pollster::block_on(Renderer::new())?;
     let pixels = renderer.render(&model, &view)?;

@@ -69,3 +69,56 @@ test("WASM matches the optical coefficients of the web presets", () => {
     }
   }
 });
+
+function slice(request) {
+  const bytes = new TextEncoder().encode(JSON.stringify(request));
+  const p = core.input(bytes.length);
+  new Uint8Array(core.memory.buffer, p, bytes.length).set(bytes);
+  const len = core.slice();
+  const result = JSON.parse(
+    new TextDecoder().decode(
+      new Uint8Array(core.memory.buffer, core.metadata(), len),
+    ),
+  );
+  assert.ok(!result.error, result.error);
+  return result;
+}
+
+test("WASM preserves exact vase endpoints across JSON turns", () => {
+  const square = [
+    [-10, -10],
+    [10, -10],
+    [10, 10],
+    [-10, 10],
+  ];
+  let previous, top;
+  for (let index = 0; index < 100; index++) {
+    const layer = slice({
+      op: "Layer",
+      volume: 0,
+      start: index === 0,
+      settings: { spiralVase: true },
+      index,
+      height: 20,
+      sections: [[square]],
+    });
+    const current = layer.roads[0].points;
+    if (index < 3) {
+      previous = current;
+      top = layer.z;
+      continue;
+    }
+    const [loop, turn] = slice({
+      op: "Spiral",
+      previous,
+      current,
+      z: layer.z,
+      height: layer.height,
+    });
+    assert.equal(turn.spiralZ[0], top);
+    assert.deepEqual(turn.points[0], previous[0]);
+    top = turn.spiralZ.at(-1);
+    previous = loop;
+  }
+  assert.equal(top, 20);
+});

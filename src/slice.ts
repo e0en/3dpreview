@@ -1,4 +1,4 @@
-import init, { type CrossSection, type SimplePolygon } from "manifold-3d";
+import init, { type SimplePolygon } from "manifold-3d";
 import wasm from "manifold-3d/manifold.wasm?url";
 import {
   beadProfile,
@@ -13,60 +13,10 @@ import { painted, restorePaint, type PaintData, type Paint } from "./paint.ts";
 import { Palette, physicalTool } from "./palette.ts";
 import { solid, type Volume } from "./solid.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
+import { loadSlicer } from "./core.ts";
 
-import { angledFill, infill } from "./infill.ts";
-
+const slice = await loadSlicer();
 const skins = 3;
-
-// Match adjacent contours by perimeter distance, starting near the previous
-// turn's endpoint. Blend the outlines while climbing one layer per turn.
-function spiralTurn(
-  previous: SimplePolygon,
-  current: SimplePolygon,
-  z: number,
-  height: number,
-  width: number,
-  tool: number,
-) {
-  const distance = (a: SimplePolygon[number], b: SimplePolygon[number]) =>
-    Math.hypot(a[0] - b[0], a[1] - b[1]);
-  let start = 0;
-  for (let i = 1; i < current.length; i++)
-    if (
-      distance(previous[0], current[i]) < distance(previous[0], current[start])
-    )
-      start = i;
-  const loop = current.slice(start).concat(current.slice(0, start));
-  const lengths = (points: SimplePolygon) => {
-    const arc = [0];
-    for (let i = 0; i < points.length; i++)
-      arc.push(arc[i] + distance(points[i], points[(i + 1) % points.length]));
-    return arc;
-  };
-  const before = lengths(previous),
-    after = lengths(loop);
-  const points: SimplePolygon = [previous[0]],
-    spiralZ = [z - height];
-  let j = 0;
-  for (let i = 1; i < loop.length; i++) {
-    const t = after[i] / after[loop.length];
-    const target = t * before[previous.length];
-    while (j + 1 < previous.length && before[j + 1] < target) j++;
-    const fraction = (target - before[j]) / (before[j + 1] - before[j]);
-    const a = previous[j],
-      b = previous[(j + 1) % previous.length];
-    const x = a[0] + fraction * (b[0] - a[0]),
-      y = a[1] + fraction * (b[1] - a[1]);
-    points.push([x + t * (loop[i][0] - x), y + t * (loop[i][1] - y)]);
-    spiralZ.push(z - height * (1 - t));
-  }
-  points.push(loop[0]);
-  spiralZ.push(z);
-  return {
-    loop,
-    path: { points, spiralZ, z, height, width, tool, closed: false },
-  };
-}
 
 // The previous turn determines the next seam. Keep one continuous stream
 // through parse so that distance and ring angles span worker boundaries.
@@ -82,57 +32,42 @@ function* spiralPaths(roads: Iterable<PrintPath>) {
       previous = road.points;
       yield road;
     } else {
-      const turn = spiralTurn(
-        previous!,
-        road.points,
-        road.z,
-        road.height,
-        road.width,
-        road.tool,
-      );
-      previous = turn.loop;
-      yield turn.path;
+      const [loop, turn] = slice<
+        [SimplePolygon, Pick<PrintPath, "points" | "spiralZ">]
+      >({
+        op: "Spiral",
+        previous,
+        current: road.points,
+        z: road.z,
+        height: road.height,
+      });
+      previous = loop;
+      yield { ...road, ...turn, closed: false };
     }
   }
 }
 
 // Keep the same texture on repeated previews, with fresh offsets each layer.
 function wallTexture(seed = 1) {
-  function random() {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 2 ** 32;
-  }
-  const apply = (
-    loop: SimplePolygon,
+  function apply(
+    points: SimplePolygon,
     { spacing, thickness }: NonNullable<Volume["fuzzy"]>,
-  ) => {
-    const points: SimplePolygon = [];
-    let next = spacing * (0.25 + 0.5 * random());
-    for (let i = 0; i < loop.length; i++) {
-      const a = loop[i],
-        b = loop[(i + 1) % loop.length];
-      const dx = b[0] - a[0],
-        dy = b[1] - a[1];
-      const length = Math.hypot(dx, dy);
-      points.push(a);
-      while (next < length) {
-        if (points.length >= 1_000_000) throw Error("Layer is too complex.");
-        const offset = (2 * random() - 1) * thickness;
-        points.push([
-          a[0] + (dx * next - dy * offset) / length,
-          a[1] + (dy * next + dx * offset) / length,
-        ]);
-        next += spacing * (0.75 + 0.5 * random());
-      }
-      next -= length;
-    }
-    return points;
-  };
+  ) {
+    const [loop, next] = slice<[SimplePolygon, number]>({
+      op: "Texture",
+      points,
+      spacing,
+      thickness,
+      seed,
+    });
+    seed = next;
+    return loop;
+  }
   return { apply, seed: () => seed };
 }
 
 type Stack = Omit<Volume, "body"> & {
-  section: (layer: number) => CrossSection;
+  section: (layer: number) => SimplePolygon[];
 };
 type Layers = {
   settings: SliceSettings;
@@ -165,7 +100,12 @@ function sections(
         (layer * layerHeight +
           Math.min(max[2] - min[2], (layer + 1) * layerHeight)) /
         2;
-      return body.slice(min[2] + mid);
+      const section = body.slice(min[2] + mid);
+      try {
+        return section.toPolygons();
+      } finally {
+        section.delete();
+      }
     },
   };
 }
@@ -185,20 +125,25 @@ function* finishPaths(
   }
 }
 
+type Layer = {
+  z: number;
+  height: number;
+  width: number;
+  skinWidth: number;
+  roads: {
+    points: SimplePolygon;
+    role: "Outer" | "Inner" | "Ring" | "Infill" | "Dense" | "Top";
+  }[];
+};
+
+// Send each contour once. Rust retains a sliding window for exposed skins.
 function* paths(
   volumes: Stack[],
-  {
-    min,
-    max,
-    count,
-    settings: { nozzle, layerHeight, spiralVase, infillPattern, infillDensity },
-  }: Layers,
+  { min, max, count, settings }: Layers,
   { start, end }: LayerRange,
   progress?: (layer: number) => void,
 ): Generator<Road> {
-  const width = nozzle * 1.125;
-  const heightLimit = max[2] - min[2];
-
+  const { spiralVase, infillDensity } = settings;
   if (
     spiralVase &&
     (volumes.length !== 1 || volumes[0].paint || count <= skins)
@@ -206,117 +151,47 @@ function* paths(
     throw Error(
       "Spiral vase requires one unpainted solid taller than three layers.",
     );
-
-  const stacks = volumes.map((v) => ({ ...v, sections: [] as CrossSection[] }));
+  const reach = spiralVase || infillDensity === 100 ? 0 : skins;
+  let first = Math.max(0, start - reach);
   for (let i = start; i < end; i++) {
-    const first = spiralVase ? i : Math.max(0, i - skins);
     if ((i - start) % 10 === 0) progress?.(i - start + 1);
-    const z = Math.min(heightLimit, (i + 1) * layerHeight);
-    const height = z - i * layerHeight;
-    for (const { section: at, sections, tool, paint, fuzzy } of stacks) {
-      // Keep three neighbours on each side to find exposed top and bottom skins.
-      for (
-        let j = first + sections.length;
-        j <= (spiralVase ? i : Math.min(i + skins, count - 1));
-        j++
-      ) {
-        sections.push(at(j));
-      }
-      const section = sections[i - first];
-      const perimeters = spiralVase ? 1 : 2;
-      // A flattened strand has a rectangular center and two semicircular ends.
-      const beadOverlap = height * (1 - Math.PI / 4);
-      for (let wallIndex = 0; wallIndex < perimeters; wallIndex++) {
-        const inset = width / 2 + wallIndex * (width - beadOverlap);
-        const wall = section.offset(-inset, "Miter");
-        const simple = wall.simplify(0.01);
-        const loops = simple.toPolygons();
-        simple.delete();
-        wall.delete();
-        if (spiralVase) {
-          if (loops.length !== 1)
-            throw Error(
-              "Spiral vase needs a single continuous contour on every layer. Check for holes, separate parts or thin walls.",
-            );
-          yield { points: loops[0], z, height, width, closed: true, tool };
-        } else {
-          for (const loop of loops) {
-            yield {
-              points: loop,
-              z,
-              height,
-              width,
-              closed: true,
-              tool,
-              paint,
-              fuzzy:
-                i > 0 && (wallIndex === 0 || fuzzy?.mode === "all")
-                  ? fuzzy
-                  : undefined,
-            };
-          }
-        }
-      }
-      if (spiralVase && i >= skins) {
-        sections.shift()!.delete();
-        continue;
-      }
-      const inside = section.offset(
-        -perimeters * (width - beadOverlap) + 0.15 * width,
-        "Miter",
-      );
-      let dense = inside;
-      if (
-        !spiralVase &&
-        infillDensity < 100 &&
-        i >= skins &&
-        i + skins < count
-      ) {
-        let core = inside;
-        for (let j = i - skins; j <= i + skins; j++) {
-          if (j === i) continue;
-          const overlap = core.intersect(sections[j - first]);
-          if (core !== inside) core.delete();
-          core = overlap;
-        }
-        dense = inside.subtract(core);
-        if (infillDensity > 0) {
-          for (const { points, closed } of infill(
-            core,
-            infillPattern,
-            width / (infillDensity / 100),
-            i,
-            z,
-          ))
-            yield { points, z, height, width, closed, tool };
-        }
-        core.delete();
-      }
-      // CORE One uses a 0.42 mm top line with a 0.4 mm nozzle.
-      const skinWidth = i === count - 1 ? nozzle * 1.05 : width;
-      const spacing = skinWidth - beadOverlap;
-      for (const points of angledFill(
-        dense.toPolygons(),
-        spacing,
-        i % 2 ? -45 : 45,
-      ))
+    const stop = Math.min(count, i + reach + 1);
+    for (const [volume, { section, tool, paint, fuzzy }] of volumes.entries()) {
+      const sections = [];
+      for (let j = first; j < stop; j++) sections.push(section(j));
+      const { z, height, width, skinWidth, roads } = slice<Layer>({
+        op: "Layer",
+        settings,
+        index: i,
+        height: max[2] - min[2],
+        volume,
+        start: i === start,
+        sections,
+      });
+      for (const { role, points } of roads) {
+        const wall = role === "Outer" || role === "Inner";
+        const dense = role === "Dense" || role === "Top";
         yield {
           points,
           z,
           height,
-          width: skinWidth,
-          skin: i === count - 1,
-          closed: false,
+          width: dense ? skinWidth : width,
+          closed: wall || role === "Ring",
+          skin: role === "Top",
           tool,
-          paint,
+          paint: wall || dense ? paint : undefined,
+          fuzzy:
+            !spiralVase &&
+            i > 0 &&
+            wall &&
+            (role === "Outer" || fuzzy?.mode === "all")
+              ? fuzzy
+              : undefined,
         };
-      if (dense !== inside) dense.delete();
-      inside.delete();
-      if (spiralVase || i >= skins) sections.shift()!.delete();
+      }
     }
+    first = stop;
   }
-  for (const { sections } of stacks)
-    for (const section of sections) section.delete();
 }
 
 // Each batch starts a new extrusion run and numbers its segments from zero.
@@ -345,11 +220,6 @@ function joinLayers(parts: Model[]) {
   }
   return model;
 }
-
-const manifold = init({ locateFile: () => wasm }).then((api) => {
-  api.setup();
-  return api;
-});
 
 // Firefox can stall if a port with a queued message moves between workers.
 // Keep pending state in the coordinator and give each batch a fresh port.
@@ -383,7 +253,6 @@ export async function sliceRange({
   sublayers,
   ...layers
 }: LayerTask) {
-  const api = await manifold;
   const first = layers.settings.spiralVase
     ? range.start
     : Math.max(0, range.start - skins);
@@ -393,7 +262,7 @@ export async function sliceRange({
       tool,
       fuzzy,
       paint: paints[index],
-      section: (i: number) => new api.CrossSection(contours[i - first]),
+      section: (i: number) => contours[i - first],
     };
   });
   let roads: Iterable<Road> = paths(stacks, layers, range);
@@ -479,9 +348,7 @@ async function parallelLayers(
         j < Math.min(count, end + (spiral ? 0 : skins));
         j++
       ) {
-        const section = stack.section(j);
-        cache.push(section.toPolygons());
-        section.delete();
+        cache.push(stack.section(j));
       }
       return {
         tool: stack.tool,
@@ -556,7 +423,9 @@ export async function sliceModel(
   // Account for the input, mesh data and working copies in WASM.
   const meshBytes = bytes.byteLength * 8;
   report?.(meshBytes);
-  const api = await manifold;
+  // Layer workers only need the Rust planner. Load Manifold in the mesh worker.
+  const api = await init({ locateFile: () => wasm });
+  api.setup();
   const { volumes, palette, repair } = await solid(
     api,
     bytes,

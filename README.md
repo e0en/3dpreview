@@ -43,7 +43,7 @@ npm run build
 npm run preview
 ```
 
-`npm run build` and `npm run dev` compile the Rust core for WebAssembly. After editing Rust during a dev session, run `npm run core` and reload. The browser uses Rust for optical coefficients and decoded G-code up to 64 MiB. Larger inputs use the chunked TypeScript parser. Model slicing and WebGPU submission run in TypeScript.
+`npm run build` and `npm run dev` compile the Rust core for WebAssembly. After editing Rust during a dev session, run `npm run core` and reload. The browser uses Rust for optical coefficients and decoded G-code up to 64 MiB. Larger inputs use the chunked TypeScript parser. The same Rust slicer plans walls, dense surfaces, infill, spiral turns and fuzzy skin for browser and native previews. The web worker retains model import, mesh repair, Manifold cross sections, surface painting and tool assignment. The browser submits the resulting paths to WebGPU.
 
 For the standalone renderer, Rust library and C ABI, see [Native FDM preview](native/README.md).
 

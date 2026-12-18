@@ -10,14 +10,17 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 anyhow = "1"
-glam = "0.30"
+clipper2-rust = "2.0.4"
+glam = { version = "0.30", features = ["serde"] }
 regex = { version = "1", default-features = false, features = ["std", "perf"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Adjacent vase turns must round-trip identical coordinates through the worker.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bytemuck = "1"
 crc32fast = "1"
+earcutr = "0.5"
 flate2 = "1"
 png = "0.18"
 pollster = "0.4"

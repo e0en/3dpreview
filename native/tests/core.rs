@@ -222,3 +222,189 @@ fn alternating_layers_change_transmitted_color() -> Result<()> {
     assert!(gpu.render(&m, &v).is_err());
     Ok(())
 }
+
+use fdm_preview::slice::{Pattern, SliceSettings, Triangle};
+const CUBE: &[u8] = include_bytes!("../../test/cube.stl");
+
+#[test]
+fn slice_all_patterns_with_solid_skins() -> Result<()> {
+    use Pattern::*;
+    let cube = |pattern, density| {
+        Model::slice_file(
+            CUBE,
+            "cube.STL",
+            SliceSettings {
+                infill_pattern: pattern,
+                infill_density: density,
+                ..Default::default()
+            },
+        )
+    };
+    let hollow = cube(Grid, 0)?;
+    let middle = |m: &Model| m.layers()[5] - m.layers()[4];
+    for pattern in [
+        Rectilinear,
+        Aligned,
+        Grid,
+        Triangles,
+        Stars,
+        Cubic,
+        Concentric,
+        Gyroid,
+    ] {
+        let m = cube(pattern, 15)?;
+        assert_eq!(m.layers().len(), 100);
+        assert_eq!(m.layers()[0], hollow.layers()[0]);
+        assert!(middle(&m) > middle(&hollow), "{pattern:?}");
+        assert!(m.segments().iter().flatten().all(|v| v.is_finite()));
+        assert_eq!(m.segments()[m.layers()[99] - 3][6], 0.42);
+    }
+    Ok(())
+}
+
+#[test]
+fn spiral_keeps_one_run_and_handles_partial_last_layer() -> Result<()> {
+    let settings = SliceSettings {
+        layer_height: 0.3,
+        spiral_vase: true,
+        ..Default::default()
+    };
+    let m = Model::slice_file(CUBE, "stl", settings)?;
+    assert_eq!(m.layers().len(), 67);
+    let path = &m.segments()[m.layers()[2]..];
+    assert_eq!(path[0][2], 0.9);
+    assert_eq!(path.last().unwrap()[5], 20.);
+    assert_eq!(path.last().unwrap()[7], 0.2);
+    for pair in path.windows(2) {
+        assert_eq!(pair[0][3..6], pair[1][..3]);
+        assert_eq!(pair[0][12], pair[1][12]);
+        assert_eq!(pair[0][10], pair[1][9]);
+        assert!(pair[0][2] < pair[0][5] && pair[1][11] > pair[0][11]);
+    }
+    Ok(())
+}
+
+fn sides(half: f64) -> Vec<Triangle> {
+    let mut triangles = vec![];
+    let square = [[-half, -half], [half, -half], [half, half], [-half, half]];
+    for i in 0..4 {
+        let [a, b] = square[i];
+        let [x, y] = square[(i + 1) % 4];
+        triangles.extend([
+            [[a, b, 0.], [x, y, 0.], [x, y, 2.]],
+            [[a, b, 0.], [x, y, 2.], [a, b, 2.]],
+        ]);
+    }
+    triangles
+}
+
+#[test]
+fn hole_stays_empty_even_on_solid_layers() -> Result<()> {
+    let mut mesh = sides(10.);
+    mesh.extend(sides(4.));
+    let m = Model::slice_mesh(
+        &mesh,
+        SliceSettings {
+            infill_density: 100,
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(m.layers().len(), 10);
+    for s in m.segments() {
+        let x = (s[0] + s[3]) / 2.;
+        let y = (s[1] + s[4]) / 2.;
+        assert!(x.abs().max(y.abs()) > 3.9);
+    }
+    assert!(
+        Model::slice_mesh(
+            &mesh,
+            SliceSettings {
+                spiral_vase: true,
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    mesh.pop();
+    assert!(Model::slice_mesh(&mesh, Default::default()).is_err());
+    Ok(())
+}
+
+#[test]
+fn obj_and_ascii_stl_handle_the_same_square() -> Result<()> {
+    let obj=b"v -10 -10 0\nv 10 -10 0\nv 10 10 0\nv -10 10 0\nv -10 -10 2\nv 10 -10 2\nv 10 10 2\nv -10 10 2\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf -5 -8 -4 -1\nf 1 4 3 2\nf 5 6 7 8";
+    let mut stl = "solid square\n".to_string();
+    for [x, y, z] in sides(10.).into_iter().flatten() {
+        stl.push_str(&format!("vertex {x} {y} {z}\n"));
+    }
+    let a = Model::slice_file(obj, "model.obj", Default::default())?;
+    let b = Model::slice_file(stl.as_bytes(), "model.stl", Default::default())?;
+    assert_eq!(a.layers(), b.layers());
+    assert_eq!(a.segments(), b.segments());
+    for data in [b"f 1 2 3".as_slice(), b"v NaN 1 0"] {
+        assert!(Model::slice_file(data, "obj", Default::default()).is_err());
+    }
+    assert!(
+        Model::slice_file(
+            CUBE,
+            "stl",
+            SliceSettings {
+                layer_height: 0.,
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn slice_3mf_transformed_instances_with_tool_assignments() -> Result<()> {
+    use std::io::{Cursor, Write};
+    let mut vertices = String::new();
+    let mut triangles = String::new();
+    for (i, t) in sides(5.).into_iter().enumerate() {
+        for [x, y, z] in t {
+            vertices.push_str(&format!(r#"<vertex x="{x}" y="{y}" z="{z}"/>"#));
+        }
+        triangles.push_str(&format!(
+            r#"<triangle v1="{}" v2="{}" v3="{}"/>"#,
+            3 * i,
+            3 * i + 1,
+            3 * i + 2
+        ));
+    }
+    let model = format!(
+        r#"<model><resources>
+        <object id="1"><mesh><vertices>{vertices}</vertices><triangles>{triangles}</triangles></mesh></object>
+        <object id="2"><components><component objectid="1"/></components></object>
+        </resources><build><item objectid="1"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 20 0 0"/></build></model>"#
+    );
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("3D/3dmodel.model", model.as_str()),
+        (
+            "Metadata/Slic3r_PE_model.config",
+            r#"<config><object id="2"><metadata key="extruder" value="4"/></object></config>"#,
+        ),
+        (
+            "Metadata/Slic3r_PE.config",
+            "; filament_colour = #112233;#888888;#000000;#CC2233",
+        ),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(data.as_bytes())?;
+    }
+    let model = Model::from_bytes(&zip.finish()?.into_inner(), None)?;
+    assert_eq!(model.layers().len(), 10);
+    assert_eq!(model.tools(), [0, 3]);
+    assert_eq!(model.colors()[3].as_deref(), Some("#CC2233"));
+    assert!(
+        model
+            .segments()
+            .iter()
+            .filter(|s| s[8] == 1.)
+            .all(|s| s[0] > 14.)
+    );
+    Ok(())
+}

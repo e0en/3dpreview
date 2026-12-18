@@ -22,7 +22,8 @@ impl Model {
                 .map(str::to_owned)
                 .collect();
             let name = match (plate, names.as_slice()) {
-                (_, []) => bail!("3MF contains no sliced plates"),
+                (None, []) => return Self::slice_file(bytes, "3mf", Default::default()),
+                (Some(_), []) => bail!("3MF contains no sliced plates"),
                 (None, [name]) => name,
                 (Some(name), _) if names.iter().any(|s| s == name) => name,
                 _ => bail!("select a plate with --plate from {:?}", names),

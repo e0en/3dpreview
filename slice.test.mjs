@@ -3,7 +3,6 @@ import { defaults } from "./src/sliceSettings.ts";
 import { Matrix4 } from "three";
 import { painted, surfacePaint } from "./src/paint.ts";
 import { projectPalette, spectrumSettings } from "./src/palette.ts";
-import { infill } from "./src/infill.ts";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
@@ -2579,37 +2578,6 @@ G1 X30 E1`),
     [3, 4, 11, 18, 25].map((i) => data[i * stride + 12]),
     [0, 0, 1, 2, 3],
   );
-});
-test("gyroid stays on its periodic surface through both scan directions", async () => {
-  const api = await init();
-  api.setup();
-  const core = api.CrossSection.square([20, 20], true);
-  const spacing = 3,
-    period = 2.45 * spacing;
-  const k = (2 * Math.PI) / period;
-  try {
-    for (let layer = 0; layer < 32; layer++) {
-      const z = (period * layer) / 32;
-      let length = 0;
-      for (const { points } of infill(core, "Gyroid", spacing, layer, z)) {
-        for (let i = 1; i < points.length; i++) {
-          const [x0, y0] = points[i - 1],
-            [x1, y1] = points[i];
-          const x = (k * (x0 + x1)) / 2,
-            y = (k * (y0 + y1)) / 2;
-          length += Math.hypot(x1 - x0, y1 - y0);
-          const error =
-            Math.sin(x) * Math.cos(y) +
-            Math.sin(y) * Math.cos(k * z) +
-            Math.sin(k * z) * Math.cos(x);
-          assert.ok(Math.abs(error) < 0.06, "gyroid drift on layer " + layer);
-        }
-      }
-      assert.ok(length > 90 && length < 180);
-    }
-  } finally {
-    core.delete();
-  }
 });
 
 test("social cards are present before the viewer loads", () => {

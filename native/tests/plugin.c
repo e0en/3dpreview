@@ -5,6 +5,18 @@
 int main(void) {
     FdmPreview *ctx = fdm_create();
     assert(ctx);
+    const char *mesh = "v 0 0 0\nv 10 0 0\nv 0 10 0\nv 0 0 2\n"
+                       "f 1 2 3\nf 1 2 4\nf 1 3 4\nf 2 3 4\n";
+    assert(fdm_slice_file(ctx, (const uint8_t *)mesh, strlen(mesh), "tetra.obj", NULL));
+    assert(fdm_layer_count(ctx) > 0);
+    const double tetra[] = {0,0,0, 10,0,0, 0,10,0,
+                            0,0,0, 10,0,0, 0,0,2,
+                            0,0,0, 0,10,0, 0,0,2,
+                            10,0,0, 0,10,0, 0,0,2};
+    assert(fdm_slice_mesh(ctx, tetra, 4, "{\"layerHeight\":0.25}"));
+    assert(fdm_layer_count(ctx) > 0);
+    assert(!fdm_slice_mesh(ctx, tetra, 4, "{\"nozzle\":0}"));
+    assert(!fdm_slice_file(ctx, NULL, 0, "empty.stl", NULL));
     const char *code = "M83\nT7\nG0 Z0.2\nG1 X10 E1";
     assert(ctx && fdm_load(ctx, (const uint8_t *)code, strlen(code), NULL));
     assert(!fdm_load(ctx, NULL, 5, NULL));

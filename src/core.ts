@@ -12,6 +12,7 @@ type Core = {
   memory: WebAssembly.Memory;
   input(length: number): number;
   parse(): number;
+  slice(): number;
   metadata(): number;
   segments(): number;
   medium(
@@ -87,4 +88,25 @@ export async function parseCore(
   for (let i = 0; i < segments.length; i += chunkSize * stride)
     chunks.push(segments.slice(i, i + chunkSize * stride));
   return { layers, tools, low, high, chunks, colors: palette.resolve() };
+}
+
+// Worker-local memory is reused across calls. Copy the JSON before the next
+// call can grow Wasm memory or replace the output buffer.
+export async function loadSlicer() {
+  const core = await instantiate();
+  const encode = new TextEncoder(),
+    decode = new TextDecoder();
+  return <T>(request: object): T => {
+    const bytes = encode.encode(JSON.stringify(request));
+    const ptr = core.input(bytes.length);
+    new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes);
+    const length = core.slice();
+    const result = JSON.parse(
+      decode.decode(
+        new Uint8Array(core.memory.buffer, core.metadata(), length),
+      ),
+    );
+    if (result.error) throw Error(result.error);
+    return result;
+  };
 }

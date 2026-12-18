@@ -170,3 +170,56 @@ pub unsafe extern "C" fn fdm_render(
         Ok(1)
     })
 }
+
+unsafe fn slice_settings(json: *const c_char) -> Result<crate::slice::SliceSettings> {
+    if json.is_null() {
+        return Ok(Default::default());
+    }
+    Ok(serde_json::from_slice(
+        unsafe { CStr::from_ptr(json) }.to_bytes(),
+    )?)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_slice_file(
+    ctx: *mut FdmPreview,
+    bytes: *const u8,
+    len: usize,
+    filename: *const c_char,
+    settings: *const c_char,
+) -> i32 {
+    guard(|| {
+        let ctx = unsafe { ctx.as_mut() }.context("null handle")?;
+        ensure!(
+            !bytes.is_null() && len <= 200 << 20 && !filename.is_null(),
+            "invalid mesh buffer or filename"
+        );
+        let name = unsafe { CStr::from_ptr(filename) }.to_str()?;
+        ctx.model =
+            Model::slice_file(unsafe { slice::from_raw_parts(bytes, len) }, name, unsafe {
+                slice_settings(settings)
+            }?)?;
+        Ok(1)
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_slice_mesh(
+    ctx: *mut FdmPreview,
+    xyz: *const f64,
+    triangles: usize,
+    settings: *const c_char,
+) -> i32 {
+    guard(|| {
+        let ctx = unsafe { ctx.as_mut() }.context("null handle")?;
+        ensure!(
+            !xyz.is_null() && xyz.is_aligned() && (1..=4_000_000).contains(&triangles),
+            "invalid triangle buffer"
+        );
+        ctx.model = Model::slice_mesh(
+            unsafe { slice::from_raw_parts(xyz.cast(), triangles) },
+            unsafe { slice_settings(settings) }?,
+        )?;
+        Ok(1)
+    })
+}

@@ -13,6 +13,7 @@ mod wasm;
 pub use finish::{Material, Preset};
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu;
+pub mod slice;
 mod sweep;
 use anyhow::{Result, ensure};
 use glam::DVec3;
