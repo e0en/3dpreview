@@ -22,7 +22,8 @@ type Core = CameraCore & {
   slice(): number;
   metadata(): number;
   lighting(): number;
-  encode_png(width: number, height: number): number;
+  png_start(width: number, height: number): number;
+  png_write(last: boolean): number;
   png_tiles(width: number, height: number): number;
   sample_weight(sample: number): number;
   jitter(sample: number, radius: number, vertical: boolean): number;
@@ -79,8 +80,12 @@ export function instantiate(
   source?: Uint8Array,
   emit?: (chunk: Float32Array) => void,
   groups: Geometry[] = [],
+  png?: Uint8Array<ArrayBuffer>[],
 ) {
   const host = {
+    png_output(ptr: number, length: number) {
+      png!.push(new Uint8Array(core.memory.buffer, ptr, length).slice());
+    },
     geometry(index: number, ptr: number, count: number, tools: number) {
       const g = (groups[index] ??= { meshes: [] });
       const positions = new Float32Array(
@@ -116,21 +121,30 @@ export function instantiate(
   return core;
 }
 
-export function encodePng(
+export function pngStream(
   module: WebAssembly.Module,
-  { width, height, data }: Pick<ImageData, "width" | "height" | "data">,
+  width: number,
+  height: number,
 ) {
-  const core = instantiate(module);
-  const ptr = core.input(data.byteLength);
-  new Uint8Array(core.memory.buffer, ptr, data.byteLength).set(data);
-  const length = core.encode_png(width, height);
-  if (!length) throw Error("Export failed.");
-  return new Blob(
-    [new Uint8Array(core.memory.buffer, core.metadata(), length)],
-    {
-      type: "image/png",
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  const core = instantiate(module, undefined, undefined, [], chunks);
+  if (!core.png_start(width, height)) throw Error("Export failed.");
+  let remaining = height;
+  return {
+    write(count: number, fill: (rows: Uint8ClampedArray<ArrayBuffer>) => void) {
+      if (!Number.isInteger(count) || count < 1 || count > remaining)
+        throw Error("Invalid PNG row count");
+      const length = width * count * 4;
+      const ptr = core.input(length);
+      fill(new Uint8ClampedArray(core.memory.buffer, ptr, length));
+      if (!core.png_write(count === remaining)) throw Error("Export failed.");
+      remaining -= count;
     },
-  );
+    finish() {
+      if (remaining) throw Error("Incomplete PNG");
+      return new Blob(chunks, { type: "image/png" });
+    },
+  };
 }
 
 export function parseStream(

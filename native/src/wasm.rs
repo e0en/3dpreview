@@ -64,6 +64,7 @@ use std::cell::RefCell;
 #[derive(Default)]
 struct Job {
     input: Vec<u8>,
+    png: Option<fdm_core::png::Stream<PngOutput>>,
     model: Model,
     batch: Batch,
     metadata: Vec<u8>,
@@ -81,6 +82,7 @@ struct Job {
 #[link(wasm_import_module = "host")]
 unsafe extern "C" {
     fn read(dst: *mut u8, len: usize, position: usize) -> usize;
+    fn png_output(src: *const u8, len: usize);
     fn output(src: *const f32, segments: usize);
 }
 struct Source {
@@ -145,16 +147,46 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
         job.input.as_mut_ptr()
     })
 }
+struct PngOutput;
+
+impl std::io::Write for PngOutput {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        // The host copies each chunk before the encoder reuses its buffer.
+        unsafe { png_output(bytes.as_ptr(), bytes.len()) };
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 #[unsafe(no_mangle)]
-pub extern "C" fn encode_png(width: u32, height: u32) -> usize {
+pub extern "C" fn png_start(width: u32, height: u32) -> bool {
     JOB.with_borrow_mut(|job| {
-        job.metadata.clear();
-        if fdm_core::png::encode(&mut job.metadata, width, height, &job.input, None).is_err() {
-            return 0;
-        }
-        job.metadata.len()
+        job.png = fdm_core::png::stream(PngOutput, width, height).ok();
+        job.png.is_some()
     })
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn png_write(last: bool) -> bool {
+    use std::io::Write;
+    JOB.with_borrow_mut(|job| {
+        let Some(mut stream) = job.png.take() else {
+            return false;
+        };
+        if stream.write_all(&job.input).is_err() {
+            return false;
+        }
+        if last {
+            return stream.finish().is_ok();
+        }
+        job.png = Some(stream);
+        true
+    })
+}
+
 impl Job {
     fn archive(&mut self, reader: impl std::io::Read + std::io::Seek) -> usize {
         let result = (|| -> anyhow::Result<_> {

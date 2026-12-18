@@ -10,7 +10,7 @@ import {
   renderCore,
   instantiate,
   requests,
-  encodePng,
+  pngStream,
 } from "../../src/bridge.ts";
 import {
   defaults,
@@ -332,7 +332,12 @@ test("PNG export preserves straight RGBA, including hidden colors and odd rows",
     220, 30, 10, 255, 20, 240, 80, 127, 40, 0, 160, 0, 255, 255, 255, 1, 0, 0,
     0, 255, 64, 32, 16, 64,
   ]);
-  const blob = encodePng(binary, { width: 3, height: 2, data });
+  const stream = pngStream(binary, 3, 2);
+  stream.write(1, (row) => row.set(data.subarray(0, 12)));
+  assert.throws(() => stream.finish(), /Incomplete PNG/);
+  assert.throws(() => stream.write(2, () => {}), /Invalid PNG row count/);
+  stream.write(1, (row) => row.set(data.subarray(12)));
+  const blob = stream.finish();
   assert.equal(blob.type, "image/png");
   const { data: decoded, info } = await sharp(
     Buffer.from(await blob.arrayBuffer()),
@@ -341,10 +346,7 @@ test("PNG export preserves straight RGBA, including hidden colors and odd rows",
     .toBuffer({ resolveWithObject: true });
   assert.deepEqual([info.width, info.height, info.channels], [3, 2, 4]);
   assert.deepEqual(decoded, Buffer.from(data));
-  assert.throws(
-    () => encodePng(binary, { width: 4, height: 2, data }),
-    /Export failed/,
-  );
+  assert.throws(() => stream.write(1, () => {}), /Invalid PNG row count/);
 });
 
 test("4K PNG tiles crop the shared halo at each seam", () => {

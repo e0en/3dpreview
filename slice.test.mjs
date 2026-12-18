@@ -590,6 +590,19 @@ test("PNG readback skips row padding and converts canvas pixels to straight RGBA
   );
 });
 
+test("PNG bands place a cropped tile at the right column on every row", () => {
+  const source = new Uint8Array(512);
+  source.set([20, 30, 40, 255]);
+  source.set([1, 2, 3, 0], 256);
+  const data = new Uint8ClampedArray(24).fill(99);
+  unpackPixels(source, 256, true, { width: 1, height: 2, data }, 3, 2);
+  assert.deepEqual([...data.slice(8, 12)], [40, 30, 20, 255]);
+  assert.deepEqual([...data.slice(20)], [0, 0, 0, 0]);
+  assert.ok(
+    [...data.slice(0, 8), ...data.slice(12, 20)].every((x) => x === 99),
+  );
+});
+
 test("watermark follows local brightness and stays white on transparent exports", () => {
   const dark = (...pixels) => useDarkWatermark(new Uint8ClampedArray(pixels));
   assert.ok(dark(240, 240, 240, 255, 100, 100, 100, 255));

@@ -1,6 +1,7 @@
 import { checkpoints } from "./convergence";
 import convergence from "./convergence.wgsl?raw";
 import { compileCore, loadRenderCore } from "./core";
+import { pngStream } from "./bridge";
 import { unpackPixels } from "./png";
 
 import watermarkURL from "../assets/watermark.svg?url";
@@ -121,13 +122,18 @@ function drawMark(
   return mark;
 }
 
-function watermark(ctx: CanvasRenderingContext2D) {
-  const { width, height } = ctx.canvas;
-  const size = Math.min(
+function markSize(width: number, height: number) {
+  return Math.min(
     Math.max(13, Math.round(Math.min(width, height) / 56)),
     width / 23,
     height / 6,
   );
+}
+function watermark(
+  ctx: CanvasRenderingContext2D,
+  size = markSize(ctx.canvas.width, ctx.canvas.height),
+) {
+  const { width, height } = ctx.canvas;
   const inset = Math.round(size);
   const mark = marks.get(ctx) ?? drawMark(ctx, size, inset);
   ctx.save();
@@ -147,12 +153,7 @@ function pngCanvas(width: number, height: number) {
 type Tile = ReturnType<
   Awaited<ReturnType<typeof loadRenderCore>>["pngTiles"]
 >[number];
-async function readPixels(
-  device: GPUDevice,
-  texture: GPUTexture,
-  ctx: CanvasRenderingContext2D,
-  tile?: Tile,
-) {
+async function readPixels(device: GPUDevice, texture: GPUTexture, tile?: Tile) {
   const width = tile?.cols ?? texture.width,
     height = tile?.rows ?? texture.height;
   // Some Chromium compositors return transparent black from drawImage(WebGPU).
@@ -171,57 +172,104 @@ async function readPixels(
     );
     device.queue.submit([cmd.finish()]);
     await buffer.mapAsync(GPUMapMode.READ);
-    const pixels = ctx.createImageData(width, height);
-    unpackPixels(
-      new Uint8Array(buffer.getMappedRange()),
+    return {
+      buffer,
+      bytes: new Uint8Array(buffer.getMappedRange()),
       bytesPerRow,
-      texture.format === "bgra8unorm",
-      pixels,
-    );
-    ctx.putImageData(
-      pixels,
-      tile ? tile.x + tile.left : 0,
-      tile ? tile.y + tile.top : 0,
-    );
-  } finally {
+      width,
+      height,
+      bgra: texture.format === "bgra8unorm",
+    };
+  } catch (error) {
     buffer.destroy();
+    throw error;
   }
+}
+
+function pngBands(width: number, height: number, signal?: AbortSignal) {
+  const size = markSize(width, height);
+  const markTop = height - Math.ceil(2.25 * size) - Math.round(size);
+  // Limit each synchronous compression step to 1 MiB except for the mark.
+  const stripRows = Math.max(1, Math.floor((1024 * 1024) / (4 * width)));
+  type Readback = Awaited<ReturnType<typeof readPixels>>;
+  const tiles: Omit<Readback, "buffer">[] = [];
+  let stream: ReturnType<typeof pngStream> | undefined;
+  let y = 0;
+  return {
+    async add(device: GPUDevice, texture: GPUTexture, tile?: Tile) {
+      const { buffer, ...part } = await readPixels(device, texture, tile);
+      try {
+        // Hold only one GPU readback buffer. Earlier columns wait in CPU
+        // memory until the rightmost tile completes the scanlines.
+        if (tile && tile.x + tile.left + tile.cols < width) {
+          tiles.push({ ...part, bytes: part.bytes.slice() });
+          return;
+        }
+        tiles.push(part);
+        if (!stream) {
+          const [module] = await Promise.all([compileCore(), icon.decode()]);
+          stream = pngStream(module, width, height);
+        }
+        const first = y;
+        const end = first + part.height;
+
+        let start = performance.now();
+        while (y < end) {
+          signal?.throwIfAborted();
+          // Keep the entire watermark in the final strip, with the original scale.
+          const rows =
+            y >= markTop ? end - y : Math.min(end - y, markTop - y, stripRows);
+          stream.write(rows, (data) => {
+            let x = 0;
+            for (const t of tiles) {
+              const offset = (y - first) * t.bytesPerRow;
+              unpackPixels(
+                t.bytes.subarray(offset),
+                t.bytesPerRow,
+                t.bgra,
+                { width: t.width, height: rows, data },
+                width,
+                x,
+              );
+              x += t.width;
+            }
+            if (y + rows === height) {
+              const ctx = pngCanvas(width, rows);
+              ctx.putImageData(new ImageData(data, width, rows), 0, 0);
+              watermark(ctx, size);
+              data.set(ctx.getImageData(0, 0, width, rows).data);
+            }
+          });
+          y += rows;
+          if (y < end && performance.now() - start >= 8) {
+            if (
+              typeof scheduler !== "undefined" &&
+              typeof scheduler.yield === "function"
+            )
+              await scheduler.yield();
+            else await new Promise((resolve) => setTimeout(resolve, 0));
+            start = performance.now();
+          }
+        }
+        tiles.length = 0;
+      } finally {
+        buffer.destroy();
+      }
+    },
+    finish() {
+      signal?.throwIfAborted();
+      return stream!.finish();
+    },
+  };
 }
 async function exportPng(
   device: GPUDevice,
   texture: GPUTexture,
   signal?: AbortSignal,
 ) {
-  const ctx = pngCanvas(texture.width, texture.height);
-  await readPixels(device, texture, ctx);
-  return finishPng(ctx, signal);
-}
-async function finishPng(ctx: CanvasRenderingContext2D, signal?: AbortSignal) {
-  const [module] = await Promise.all([compileCore(), icon.decode()]);
-  signal?.throwIfAborted();
-  watermark(ctx);
-  const { width, height } = ctx.canvas;
-  const png = ctx.getImageData(0, 0, width, height);
-  ctx.canvas.width = 0;
-  // Keep compression off the UI thread and release the full-size Wasm heap on exit.
-  const worker = new Worker(new URL("./worker.ts", import.meta.url), {
-    type: "module",
-  });
-  let abort: () => void;
-  try {
-    return await new Promise<Blob>((resolve, reject) => {
-      abort = () => reject(signal?.reason);
-      signal?.addEventListener("abort", abort);
-      worker.onerror = worker.onmessageerror = () =>
-        reject(Error("Export failed."));
-      worker.onmessage = ({ data }) =>
-        data.blob ? resolve(data.blob) : reject(Error(data.error));
-      worker.postMessage({ module, png }, [png.data.buffer]);
-    });
-  } finally {
-    signal?.removeEventListener("abort", abort!);
-    worker.terminate();
-  }
+  const png = pngBands(texture.width, texture.height, signal);
+  await png.add(device, texture);
+  return png.finish();
 }
 
 // 768² columns of 12 packed u32 layers fit in the density grid’s 160³ pairs.
@@ -853,7 +901,7 @@ export async function renderer(
   ) {
     const { width, height } = size;
     const tiles = renderCore.pngTiles(width, height);
-    const image = pngCanvas(width, height);
+    const image = pngBands(width, height, progress.signal);
     const target = exportTarget(
       { width: tiles[0].w, height: tiles[0].h },
       transparent,
@@ -881,16 +929,10 @@ export async function renderer(
           id = generation;
           progress.update((i + (sample + 1) / total) / tiles.length);
         }
-        await readPixels(
-          device,
-          target.context.getCurrentTexture(),
-          image,
-          tile,
-        );
+        await image.add(device, target.context.getCurrentTexture(), tile);
         if (id !== generation) throw Error("Export interrupted");
       }
-      progress.signal.throwIfAborted();
-      return finishPng(image, progress.signal);
+      return image.finish();
     } finally {
       target.context.unconfigure();
       resetSamples();
