@@ -35,7 +35,7 @@ import {
   wallPrepassHeight,
 } from "./src/quality.ts";
 import { memoryWarning } from "./src/memory.ts";
-import { checkFileSize, rotationBounds, stride } from "./src/path.ts";
+import { checkFileSize, stride } from "./src/path.ts";
 import { preview } from "vite";
 import {
   fps,
@@ -336,7 +336,7 @@ test("ColorMix survives saved materials and includes opaque black", () => {
   }
 });
 
-import { renderCore } from "./src/bridge.ts";
+import { renderCore, slicer } from "./src/bridge.ts";
 import { writeMaterials } from "./src/sceneUniforms.ts";
 import layouts from "./src/sceneLayout.json" with { type: "json" };
 const rendererCore = renderCore(binary);
@@ -603,7 +603,7 @@ test("fit follows the rotating paths rather than empty bounding box corners", ()
       "M83\nG0 X10 Y0 Z0.2\nG1 X20 Y10 E1\nG1 X10 Y20 E1\nG1 X0 Y10 E1\nG1 X10 Y0 E1\n",
     ),
   );
-  model.framing = rotationBounds(model);
+  model.framing = slicer(binary).rotationBounds(model);
   assert.equal(model.framing.el, 38);
   assert.ok(model.framing.width > 20 && model.framing.width < 21);
   for (const [w, h] of [

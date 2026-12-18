@@ -116,6 +116,21 @@ impl Model {
     pub fn from_gcode(input: impl std::io::BufRead) -> Result<Self> {
         gcode::parse(input)
     }
+    /// Corners of the same model bounds used to center the orbit camera.
+    pub fn bounds(&self) -> [[f64; 3]; 2] {
+        [self.low.to_array(), self.high.to_array()]
+    }
+
+    /// Elevation and projected width and height over a complete rotation.
+    pub fn rotation_bounds(&self) -> [f64; 3] {
+        camera::rotation_bounds(
+            self.low.to_array(),
+            self.high.to_array(),
+            self.segments(),
+            false,
+        )
+    }
+
     pub fn segments(&self) -> &[[f32; 15]] {
         &self.segments
     }

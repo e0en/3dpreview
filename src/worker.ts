@@ -1,7 +1,7 @@
-import { parseCore, reuseModule } from "./core.ts";
+import { parseCore, reuseModule, loadSlicer } from "./core.ts";
 import { memoryWarning } from "./memory.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
-import { read, checkFileSize, rotationBounds } from "./path.ts";
+import { read, checkFileSize } from "./path.ts";
 import { demos, vase, type Demo } from "./demo.ts";
 
 // Keep the file in this worker while the user chooses settings for an unsliced model.
@@ -69,7 +69,7 @@ self.onmessage = async ({
       parseCore,
     );
     if ("model" in result)
-      result.model.framing = rotationBounds(
+      result.model.framing = (await loadSlicer()).rotationBounds(
         result.model,
         demo === "gridfinity",
       );

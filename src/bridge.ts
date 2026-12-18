@@ -1,9 +1,19 @@
+import { zoomFor, type CameraCore } from "./framing.ts";
 import layouts from "./sceneLayout.json" with { type: "json" };
 import { detectColorMix, type View } from "./material.ts";
 import { chunkSize, stride, type Model, type ReportMemory } from "./path.ts";
 import { Palette } from "./palette.ts";
 
-type Core = {
+type Core = CameraCore & {
+  rotation_bounds(
+    lx: number,
+    ly: number,
+    lz: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    inside: boolean,
+  ): number;
   memory: WebAssembly.Memory;
   input(length: number): number;
   repair(vertices: number, vase: boolean, project: boolean): number;
@@ -163,6 +173,10 @@ export function slicer(module: WebAssembly.Module) {
     },
     groups,
   );
+  function uploadChunk(chunk: Float32Array) {
+    const ptr = core.sample(chunk.length / stride);
+    new Float32Array(core.memory.buffer, ptr, chunk.length).set(chunk);
+  }
   const { encode, send, result } = requests(core);
   return {
     module,
@@ -187,10 +201,31 @@ export function slicer(module: WebAssembly.Module) {
       core.surface(volume);
       report?.(used + core.memory.buffer.byteLength);
     },
+    rotationBounds({ low, high, chunks }: Model, lookInside = false) {
+      let el = 0,
+        width = 0,
+        height = 0;
+      for (const chunk of chunks) {
+        uploadChunk(chunk);
+        const ptr = core.rotation_bounds(
+          low[0],
+          low[1],
+          low[2],
+          high[0],
+          high[1],
+          high[2],
+          lookInside,
+        );
+        const [angle, w, h] = new Float64Array(core.memory.buffer, ptr, 3);
+        el = angle;
+        width = Math.max(width, w);
+        height = Math.max(height, h);
+      }
+      return { el, width, height };
+    },
     beadProfile(chunks: Float32Array[]): [number, number] {
       for (const [i, chunk] of chunks.entries()) {
-        const ptr = core.sample(chunk.length / stride);
-        new Float32Array(core.memory.buffer, ptr, chunk.length).set(chunk);
+        uploadChunk(chunk);
         core.rings(chunks[i + 1]?.[12] ?? NaN);
       }
       const ptr = core.profile();
@@ -292,22 +327,6 @@ export function renderCore(module: WebAssembly.Module) {
     );
     return { halfWidth, halfHeight, x: panX, y: panY };
   }
-  function fitZoom({ low, high, framing }: Model, w: number, h: number) {
-    if (!framing || !w || !h) return 1;
-    const span = Math.max(1, ...high.map((v, i) => v - low[i]));
-    const frame = cameraFrame({ x: 0, y: 0, zoom: 1 }, w, h);
-    const fill = h < 450 ? 0.76 : 0.82;
-    const zoom =
-      fill *
-      2 *
-      span *
-      Math.min(
-        frame.halfWidth / framing.width,
-        frame.halfHeight / framing.height,
-      );
-    return Math.min(15, Math.max(0.25, zoom));
-  }
-
   return {
     pngTiles(width: number, height: number) {
       const ptr = core.png_tiles(width, height);
@@ -325,7 +344,7 @@ export function renderCore(module: WebAssembly.Module) {
     cameraFrame,
     jitter: core.jitter,
     sampleWeight: core.sample_weight,
-    fitZoom,
+    fitZoom: zoomFor(core),
     writeCamera(
       u: Float32Array,
       cam: View["cam"],

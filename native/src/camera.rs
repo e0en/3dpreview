@@ -3,14 +3,7 @@ use fdm_core::camera as orbit;
 use crate::layout::scene;
 use glam::DVec3;
 
-// Preserve world-space pan and the shorter side when exporting another aspect ratio.
-pub(crate) fn frame(viewport: [f64; 2], output: [f64; 2], [x, y]: [f64; 2], zoom: f64) -> [f64; 4] {
-    let half = if viewport[1] < 380. { 0.91 } else { 0.772 };
-    let [w, h] = orbit::extent(output, half, zoom);
-    let [source_x, source_y] = orbit::extent(viewport, 1., 1.);
-    let [target_x, target_y] = orbit::extent(output, 1., 1.);
-    [w, h, x * source_x / target_x, y * source_y / target_y]
-}
+pub(crate) use orbit::frame;
 
 pub(crate) fn write(
     data: &mut [f32],
@@ -58,4 +51,30 @@ pub extern "C" fn jitter(sample: u32, radius: f64, vertical: bool) -> f64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn sample_weight(sample: u32) -> f64 {
     orbit::sample_weight(sample)
+}
+
+// Each endpoint sweeps a circle. Include the bead width and both layer faces.
+pub(crate) fn rotation_bounds(
+    low: [f64; 3],
+    high: [f64; 3],
+    segments: &[[f32; 15]],
+    look_inside: bool,
+) -> [f64; 3] {
+    let [cx, cy, cz] = [0, 1, 2].map(|i| (low[i] + high[i]) / 2.);
+    let flat = high[2] - low[2] < 0.35 * (high[0] - low[0]).max(high[1] - low[1]);
+    let el: f64 = if flat || look_inside { 38. } else { 22. };
+    let (sin, cos) = el.to_radians().sin_cos();
+    let (mut width, mut height) = (0_f64, 0_f64);
+    for path in segments {
+        for (point, section) in [(0, 6), (3, 13)] {
+            let x = f64::from(path[point]) - cx;
+            let y = f64::from(path[point + 1]) - cy;
+            let z = f64::from(path[point + 2]) - cz;
+            let radius = (x * x + y * y).sqrt() + f64::from(path[section]) / 2.;
+            let vertical = z.abs().max((z - f64::from(path[section + 1])).abs());
+            width = width.max(2. * radius);
+            height = height.max(2. * (vertical * cos + radius * sin));
+        }
+    }
+    [el, width, height]
 }

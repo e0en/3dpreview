@@ -18,6 +18,26 @@ pub fn extent([width, height]: [f64; 2], half: f64, zoom: f64) -> [f64; 2] {
     ]
 }
 
+// Preserve world-space pan and the shorter side when exporting another aspect ratio.
+pub fn frame(viewport: [f64; 2], output: [f64; 2], [x, y]: [f64; 2], zoom: f64) -> [f64; 4] {
+    let half = if viewport[1] < 380. { 0.91 } else { 0.772 };
+    let [w, h] = extent(output, half, zoom);
+    let [source_x, source_y] = extent(viewport, 1., 1.);
+    let [target_x, target_y] = extent(output, 1., 1.);
+    [w, h, x * source_x / target_x, y * source_y / target_y]
+}
+
+// The browser and the embedded page both call this with CSS viewport dimensions.
+#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+pub extern "C" fn fit_zoom(span: f64, width: f64, height: f64, w: f64, h: f64) -> f64 {
+    if w <= 0. || h <= 0. || width <= 0. || height <= 0. {
+        return 1.;
+    }
+    let [x, y, _, _] = frame([w, h], [w, h], [0.; 2], 1.);
+    let fill = if h < 450. { 0.76 } else { 0.82 };
+    (fill * 2. * span.max(1.) * (x / width).min(y / height)).clamp(0.25, 15.)
+}
+
 // Center sample zero, then use the base-2 and base-3 Halton sequences in pixel units.
 pub fn jitter(mut sample: u32, radius: f64, vertical: bool) -> f64 {
     if sample == 0 {

@@ -70,6 +70,7 @@ struct Job {
     medium: [f64; medium::FLOATS],
     scene: Vec<f32>,
     frame: [f64; 4],
+    framing: [f64; 3],
     sample: Vec<[f32; 15]>,
     beads: crate::mixing::Beads,
     profile: [f64; 2],
@@ -608,6 +609,22 @@ pub extern "C" fn sample(n: usize) -> *mut [f32; 15] {
     JOB.with_borrow_mut(|j| {
         j.sample.resize(n, [0.; 15]);
         j.sample.as_mut_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rotation_bounds(
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    hx: f64,
+    hy: f64,
+    hz: f64,
+    look_inside: bool,
+) -> *const f64 {
+    JOB.with_borrow_mut(|j| {
+        j.framing =
+            crate::camera::rotation_bounds([lx, ly, lz], [hx, hy, hz], &j.sample, look_inside);
+        j.framing.as_ptr()
     })
 }
 #[unsafe(no_mangle)]
