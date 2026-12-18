@@ -35,7 +35,7 @@ mod sweep;
 use anyhow::{Result, ensure};
 use glam::DVec3;
 #[cfg(not(target_arch = "wasm32"))]
-pub use gpu::{Renderer, View};
+pub use gpu::{Background, Renderer, View};
 use sweep::Station;
 
 #[derive(Default, Clone, Copy, PartialEq, serde::Deserialize)]

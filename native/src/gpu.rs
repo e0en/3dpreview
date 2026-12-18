@@ -4,6 +4,8 @@ use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
 use wgpu::{util::DeviceExt, *};
 
+mod ground;
+pub use ground::Background;
 const SCENE: &str = include_str!("../../src/scene.wgsl");
 const GRID: u32 = 160;
 use crate::layout::{orbitcamera, scene};
@@ -29,6 +31,9 @@ pub struct View {
     pub temporal: bool,
     /// Studio (0), softbox (1), or side light (2).
     pub light: usize,
+    pub temperature: u32,
+    pub intensity: u32,
+    pub background: Option<Background>,
     /// sRGB colors in Model::tools() order.
     pub colors: Vec<[u8; 3]>,
     pub roughness: f32,
@@ -52,6 +57,9 @@ impl Default for View {
             moving: false,
             temporal: false,
             light: 0,
+            temperature: 6500,
+            intensity: 100,
+            background: None,
             colors: vec![
                 [216, 69, 38],
                 [47, 151, 208],
@@ -69,6 +77,8 @@ pub struct Renderer {
     device: Device,
     queue: Queue,
     uniforms: Buffer,
+    floor: OnceLock<ground::Floor>,
+    transmission: ComputePipeline,
     deposit: ComputePipeline,
     fill: ComputePipeline,
     reduce: ComputePipeline,
@@ -105,6 +115,7 @@ struct Volume {
     hidden: u32,
     density: TextureView,
     mass: Buffer,
+    shadow: Option<ground::Shadow>,
     columns_ready: bool,
 }
 
@@ -255,8 +266,15 @@ fn print_pipeline(
         attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32,4=>Float32x2,5=>Float32x2,6=>Float32x2],
     }];
 
+    let cutout = name == "resolveOrbit";
+    let vertical = name == "verticalBlur";
+    let name = match name {
+        "sceneOrbit" => "resolveOrbit",
+        "verticalBlur" => "blurReflection",
+        _ => name,
+    };
     let orbit = name == "resolveOrbit";
-    let screen = name == "cutout" || orbit;
+    let screen = !matches!(name, "shade" | "surfaceNormal" | "storeLayer");
     let mut targets = vec![Some(format.into())];
     if orbit {
         targets.push(Some(TextureFormat::Rgba16Float.into()));
@@ -281,9 +299,9 @@ fn print_pipeline(
             topology: PrimitiveTopology::TriangleStrip,
             ..Default::default()
         },
-        depth_stencil: (!screen && !roof).then_some(DepthStencilState {
+        depth_stencil: ((!screen && !roof) || name == "floorColor").then_some(DepthStencilState {
             format: TextureFormat::Depth32Float,
-            depth_write_enabled: true,
+            depth_write_enabled: name != "floorColor",
             depth_compare: CompareFunction::Less,
             stencil: Default::default(),
             bias: Default::default(),
@@ -297,7 +315,13 @@ fn print_pipeline(
             entry_point: Some(name),
             targets: &targets,
             compilation_options: PipelineCompilationOptions {
-                constants: if orbit { &[("orbitCutout", 1.)] } else { &[] },
+                constants: if cutout {
+                    &[("orbitCutout", 1.)]
+                } else if vertical {
+                    &[("verticalBlur", 1.)]
+                } else {
+                    &[]
+                },
                 ..Default::default()
             },
         }),
@@ -338,6 +362,7 @@ impl Renderer {
                 cache: None,
             })
         };
+        let transmission = compute("transmission");
         let deposit = compute("deposit");
         let fill = compute("fill");
         let reduce = compute("reduce");
@@ -456,6 +481,8 @@ impl Renderer {
             cutout,
             print,
             orbit: OnceLock::new(),
+            floor: OnceLock::new(),
+            transmission,
             deposit,
             fill,
             reduce,
@@ -489,6 +516,10 @@ impl Renderer {
         data[scene::PAN + 3] = 1.;
         data[scene::BACKGROUND..scene::BACKGROUND + 4].copy_from_slice(&[0.9, 0.9, 0.9, 0.]);
         data[scene::SIZE..scene::SIZE + 2].copy_from_slice(&size.map(|v| v as f32));
+        if let Some(bg) = v.background {
+            bg.write(&mut data, v);
+        }
+        data[scene::LIGHT + 1..scene::LIGHT + 4].copy_from_slice(&ground::light_gain(v)?);
         let colors = m.colors();
         let fallback = crate::Material {
             roughness: Some(v.roughness),
@@ -576,6 +607,38 @@ impl Renderer {
             pass.set_bind_group(0, &bindings, &[]);
             pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
         }
+        self.fill_mips(&mut pass, &grid, Some(&mass), None);
+        (grid.create_view(&Default::default()), mass)
+    }
+    fn dye(&self, cmd: &mut CommandEncoder, density: &TextureView) -> TextureView {
+        let d = &self.device;
+        let grid = d.create_texture(&TextureDescriptor {
+            label: Some("Transmission"),
+            size: Extent3d {
+                width: GRID / 2,
+                height: GRID / 2,
+                depth_or_array_layers: GRID / 2,
+            },
+            dimension: TextureDimension::D3,
+            mip_level_count: 4,
+            sample_count: 1,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+            view_formats: &[],
+        });
+
+        let mut pass = cmd.begin_compute_pass(&Default::default());
+        self.fill_mips(&mut pass, &grid, None, Some(density));
+        grid.create_view(&Default::default())
+    }
+    fn fill_mips(
+        &self,
+        pass: &mut ComputePass,
+        grid: &Texture,
+        mass: Option<&Buffer>,
+        density: Option<&TextureView>,
+    ) {
+        let d = &self.device;
         let mip = |level| {
             grid.create_view(&TextureViewDescriptor {
                 base_mip_level: level,
@@ -583,15 +646,30 @@ impl Renderer {
                 ..Default::default()
             })
         };
-        for level in 0..5 {
+        for level in 0..grid.mip_level_count() {
             let output = mip(level);
-            let (pipeline, bindings) = if level == 0 {
+            let (pipeline, bindings) = if level == 0
+                && let Some(density) = density
+            {
+                (
+                    &self.transmission,
+                    group(
+                        d,
+                        self.transmission.get_bind_group_layout(0),
+                        [
+                            (2, self.uniforms.as_entire_binding()),
+                            (3, tex(&output)),
+                            (4, tex(density)),
+                        ],
+                    ),
+                )
+            } else if level == 0 {
                 (
                     &self.fill,
                     group(
                         d,
                         self.fill.get_bind_group_layout(0),
-                        [(0, mass.as_entire_binding()), (3, tex(&output))],
+                        [(0, mass.unwrap().as_entire_binding()), (3, tex(&output))],
                     ),
                 )
             } else {
@@ -610,10 +688,9 @@ impl Renderer {
             };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bindings, &[]);
-            let n = (GRID >> level).div_ceil(4);
+            let n = (grid.width() >> level).div_ceil(4);
             pass.dispatch_workgroups(n, n, n);
         }
-        (grid.create_view(&Default::default()), mass)
     }
     /// Release the last model and frame buffers while keeping pipelines and lighting.
     pub fn clear_cache(&self) {
@@ -622,7 +699,7 @@ impl Renderer {
         self.cache.clear_poison();
     }
 
-    /// Render straight-alpha RGBA8 pixels, row-major, with a transparent background.
+    /// Render straight-alpha RGBA8 pixels, row-major, transparent by default.
     pub fn render(&self, m: &Model, v: &View) -> Result<Vec<u8>> {
         let mut pixels = Vec::new();
         self.render_into(m, v, &mut pixels)?;
@@ -711,12 +788,14 @@ impl Renderer {
                 hidden,
                 density,
                 mass,
+                shadow: None,
                 columns_ready: false,
             });
         }
         let Volume {
             density,
             mass,
+            shadow,
             columns_ready,
             ..
         } = volume.as_mut().unwrap();
@@ -758,6 +837,9 @@ impl Renderer {
                 [(0, uniforms.as_entire_binding())],
             )
         };
+        let floor = v
+            .background
+            .map(|_| self.ground(&mut cmd, &data, v, density, shadow));
         let draw = |cmd: &mut CommandEncoder,
                     pipeline: &RenderPipeline,
                     color: &TextureView,
@@ -793,6 +875,15 @@ impl Renderer {
                 for (buf, count) in &paths {
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..if roof { 4 } else { 18 }, 0..*count);
+                }
+                if pipeline == shade
+                    && let Some((p, groups)) = &floor
+                {
+                    pass.set_pipeline(p);
+                    for (i, g) in groups.iter().enumerate() {
+                        pass.set_bind_group(i as u32, g, &[]);
+                    }
+                    pass.draw(0..3, 0..1);
                 }
             } else {
                 pass.draw(0..3, 0..1);
@@ -832,16 +923,6 @@ impl Renderer {
             );
             *columns_ready = true;
         }
-        draw(
-            &mut cmd,
-            &self.normal,
-            &targets.normals,
-            None,
-            Some(&targets.depth),
-            &[scene(&self.normal)],
-        );
-        // The shared shader requires bindings for wood, columns and lighting even when
-        // color mixing and the floor are disabled.
         let lighting = group(
             d,
             shade.get_bind_group_layout(1),
@@ -860,7 +941,22 @@ impl Renderer {
         let ground = group(
             d,
             shade.get_bind_group_layout(2),
-            [(0, tex(&light.environment))],
+            [(
+                0,
+                tex(if floor.is_some() {
+                    &shadow.as_ref().unwrap().map
+                } else {
+                    &light.environment
+                }),
+            )],
+        );
+        draw(
+            &mut cmd,
+            &self.normal,
+            &targets.normals,
+            None,
+            Some(&targets.depth),
+            &[scene(&self.normal)],
         );
         draw(
             &mut cmd,
@@ -871,9 +967,13 @@ impl Renderer {
             &[scene(shade), lighting, ground],
         );
         if let Some(history) = &targets.history {
-            let orbit = self.orbit.get_or_init(|| {
-                print_pipeline(d, &self.print, "resolveOrbit", TextureFormat::Rgba8Unorm, 1)
-            });
+            let orbit = if floor.is_some() {
+                &self.floor().orbit
+            } else {
+                self.orbit.get_or_init(|| {
+                    print_pipeline(d, &self.print, "resolveOrbit", TextureFormat::Rgba8Unorm, 1)
+                })
+            };
             let bindings = group(
                 d,
                 orbit.get_bind_group_layout(0),
@@ -906,14 +1006,15 @@ impl Renderer {
             pass.set_bind_group(0, &bindings, &[]);
             pass.draw(0..3, 0..1);
         } else {
-            let display = group(
-                d,
-                self.cutout.get_bind_group_layout(0),
-                [(1, tex(&targets.hdr))],
-            );
+            let output = if floor.is_some() {
+                &self.floor().display
+            } else {
+                &self.cutout
+            };
+            let display = group(d, output.get_bind_group_layout(0), [(1, tex(&targets.hdr))]);
             draw(
                 &mut cmd,
-                &self.cutout,
+                output,
                 &targets.output.create_view(&Default::default()),
                 None,
                 None,
@@ -1097,6 +1198,23 @@ fn interactive_frames_reuse_only_matching_resources() -> Result<()> {
         )
     };
     let full = gpu.render(&model, &view)?;
+    for bg in [
+        Background::Studio,
+        Background::Glass,
+        Background::Mat,
+        Background::Stone,
+    ] {
+        view.background = Some(bg);
+        view.materials = vec![crate::Material {
+            preset: crate::Preset::Clear,
+            ..Default::default()
+        }];
+        let opaque = gpu.render(&model, &view)?;
+        assert!(opaque.chunks_exact(4).all(|p| p[3] == 255));
+    }
+    view.background = None;
+    view.materials.clear();
+    assert_eq!(gpu.render(&model, &view)?, full);
     let (path, grid, readback) = resources();
     let mut frame = Vec::new();
     view.azimuth += 20.;
