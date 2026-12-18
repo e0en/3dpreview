@@ -3,7 +3,7 @@ use fdm_preview::{Model, Renderer, View};
 use serde_json::json;
 use std::{
     fs,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -113,10 +113,11 @@ struct Session {
     source: Option<Slice>,
     renderer: Option<Renderer>,
     pixels: Vec<u8>,
+    still: Option<tungstenite::Bytes>,
 }
 
 impl Session {
-    fn load(&mut self, data: &[u8], source: Option<Slice>) -> Result<Message> {
+    fn load(&mut self, data: &[u8], source: Slice) -> Result<Message> {
         let model = Model::from_bytes(data, None)?;
         let colors = model.colors();
         let slots: Vec<_> = model
@@ -125,13 +126,15 @@ impl Session {
             .map(|&id| json!({"id":id,"color":colors.get(id as usize)}))
             .collect();
         let info = json!({"layers":model.layers().len(),"tools":slots});
-        self.source = source;
+        self.still = None;
+        self.source = Some(source);
         self.model = Some(model);
         Ok(Message::text(info.to_string()))
     }
 
     fn sync(&mut self, root: &Path) -> Result<Message> {
         let Some(file) = newest(root)? else {
+            self.still = None;
             self.source = None;
             self.model = None;
             if let Some(renderer) = &self.renderer {
@@ -143,17 +146,24 @@ impl Session {
             return Ok(Message::text(r#"{"unchanged":true}"#));
         }
         ensure!(file.bytes <= MAX_FILE as u64, "G-code exceeds 256 MiB");
-        let mut bytes = Vec::with_capacity(file.bytes as usize);
         let mut input = fs::File::open(&file.path)?;
-        (&mut input).take(file.bytes + 1).read_to_end(&mut bytes)?;
-        let tail = &bytes[bytes.len().saturating_sub(8192)..];
-        if bytes.len() as u64 != file.bytes
-            || input.metadata()?.modified()? != file.modified
-            || !String::from_utf8_lossy(tail).contains("; total layers count =")
+        // Bambu profiles omit the final layer count. Both formats end with usage stats.
+        input.seek(SeekFrom::Start(file.bytes.saturating_sub(8192)))?;
+        let mut tail = Vec::new();
+        (&mut input).take(8192).read_to_end(&mut tail)?;
+        if !tail
+            .split(|&c| c == b'\n')
+            .any(|line| line.starts_with(b"; filament used [mm] = "))
         {
             return Ok(Message::text(r#"{"slicing":true}"#));
         }
-        self.load(&bytes, Some(file))
+        input.rewind()?;
+        let mut bytes = Vec::with_capacity(file.bytes as usize);
+        (&mut input).take(file.bytes + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != file.bytes || input.metadata()?.modified()? != file.modified {
+            return Ok(Message::text(r#"{"slicing":true}"#));
+        }
+        self.load(&bytes, file)
     }
 
     fn render(&mut self, text: &str) -> Result<Message> {
@@ -169,17 +179,30 @@ impl Session {
         }
         let renderer = self.renderer.as_ref().context("GPU unavailable")?;
         renderer.render_into(model, &view, &mut self.pixels)?;
-        Ok(Message::binary(encode(&view, &self.pixels)?))
+        let frame = tungstenite::Bytes::from(encode(&view, &self.pixels)?);
+        self.still = (!view.moving).then(|| frame.clone());
+        Ok(Message::Binary(frame))
+    }
+
+    fn save(&self, output: &Path) -> Result<Message> {
+        let png = self.still.as_ref().context("Wait for a still frame")?;
+        fs::create_dir_all(output)?;
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_millis();
+        let path = output.join(format!("fdm-preview-{stamp}.png"));
+        fs::File::create_new(&path)?.write_all(png)?;
+        Ok(Message::text(json!({"saved":path}).to_string()))
     }
 }
 
-fn serve(stream: TcpStream, root: &Path, token: &str) -> Result<()> {
+fn serve(stream: TcpStream, root: &Path, output: &Path, token: &str) -> Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(4)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     let config = WebSocketConfig::default()
-        .max_message_size(Some(MAX_FILE))
-        .max_frame_size(Some(MAX_FILE));
+        .max_message_size(Some(32768))
+        .max_frame_size(Some(32768));
     let mut socket = accept_hdr_with_config(
         stream,
         |req: &Request, response: Response| {
@@ -204,7 +227,7 @@ fn serve(stream: TcpStream, root: &Path, token: &str) -> Result<()> {
     loop {
         let result = match socket.read()? {
             Message::Close(_) => return Ok(()),
-            Message::Binary(bytes) => session.load(&bytes, None),
+            Message::Text(text) if text == "save" => session.save(output),
             Message::Text(text) if text == "sync" => session.sync(root),
             Message::Text(text) => session.render(&text),
             _ => continue,
@@ -221,6 +244,11 @@ fn main() -> Result<()> {
             .nth(1)
             .context("Expected Orca model directory")?,
     );
+    let output = PathBuf::from(
+        std::env::args_os()
+            .nth(2)
+            .context("Expected output directory")?,
+    );
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("Session token: {e}"))?;
@@ -229,7 +257,7 @@ fn main() -> Result<()> {
     println!("ws://{}{token}", listener.local_addr()?);
     std::io::stdout().flush()?;
     for stream in listener.incoming() {
-        if let Err(e) = serve(stream?, &root, &token) {
+        if let Err(e) = serve(stream?, &root, &output, &token) {
             eprintln!("FDM Preview: {e}");
         }
     }
@@ -253,7 +281,7 @@ mod tests {
         let code = "; filament_colour = #26A69A\nM83\n;LAYER_CHANGE\nG0 Z0.2\nG1 X10 E1\n";
         fs::write(&path, code)?;
         assert_eq!(s.sync(&root)?, Message::text(r#"{"slicing":true}"#));
-        let complete = format!("{code}; total layers count = 1\n");
+        let complete = format!("{code}; filament used [mm] = 1\n; total layers count = 1\n");
         fs::write(&path, &complete)?;
         let reply = s.sync(&root)?;
         let data: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
@@ -263,11 +291,17 @@ mod tests {
         assert_eq!(fs::read_to_string(&path)?, complete);
         fs::write(
             &path,
-            format!("{code};LAYER_CHANGE\nG0 Z0.4\nG1 Y10 E1\n; total layers count = 2\n"),
+            format!(
+                "{code}T1100\nT1000\n; CHANGE_LAYER\nG0 Z0.4\nG1 Y10 E1\n; EXECUTABLE_BLOCK_END\n\n; filament used [mm] = 2\n"
+            ),
         )?;
         s.sync(&root)?;
         assert_eq!(s.model.as_ref().unwrap().layers().len(), 2);
-        assert!(s.load(b"invalid", None).is_err());
+        assert!(s.save(&root).is_err());
+        s.still = Some(tungstenite::Bytes::from_static(b"png"));
+        let reply = s.save(&root)?;
+        let info: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
+        assert_eq!(fs::read(info["saved"].as_str().unwrap())?, b"png");
         assert!(s.render(r#"{"width":8192}"#).is_err());
         fs::remove_dir_all(&root)?;
         Ok(())
