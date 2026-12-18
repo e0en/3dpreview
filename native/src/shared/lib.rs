@@ -9,4 +9,5 @@ pub mod compatibility;
 pub mod filament;
 pub mod gcode;
 pub mod optics;
+pub mod png;
 pub mod sweep;
