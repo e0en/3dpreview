@@ -19,7 +19,7 @@ const char *fdm_error(void);
 /* Replace the model on success. plate is NULL or a UTF-8 ZIP entry name. */
 int fdm_load(FdmPreview *ctx, const uint8_t *bytes, size_t len, const char *plate);
 /* Preview slicing. settings is NULL for defaults or UTF-8 JSON.
-   filename selects STL, OBJ or 3MF. xyz has nine doubles per triangle. */
+   filename selects STL, OBJ, optional STEP or 3MF. xyz has nine doubles per triangle. */
 int fdm_slice_file(FdmPreview *ctx, const uint8_t *bytes, size_t len,
                    const char *filename, const char *settings);
 int fdm_slice_mesh(FdmPreview *ctx, const double *xyz, size_t triangles,

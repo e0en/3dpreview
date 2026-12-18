@@ -10,7 +10,7 @@ fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "--help" || a == "-h") {
         println!(
-            "{USAGE}\n--model-only hides support, purge tower, skirt and brim paths.\nSTL, OBJ and unsliced 3MF use preview slicing. --slice forces mesh slicing with JSON settings."
+            "{USAGE}\n--model-only hides support, purge tower, skirt and brim paths.\nSTL, OBJ, optional STEP and unsliced 3MF use preview slicing. --slice forces mesh slicing with JSON settings."
         );
         return Ok(());
     }
@@ -59,10 +59,10 @@ fn main() -> Result<()> {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let mesh = matches!(ext.as_str(), "stl" | "obj");
+    let mesh = matches!(ext.as_str(), "stl" | "obj" | "step" | "stp");
     ensure!(
         settings.is_none() || mesh || ext == "3mf",
-        "--slice requires STL, OBJ or 3MF."
+        "--slice requires STL, OBJ, STEP or 3MF."
     );
     ensure!(
         plate.is_none() || (settings.is_none() && ext == "3mf"),

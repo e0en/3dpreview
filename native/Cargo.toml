@@ -30,3 +30,9 @@ zip = { version = "4", default-features = false, features = ["deflate-flate2-zli
 
 [profile.dev]
 debug = 0
+
+[build-dependencies]
+cc = { version = "1.14.0", optional = true }
+
+[features]
+step = ["dep:cc"]

@@ -26,6 +26,8 @@ The default is 1024 × 768 with all layers visible. A positive layer count shows
 
 ## Preview slicing
 
+For STEP and STP, install Open CASCADE 7.9 development headers and shared libraries, then build with `cargo build --locked --release --features step`. Set `OCCT_INCLUDE` if the headers are outside `/usr/include/opencascade`. The C++ adapter triangulates in millimetres with 0.03 mm linear and 0.3 rad angular deflection. Rust slices the resulting triangles. The default build has no OCCT dependency.
+
 STL and OBJ inputs use the built-in slicer. A 3MF opens its embedded printer paths when available and otherwise uses the build geometry. Pass `--slice settings.json` to select slicing settings or to reslice a 3MF with embedded paths. Use this example from `native/` after the release build.
 
 ```sh
@@ -44,7 +46,7 @@ Check that the image shows the exposed gyroid and two walls at layer 61. The 20 
 | spiralVase | false | One continuous loop above three solid base layers |
 | fuzzy | omitted | Object with spacing and thickness in mm, and optional all flag for inner walls |
 
-The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. STEP import, mesh repair, OBJ material libraries, painted faces and virtual material assignments remain in the browser. For these features in a native host, submit prepared triangles or the host's finished extrusion paths.
+The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. Mesh repair, OBJ material libraries, painted faces and virtual material assignments remain in the browser. For these features in a native host, submit prepared triangles or the host's finished extrusion paths.
 
 ## Rust integration
 

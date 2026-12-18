@@ -4,16 +4,20 @@ use anyhow::{Context, Result, bail, ensure};
 use glam::DVec3;
 
 impl Model {
-    /// Slice a binary or ASCII STL, OBJ, or 3MF build. The extension
+    /// Slice a binary or ASCII STL, OBJ, STEP or 3MF build. The extension
     /// selects the mesh reader. Embedded printer paths are ignored here.
     pub fn slice_file(bytes: &[u8], name: &str, settings: SliceSettings) -> Result<Self> {
         ensure!(bytes.len() <= 200 << 20, "Model exceeds 200 MiB.");
         let ext = name.rsplit('.').next().unwrap_or(name).to_ascii_lowercase();
         match ext.as_str() {
+            #[cfg(feature = "step")]
+            "step" | "stp" => Self::slice_mesh(&step(bytes)?, settings),
+            #[cfg(not(feature = "step"))]
+            "step" | "stp" => bail!("Rebuild with --features step to import STEP files."),
             "stl" => Self::slice_mesh(&stl(bytes)?, settings),
             "obj" => Self::slice_mesh(&obj(std::str::from_utf8(bytes)?)?, settings),
             "3mf" => super::project::slice(bytes, settings),
-            _ => bail!("Expected STL, OBJ or 3MF mesh."),
+            _ => bail!("Expected STL, OBJ, STEP or 3MF mesh."),
         }
     }
 }
@@ -126,4 +130,50 @@ fn obj(text: &str) -> Result<Vec<Triangle>> {
         }
     }
     Ok(faces)
+}
+
+#[cfg(feature = "step")]
+fn step(bytes: &[u8]) -> Result<Vec<Triangle>> {
+    use std::ffi::c_void;
+    unsafe extern "C" {
+        fn read_step_mesh(
+            data: *const u8,
+            length: usize,
+            context: *mut c_void,
+            emit: unsafe extern "C" fn(*mut c_void, *const Triangle) -> bool,
+        ) -> bool;
+    }
+    unsafe extern "C" fn emit(context: *mut c_void, triangle: *const Triangle) -> bool {
+        // The reader synchronously supplies nine doubles for each face.
+        let faces = unsafe { &mut *context.cast::<Vec<Triangle>>() };
+        if faces.len() >= MAX_FACES {
+            return false;
+        }
+        faces.push(unsafe { *triangle });
+        true
+    }
+    let mut mesh = Vec::new();
+    // Both buffers live through the entire call. OCCT retains neither pointer.
+    ensure!(
+        unsafe { read_step_mesh(bytes.as_ptr(), bytes.len(), (&raw mut mesh).cast(), emit) },
+        "STEP tessellation failed or exceeded the triangle limit."
+    );
+    Ok(mesh)
+}
+
+#[cfg(all(test, feature = "step"))]
+#[test]
+#[ignore = "requires occt-import-js test assets from npm ci"]
+fn step_units() -> Result<()> {
+    for unit in ["mm", "in", "m"] {
+        let data = std::fs::read(format!(
+            "../node_modules/occt-import-js/test/testfiles/cube-units/cube-{unit}.step"
+        ))?;
+        let cube = step(&data)?;
+        assert_eq!(cube.len(), 12);
+        let top = cube.iter().flatten().map(|p| p[2]).fold(0., f64::max);
+        assert!((top - 1000.).abs() < 1e-6);
+    }
+    assert!(Model::slice_file(b"invalid", "bad.step", Default::default()).is_err());
+    Ok(())
 }

@@ -122,6 +122,7 @@ execFileSync("tar", [
   "src/materials.json",
   "src/colormix.json",
   "native/Cargo.toml",
+  "native/build.rs",
   "native/Cargo.lock",
   "native/src",
   "native/tests",
