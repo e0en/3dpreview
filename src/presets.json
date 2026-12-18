@@ -34,7 +34,6 @@
   "mix": {
     "id": 8,
     "name": "Color mixing",
-    "roughness": 16,
-    "glitterRoughness": 38
+    "roughness": 16
   }
 }

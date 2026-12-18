@@ -1,4 +1,4 @@
-import mixProfiles from "./colormix.json" with { type: "json" };
+import mixProfiles from "../native/src/shared/colormix.json" with { type: "json" };
 import type { Model } from "./path.ts";
 import presets from "./presets.json" with { type: "json" };
 export { presets };
@@ -51,7 +51,8 @@ export const colorMix = mixProfiles.map(
     color,
     clear,
     reference = clear,
-    scatter = 1,
+    scatter,
+    roughness,
     glitter = false,
   }) => ({
     code,
@@ -62,7 +63,7 @@ export const colorMix = mixProfiles.map(
       ...material(colorMixPreset, color),
       clear,
       glitter,
-      rough: glitter ? presets.mix.glitterRoughness : presets.mix.roughness,
+      rough: roughness,
     },
   }),
 );

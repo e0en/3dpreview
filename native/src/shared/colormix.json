@@ -5,7 +5,8 @@
     "name": "Cyan",
     "color": "#00BBD6",
     "clear": 47,
-    "scatter": 2.64
+    "scatter": 2.64,
+    "roughness": 16
   },
   {
     "code": "M",
@@ -13,7 +14,8 @@
     "name": "Magenta",
     "color": "#DC00AE",
     "clear": 45,
-    "scatter": 3.62
+    "scatter": 3.62,
+    "roughness": 16
   },
   {
     "code": "Y",
@@ -22,7 +24,8 @@
     "color": "#F6EC00",
     "clear": 20,
     "reference": 34,
-    "scatter": 10
+    "scatter": 10,
+    "roughness": 16
   },
   {
     "code": "W",
@@ -30,14 +33,17 @@
     "name": "White",
     "color": "#FFFFFF",
     "clear": 17,
-    "scatter": 10
+    "scatter": 10,
+    "roughness": 16
   },
   {
     "code": "K",
     "aliases": ["#000000", "#808080"],
     "name": "Black",
     "color": "#000001",
-    "clear": 0
+    "clear": 0,
+    "roughness": 16,
+    "scatter": 1.0
   },
   {
     "code": "G",
@@ -46,7 +52,8 @@
     "color": "#DDCAA9",
     "clear": 55,
     "scatter": 0.65,
-    "glitter": true
+    "glitter": true,
+    "roughness": 38
   },
   {
     "code": "S",
@@ -55,6 +62,7 @@
     "color": "#A4A09F",
     "clear": 55,
     "scatter": 0.65,
-    "glitter": true
+    "glitter": true,
+    "roughness": 38
   }
 ]

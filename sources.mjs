@@ -119,7 +119,6 @@ execFileSync("tar", [
   "src/presets.json",
   "src/sceneLayout.json",
   "src/slicing.json",
-  "src/colormix.json",
   "native/Cargo.toml",
   "native/build.rs",
   "native/Cargo.lock",

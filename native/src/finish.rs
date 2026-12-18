@@ -37,7 +37,8 @@ struct Profile {
     aliases: Vec<String>,
     clear: f64,
     reference: Option<f64>,
-    scatter: Option<f64>,
+    scatter: f64,
+    roughness: f32,
     #[serde(default)]
     glitter: bool,
 }
@@ -60,7 +61,6 @@ struct Inclusion {
 #[serde(rename_all = "camelCase")]
 struct Finish {
     roughness: f32,
-    glitter_roughness: Option<f32>,
     #[serde(default)]
     transmission: f32,
     #[serde(default)]
@@ -74,7 +74,7 @@ static FINISHES: LazyLock<HashMap<Preset, Finish>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../src/presets.json")).expect("embedded material presets")
 });
 static PROFILES: LazyLock<Vec<Profile>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../src/colormix.json")).expect("embedded mixing profiles")
+    serde_json::from_str(include_str!("shared/colormix.json")).expect("embedded mixing profiles")
 });
 static INCLUSIONS: LazyLock<[Inclusion; scene::INCLUSIONS_COUNT]> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../src/materials.json")).expect("embedded inclusions")
@@ -112,14 +112,9 @@ impl Material {
         });
         let defaults = &FINISHES[&self.preset];
         let glitter_profile = profile.is_some_and(|p| p.glitter);
-        let rough = self.roughness.unwrap_or_else(|| {
-            let percent = if glitter_profile {
-                defaults.glitter_roughness.unwrap_or(defaults.roughness)
-            } else {
-                defaults.roughness
-            };
-            percent / 100.
-        });
+        let rough = self
+            .roughness
+            .unwrap_or_else(|| profile.map_or(defaults.roughness, |p| p.roughness) / 100.);
         let clear = self
             .transmission
             .unwrap_or_else(|| profile.map_or(defaults.transmission, |p| p.clear as f32) / 100.);
@@ -147,7 +142,7 @@ impl Material {
         let mut optical = [0.; medium::FLOATS];
         if blend {
             let reference = profile.map_or(0., |p| p.reference.unwrap_or(p.clear));
-            let scatter = profile.and_then(|p| p.scatter).unwrap_or(1.);
+            let scatter = profile.map_or(1., |p| p.scatter);
             let amount = if clear == 0. && self.preset != Mix {
                 30.
             } else {

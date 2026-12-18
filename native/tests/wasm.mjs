@@ -54,10 +54,7 @@ test("saved preset IDs retain their finishes independently of button order", () 
     });
   });
   for (const { settings } of colorMix)
-    assert.equal(
-      settings.rough,
-      settings.glitter ? presets.mix.glitterRoughness : presets.mix.roughness,
-    );
+    assert.equal(settings.rough, settings.glitter ? 38 : 16);
 });
 
 const core = instantiate(binary);

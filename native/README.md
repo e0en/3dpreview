@@ -98,7 +98,7 @@ The CLI accepts a JSON file via `--view`. Pass the same JSON as a string to `fdm
 }
 ```
 
-Available presets are `pla`, `matte`, `glossy`, `silk`, `galaxy`, `marble`, `clear`, `carbon` and `mix`. Each accepts sRGB bytes, roughness and transmission from 0 to 1, and boolean silk, particles and glitter overrides. Enable `blend` for optical mixing across layers. Select `mix` for calibrated swatches and aliases in `src/colormix.json`. For ordinary models, native mixing is opt-in. The web UI additionally detects profiles by project name.
+Available presets are `pla`, `matte`, `glossy`, `silk`, `galaxy`, `marble`, `clear`, `carbon` and `mix`. Each accepts sRGB bytes, roughness and transmission from 0 to 1, and boolean silk, particles and glitter overrides. Enable `blend` for optical mixing across layers. Select `mix` for calibrated swatches and aliases in `native/src/shared/colormix.json`. For ordinary models, native mixing is opt-in. The web UI additionally detects profiles by project name.
 
 ## C and C++ integration
 
