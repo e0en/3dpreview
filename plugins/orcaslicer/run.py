@@ -16,7 +16,7 @@ ROOT = HERE.parent.parent
 RELEASE = ROOT / "build/fdm-preview-linux-x86_64.pyz"
 BINARY = ROOT / "native/target/release/fdm-orca"
 PAGE = "3DPreview"
-ICON = "tab.svg"
+ICON = "tab.png"
 PACKAGE = "fdm-preview"
 MODULE = "orca_fdm_preview_plugin_any.py"
 STATE = ".install_state.json"
@@ -25,7 +25,7 @@ STATE = ".install_state.json"
 def asset(name):
     if isinstance(__loader__, zipimporter):
         return __loader__.get_data(name)
-    if name == "preview.html":
+    if name in {"preview.html", ICON}:
         return (ROOT / "build" / name).read_bytes()
     return (HERE / name).read_bytes()
 

@@ -27,7 +27,7 @@ from run import (
 )
 
 MARKER = ".fdm-preview"
-FILES = {MARKER, ICON, MODULE, STATE, BINARY.name}
+FILES = {MARKER, ICON, MODULE, STATE, BINARY.name, "tab.svg"}
 
 
 def check_flatpak(binary):

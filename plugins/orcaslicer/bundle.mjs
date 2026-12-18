@@ -1,5 +1,6 @@
 import { build } from "vite";
-import { writeFile, mkdir } from "node:fs/promises";
+import sharp from "sharp";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const result = await build({
@@ -29,3 +30,21 @@ await writeFile(
 <body data-endpoint="__ENDPOINT__" data-exported="__EXPORTED__">
 <div id="root"></div><script>${js.replaceAll("</script", "<\\/script")}</script></body>`,
 );
+
+// Use the original artwork as an opacity mask. White knockouts around the
+// lens must show the tab background even where they overlap the layers.
+const logo = await readFile(root + "public/icon.svg", "utf8");
+const size = 80;
+const mask = await sharp(Buffer.from(logo.replace(/#[0-9a-f]{6}/gi, "black")))
+  .resize(size, size)
+  .flatten({ background: "white" })
+  .greyscale()
+  .negate()
+  .raw()
+  .toBuffer();
+await sharp({
+  create: { width: size, height: size, channels: 3, background: "white" },
+})
+  .joinChannel(mask, { raw: { width: size, height: size, channels: 1 } })
+  .png()
+  .toFile(root + "build/tab.png");

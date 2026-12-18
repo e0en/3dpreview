@@ -25,6 +25,7 @@ class Installation(unittest.TestCase):
 
     def test_install_update_remove(self):
         install(self.profile, self.binary, self.output)
+        (self.folder / "tab.svg").write_text("previous icon")
         self.binary.write_bytes(b"updated")
         install(self.profile, self.binary, self.output)
         installed = self.folder / BINARY.name
@@ -41,10 +42,10 @@ class Installation(unittest.TestCase):
         self.assertEqual(state["capabilities"], [{"3DPreview": True}])
         code = (self.folder / MODULE).read_text()
         self.assertIn(f"COMMAND = {command!r}", code)
-        icon = self.folder / "tab.svg"
+        icon = self.folder / "tab.png"
         self.assertEqual(
             icon.read_bytes(),
-            Path(__file__).with_name("tab.svg").read_bytes(),
+            (Path(__file__).resolve().parents[2] / "build/tab.png").read_bytes(),
         )
         self.assertIn(f"return {str(icon)!r}", code)
         self.assertIn('data-exported="no"', code)
@@ -70,7 +71,7 @@ class Installation(unittest.TestCase):
         self.assertEqual(state["permissions"]["process"], [])
         code = (self.root / MODULE).read_text()
         self.assertIn("COMMAND = None", code)
-        self.assertIn(f"return {str(self.root / 'tab.svg')!r}", code)
+        self.assertIn(f"return {str(self.root / 'tab.png')!r}", code)
         self.assertIn("ws://127.0.0.1:1234/test", code)
 
     def test_archive_requires_no_compiler_and_rejects_missing_pages_before_update(self):
