@@ -579,6 +579,7 @@ export async function renderer(
       ],
     },
   });
+  let refining = false;
   let previewSamples = 0;
   let generation = 0,
     wasMoving = false;
@@ -596,6 +597,7 @@ export async function renderer(
   }
   function resetSamples(completed = 0) {
     generation++;
+    refining = false;
     previewSamples = completed;
     average?.destroy();
     average = undefined;
@@ -807,9 +809,11 @@ export async function renderer(
     const id = generation;
     let check: ReturnType<typeof checkpoints> | undefined;
     let completed = 0;
+    let sampleStart = start;
     async function refine() {
       for (let sample = 1; sample < total; sample++) {
         // Bound GPU backlog so input and export cancellation stay responsive.
+        let split = false;
         if (!png || (auto && sample === 2) || sample % 4 === 0) {
           if (!png && compare && sample === 2)
             check = checkpoints(device, compare, ctx.getCurrentTexture());
@@ -831,7 +835,9 @@ export async function renderer(
               total = autoPngSamples(performance.now() - start);
             progress?.update(sample / total);
           } else {
-            const delay = refinementDelay(sample, performance.now() - start);
+            const now = performance.now();
+            split = now - sampleStart > 1000 / 60;
+            const delay = refinementDelay(sample, now - start);
             if (delay)
               await new Promise((resolve) => setTimeout(resolve, delay));
             // The GPU completion already yields to input. Only wait for paint
@@ -840,8 +846,10 @@ export async function renderer(
           }
         }
         progress?.signal.throwIfAborted();
-        if (id !== generation || !frame(v, moving, exporting, sample, total))
-          return;
+        if (id !== generation) return;
+        sampleStart = performance.now();
+        const drawn = frame(v, moving, exporting, sample, total, split);
+        if (!drawn || (split && !(await drawn))) return;
       }
       if (!png) {
         // Preserve the actual preview for matching PNG requests after cleanup.
@@ -865,6 +873,7 @@ export async function renderer(
       }
     }
     if (total === 1 && !png) return;
+    refining = !png;
     const result = refine().finally(() => {
       check?.destroy();
       if (generation === id) resetSamples(completed);
@@ -882,6 +891,7 @@ export async function renderer(
     exporting: Target,
     sample: number,
     total: number,
+    split = false,
   ) {
     if (!model || (moving && pending)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
@@ -1336,116 +1346,136 @@ export async function renderer(
     prepass.setBindGroup(0, group);
     paths(prepass);
     prepass.end();
-    const pass = cmd.beginRenderPass({
-      colorAttachments: [
-        {
-          view: (temporal ? hdr : msaa).createView(),
-          resolveTarget: temporal ? undefined : hdr.createView(),
-          loadOp: "clear",
-          storeOp: temporal ? "store" : "discard",
-        },
-      ],
-      depthStencilAttachment: {
-        // Reuse the normal pass depth instead of rasterizing every strand again.
-        ...(temporal
-          ? { view: cameraDepth.createView(), depthReadOnly: true }
-          : {
-              view: depth.createView(),
-              depthClearValue: 1,
-              depthLoadOp: "clear" as const,
-              depthStoreOp: "discard" as const,
-            }),
-        stencilClearValue: 0,
-        stencilLoadOp: "clear",
-        stencilStoreOp: "discard",
-      },
-    });
-    pass.setBindGroup(0, group);
-    pass.setBindGroup(1, lightGroup);
-    pass.setBindGroup(2, groundGroup);
-    if (!temporal) {
-      pass.setPipeline(pathDepth);
-      paths(pass);
-    }
-    pass.setPipeline(materialPipeline(v, temporal));
-    paths(pass);
-    if (banana) {
-      pass.setPipeline(peel());
-      pass.setVertexBuffer(0, banana.vertices);
-      pass.setIndexBuffer(banana.indices, "uint16");
-      pass.drawIndexed(banana.indices.size / 2);
-    }
-    if (!transparent) {
-      pass.setPipeline(floors[Number(temporal)]());
-      pass.draw(3);
-    }
-    pass.end();
+    if (!split) return shade(cmd);
 
-    if (sample) {
-      // Blend linear HDR and coverage together before tone mapping.
-      const mix = cmd.beginRenderPass({
+    // Let input discard the expensive shading pass while the depth pass runs.
+    const id = generation;
+    device.queue.submit([cmd.finish()]);
+    return device.queue.onSubmittedWorkDone().then(() => {
+      if (generation !== id) return false;
+      return shade(device.createCommandEncoder());
+    });
+
+    function shade(cmd: GPUCommandEncoder) {
+      const pass = cmd.beginRenderPass({
         colorAttachments: [
           {
-            view: average!.createView(),
-            loadOp: "load",
-            storeOp: "store",
+            view: (temporal ? hdr : msaa).createView(),
+            resolveTarget: temporal ? undefined : hdr.createView(),
+            loadOp: "clear",
+            storeOp: temporal ? "store" : "discard",
           },
         ],
+        depthStencilAttachment: {
+          // Reuse the normal pass depth instead of rasterizing every strand again.
+          ...(temporal
+            ? { view: cameraDepth.createView(), depthReadOnly: true }
+            : {
+                view: depth.createView(),
+                depthClearValue: 1,
+                depthLoadOp: "clear" as const,
+                depthStoreOp: "discard" as const,
+              }),
+          stencilClearValue: 0,
+          stencilLoadOp: "clear",
+          stencilStoreOp: "discard",
+        },
       });
-      const weight = 1 / (sample + 1);
-      mix.setPipeline(accumulate);
-      mix.setBindGroup(0, displayGroup);
-      mix.setBlendConstant([weight, weight, weight, weight]);
-      mix.draw(3);
-      mix.end();
-    }
-    if (exporting && sample + 1 < total) {
+      pass.setBindGroup(0, group);
+      pass.setBindGroup(1, lightGroup);
+      pass.setBindGroup(2, groundGroup);
+      if (!temporal) {
+        pass.setPipeline(pathDepth);
+        paths(pass);
+      }
+      pass.setPipeline(materialPipeline(v, temporal));
+      paths(pass);
+      if (banana) {
+        pass.setPipeline(peel());
+        pass.setVertexBuffer(0, banana.vertices);
+        pass.setIndexBuffer(banana.indices, "uint16");
+        pass.drawIndexed(banana.indices.size / 2);
+      }
+      if (!transparent) {
+        pass.setPipeline(floors[Number(temporal)]());
+        pass.draw(3);
+      }
+      pass.end();
+
+      if (sample) {
+        // Blend linear HDR and coverage together before tone mapping.
+        const mix = cmd.beginRenderPass({
+          colorAttachments: [
+            {
+              view: average!.createView(),
+              loadOp: "load",
+              storeOp: "store",
+            },
+          ],
+        });
+        const weight = 1 / (sample + 1);
+        mix.setPipeline(accumulate);
+        mix.setBindGroup(0, displayGroup);
+        mix.setBlendConstant([weight, weight, weight, weight]);
+        mix.draw(3);
+        mix.end();
+      }
+      if (exporting && sample + 1 < total) {
+        device.queue.submit([cmd.finish()]);
+        return true;
+      }
+      const target = (offscreen?.context ?? ctx)
+        .getCurrentTexture()
+        .createView();
+      const attachments: GPURenderPassColorAttachment[] = [
+        { view: target, loadOp: "clear", storeOp: "store" },
+      ];
+      let resolveGroup = averageGroup ?? displayGroup;
+      if (temporal) {
+        attachments.push({
+          view: history[phase].texture.createView(),
+          loadOp: "clear",
+          storeOp: "store",
+        });
+        resolveGroup = history[phase].group;
+      }
+      const output = cmd.beginRenderPass({ colorAttachments: attachments });
+      output.setPipeline(
+        temporal
+          ? orbit()
+          : transparent
+            ? (cutout ??= displayPipeline("cutout"))
+            : display,
+      );
+      output.setBindGroup(0, resolveGroup);
+      output.draw(3);
+      output.end();
       device.queue.submit([cmd.finish()]);
+      if (!moving && !exporting) previewSamples = sample + 1;
+      if (moving) {
+        const measurement = quality;
+        pending = device.queue.onSubmittedWorkDone().then(
+          () => {
+            pending = undefined;
+            measurement.sample(start, performance.now() - start);
+          },
+          (error) => onError("WebGPU submission failed. " + String(error)),
+        );
+      }
+      if (offscreen?.output) {
+        offscreen.output.drawImage(offscreen.surface, 0, 0);
+        watermark(offscreen.output);
+      }
       return true;
     }
-    const target = (offscreen?.context ?? ctx).getCurrentTexture().createView();
-    const attachments: GPURenderPassColorAttachment[] = [
-      { view: target, loadOp: "clear", storeOp: "store" },
-    ];
-    let resolveGroup = averageGroup ?? displayGroup;
-    if (temporal) {
-      attachments.push({
-        view: history[phase].texture.createView(),
-        loadOp: "clear",
-        storeOp: "store",
-      });
-      resolveGroup = history[phase].group;
-    }
-    const output = cmd.beginRenderPass({ colorAttachments: attachments });
-    output.setPipeline(
-      temporal
-        ? orbit()
-        : transparent
-          ? (cutout ??= displayPipeline("cutout"))
-          : display,
-    );
-    output.setBindGroup(0, resolveGroup);
-    output.draw(3);
-    output.end();
-    device.queue.submit([cmd.finish()]);
-    if (!moving && !exporting) previewSamples = sample + 1;
-    if (moving) {
-      const measurement = quality;
-      pending = device.queue.onSubmittedWorkDone().then(
-        () => {
-          pending = undefined;
-          measurement.sample(start, performance.now() - start);
-        },
-        (error) => onError("WebGPU submission failed. " + String(error)),
-      );
-    }
-    if (offscreen?.output) {
-      offscreen.output.drawImage(offscreen.surface, 0, 0);
-      watermark(offscreen.output);
-    }
-    return true;
   }
   return {
+    stopRefinement() {
+      if (!refining) return;
+      resetSamples();
+      // A tap can end without changing the view. Allow it to refine again.
+      lastView = undefined;
+    },
     get pending() {
       return pending;
     },
