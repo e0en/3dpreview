@@ -2,6 +2,8 @@
 
 Slice STL, OBJ, STEP and 3MF models or render existing G-code and BGCode to a transparent PNG. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
 
+The `src/shared/` directory contains a vendored copy of the BGCode decoder and G-code compatibility cases shared with the desktop viewer. Update these files together from the desktop source. Keep web-specific palette handling in `src/bgcode.rs`.
+
 ## Build and run
 
 Use stable Rust with Cargo, Node.js 24 and npm. From the web repository root, install the web dependencies once and generate the lighting assets. Rerun `node studio.mjs` after changing the studio lights.
