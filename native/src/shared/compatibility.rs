@@ -4,6 +4,11 @@ use anyhow::Result;
 
 pub fn check(parse: impl Fn(&[u8]) -> Result<(Vec<u8>, usize)>) -> Result<()> {
     for (input, tools, layers) in [
+        (
+            "M83\nM621 S3A\nT1100\nT1000\n; CHANGE_LAYER\n; FEATURE: Outer wall\nG1 X1 E1\nM621 S1A\nG1 X2 E1",
+            &[3, 1][..],
+            1,
+        ),
         ("T5\nT255\nG1 X1 E1\nT7\nG1 X2 E2", &[7][..], 1),
         (
             "T5\nT255\n;FLUSH_START\nG1 X1 E1\n;FLUSH_END\nG1 X2 E2",

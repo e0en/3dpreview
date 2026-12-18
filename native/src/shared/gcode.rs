@@ -74,6 +74,10 @@ fn feature(name: &str) -> Role {
 
 fn select(cmd: &str) -> Option<i32> {
     let value = if let Some(v) = cmd.strip_prefix('T') {
+        // Bambu X1 calibration switches coordinate spaces while the AMS tool stays loaded.
+        if matches!(v.split_ascii_whitespace().next(), Some("1000" | "1100")) {
+            return None;
+        }
         v
     } else if let Some(v) = cmd
         .strip_prefix("M1020")
