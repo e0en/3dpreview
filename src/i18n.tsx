@@ -17,17 +17,19 @@ const Language = createContext({
   t: translations.en,
 });
 
-export function LanguageProvider({ children }: { children: ReactNode }) {
+export function LanguageProvider({
+  children,
+  locale = navigator.language,
+}: {
+  children: ReactNode;
+  locale?: string;
+}) {
   const [choice, setChoice] = useState<Choice>(() => {
     const value = saved("language");
     return value === "ko" || value === "en" ? value : "auto";
   });
   const language =
-    choice === "auto"
-      ? /^ko(-|$)/i.test(navigator.language)
-        ? "ko"
-        : "en"
-      : choice;
+    choice === "auto" ? (/^ko([-_]|$)/i.test(locale) ? "ko" : "en") : choice;
   useLayoutEffect(() => {
     document.documentElement.lang = language;
   }, [language]);

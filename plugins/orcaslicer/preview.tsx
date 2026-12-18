@@ -87,7 +87,13 @@ function Preview() {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  <LanguageProvider>
+  <LanguageProvider
+    locale={
+      document.body.dataset.exported === "yes"
+        ? undefined
+        : document.body.dataset.locale || "en"
+    }
+  >
     <Preview />
   </LanguageProvider>,
 );

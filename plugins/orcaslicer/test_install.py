@@ -1,10 +1,13 @@
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from install import install, uninstall
 from run import BINARY, MODULE, PACKAGE, STATE, write_plugin
@@ -73,6 +76,22 @@ class Installation(unittest.TestCase):
         self.assertIn("COMMAND = None", code)
         self.assertIn(f"return {str(self.root / 'tab.png')!r}", code)
         self.assertIn("ws://127.0.0.1:1234/test", code)
+
+    def test_page_reads_current_slicer_language_on_each_open(self):
+        write_plugin(self.root, endpoint="ws://127.0.0.1:1234/test")
+        orca = SimpleNamespace(
+            pages=SimpleNamespace(PagesPluginCapabilityBase=object),
+            base=object,
+            plugin=lambda cls: cls,
+        )
+        with patch.dict(sys.modules, orca=orca):
+            page = runpy.run_path(str(self.root / MODULE))["Preview"]()
+        self.assertIn('data-locale="en"', page.get_ui())
+        info = {"language": "ko_KR"}
+        orca.host = SimpleNamespace(app_info=lambda: info)
+        self.assertIn('data-locale="ko_KR"', page.get_ui())
+        info.clear()
+        self.assertIn('data-locale="en"', page.get_ui())
 
     def test_archive_requires_no_compiler_and_rejects_missing_pages_before_update(self):
         binary = self.root / "fdm-orca"

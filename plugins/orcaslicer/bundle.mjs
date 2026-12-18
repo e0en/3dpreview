@@ -53,7 +53,7 @@ await writeFile(
   `<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>3DPreview</title><style>${css}</style>
-<body data-endpoint="__ENDPOINT__" data-exported="__EXPORTED__">
+<body data-locale="__LOCALE__" data-endpoint="__ENDPOINT__" data-exported="__EXPORTED__">
 <div id="root"></div><script>${js.replaceAll("</script", "<\\/script")}</script></body>`,
 );
 

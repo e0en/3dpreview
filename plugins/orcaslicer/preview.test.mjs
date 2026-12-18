@@ -132,3 +132,37 @@ test(
     assert.deepEqual(errors, []);
   },
 );
+
+test("Automatic follows the slicer, falls back to English and respects a saved choice", async (t) => {
+  const dir = await mkdtemp(resolve("build/orca-language-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ locale: "ko-KR" });
+  await page.routeWebSocket("ws://127.0.0.1:1234/test", (ws) =>
+    ws.onMessage(() => ws.send('{"empty":true}')),
+  );
+  const file = join(dir, "index.html");
+  const html = (await readFile("build/preview.html", "utf8"))
+    .replace("__ENDPOINT__", "ws://127.0.0.1:1234/test")
+    .replace("__EXPORTED__", "no");
+  async function open(locale, expected) {
+    await writeFile(file, html.replace("__LOCALE__", locale));
+    await page.goto(pathToFileURL(file).href);
+    await page.locator("header").waitFor();
+    assert.equal(await page.locator("html").getAttribute("lang"), expected);
+  }
+  await open("ja_JP", "en");
+  await open("en_US", "en");
+  await open("ko_KR", "ko");
+  await page.locator(".settings-button").click();
+  const picker = page.locator("dialog select").first();
+  assert.equal(await picker.inputValue(), "auto");
+  await picker.selectOption("en");
+  await open("ko_KR", "en");
+  await page.locator(".settings-button").click();
+  await picker.selectOption("auto");
+  assert.equal(await page.locator("html").getAttribute("lang"), "ko");
+});

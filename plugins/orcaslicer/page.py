@@ -8,6 +8,7 @@
 # ///
 import os
 import subprocess
+from html import escape
 
 import orca
 
@@ -54,6 +55,14 @@ def start():
         os.close(reader)
 
 
+def host_locale():
+    try:
+        language = orca.host.app_info().get("language")
+    except (AttributeError, RuntimeError):
+        return "en"
+    return language if isinstance(language, str) and language else "en"
+
+
 class Preview(orca.pages.PagesPluginCapabilityBase):
     def get_name(self):
         return "3DPreview"
@@ -63,7 +72,9 @@ class Preview(orca.pages.PagesPluginCapabilityBase):
 
     def get_ui(self):
         try:
-            return HTML.replace("__ENDPOINT__", start())
+            return HTML.replace("__ENDPOINT__", start()).replace(
+                "__LOCALE__", escape(host_locale())
+            )
         except (OSError, RuntimeError, subprocess.SubprocessError):
             return "<p>3DPreview could not start. Check the plugin permissions or reinstall it.</p>"
 
