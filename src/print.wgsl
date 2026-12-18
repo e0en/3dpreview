@@ -48,6 +48,28 @@ fn project(p:vec3f)->vec4f {
 }
 @vertex fn path(@builtin(vertex_index) index:u32,@location(0) a:vec3f,@location(1) b:vec3f,
     @location(2) startDim:vec2f,@location(3) packed:f32,@location(4) direction:vec2f,@location(5) strand:vec2f,@location(6) endDim:vec2f)->Varying {
+  return pathVertex(index,a,b,startDim,packed,direction,strand,endDim);
+}
+
+// The section pipeline alone binds this side table. Each instance points to
+// two consecutive rings of eight (position, normal) pairs in bed coordinates.
+@group(0) @binding(3) var<storage,read> sections:array<u32>;
+@vertex fn sectionPath(@builtin(instance_index) instance:u32,@builtin(vertex_index) index:u32,@location(0) a:vec3f,@location(1) b:vec3f,
+    @location(2) startDim:vec2f,@location(3) packed:f32,@location(4) direction:vec2f,@location(5) strand:vec2f,@location(6) endDim:vec2f)->Varying {
+  var o=pathVertex(index,a,b,startDim,packed,direction,strand,endDim);
+  let base=sections[instance];
+  if(base!=0u && ((u32(packed)>>5u) & u32(s.pan.z))==0u){
+    let j=base+6u*(8u*(index%2u)+(index/2u)%8u);
+    o.world=bitcast<vec3f>(vec3u(sections[j],sections[j+1u],sections[j+2u]));
+    o.clip=project(o.world);
+    let n=bitcast<vec3f>(vec3u(sections[j+3u],sections[j+4u],sections[j+5u]));
+    if(dot(n,n)>0.){o.normal=normalize(n);}
+    o.straight=o.normal;
+  }
+  return o;
+}
+
+fn pathVertex(index:u32,a:vec3f,b:vec3f,startDim:vec2f,packed:f32,direction:vec2f,strand:vec2f,endDim:vec2f)->Varying {
   var o:Varying;
   if(((u32(packed)>>5u) & u32(s.pan.z))!=0u){o.clip=vec4f(2,2,2,1);return o;}
   let end=index%2u;

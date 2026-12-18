@@ -110,6 +110,7 @@ pub struct Renderer {
     reduce: ComputePipeline,
     roof: RenderPipeline,
     normal: RenderPipeline,
+    detailed: OnceLock<[RenderPipeline; 3]>,
     shade: RenderPipeline,
     motion: RenderPipeline,
     debug_display: OnceLock<RenderPipeline>,
@@ -133,6 +134,7 @@ struct Light {
 struct Cache {
     revision: Option<Arc<()>>,
     paths: Vec<Buffer>,
+    sections: Vec<Buffer>,
     profile: Option<[f32; 2]>,
     volume: Option<Volume>,
     targets: Option<Targets>,
@@ -296,9 +298,12 @@ fn print_pipeline(
         attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32,4=>Float32x2,5=>Float32x2,6=>Float32x2],
     }];
 
+    let detailed = matches!(name, "sectionShade" | "sectionNormal");
     let cutout = name == "resolveOrbit";
     let vertical = name == "verticalBlur";
     let name = match name {
+        "sectionShade" => "shade",
+        "sectionNormal" => "surfaceNormal",
         "sceneOrbit" => "resolveOrbit",
         "verticalBlur" => "blurReflection",
         _ => name,
@@ -331,6 +336,8 @@ fn print_pipeline(
                 "screen"
             } else if roof {
                 "footprint"
+            } else if detailed {
+                "sectionPath"
             } else {
                 "path"
             }),
@@ -520,6 +527,7 @@ impl Renderer {
             queue,
             roof,
             normal,
+            detailed: OnceLock::new(),
             shade,
             debug_display: OnceLock::new(),
             cutout,
@@ -822,6 +830,7 @@ impl Renderer {
         let Cache {
             revision,
             paths: buffers,
+            sections,
             profile,
             volume,
             targets,
@@ -831,6 +840,7 @@ impl Renderer {
             .is_none_or(|id| !Arc::ptr_eq(id, &m.revision))
         {
             buffers.clear();
+            sections.clear();
             *volume = None;
             *profile = (!m.mixing.stacks.is_empty()).then(|| {
                 crate::mixing::Beads::from_segments(&m.segments)
@@ -850,10 +860,25 @@ impl Renderer {
         let uniforms = &self.uniforms;
 
         let count = m.layers[layer - 1];
-        const CHUNK: usize = 1 << 20;
+        // Even two independent rings per segment fit the 128 MiB storage limit.
+        let detailed = !m.sections.is_empty();
+        let chunk_size = if detailed { 1 << 18 } else { 1 << 20 };
         // Upload complete chunks on demand, even when the layer ends inside one.
-        let chunks = count.div_ceil(CHUNK);
-        for chunk in m.segments.chunks(CHUNK).take(chunks).skip(buffers.len()) {
+        let chunks = count.div_ceil(chunk_size);
+        for chunk in m
+            .segments
+            .chunks(chunk_size)
+            .take(chunks)
+            .skip(buffers.len())
+        {
+            if detailed {
+                let words = m.sections.words(buffers.len() * chunk_size, chunk.len());
+                sections.push(d.create_buffer_init(&util::BufferInitDescriptor {
+                    label: Some("Section offsets and rings"),
+                    contents: bytemuck::cast_slice(&words),
+                    usage: BufferUsages::STORAGE,
+                }));
+            }
             buffers.push(d.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("paths"),
                 contents: bytemuck::cast_slice(chunk),
@@ -864,7 +889,7 @@ impl Renderer {
             .iter()
             .take(chunks)
             .enumerate()
-            .map(|(i, buffer)| (buffer, (count - i * CHUNK).min(CHUNK) as u32))
+            .map(|(i, buffer)| (buffer, (count - i * chunk_size).min(chunk_size) as u32))
             .collect();
         let mut cmd = d.create_command_encoder(&Default::default());
         if volume
@@ -922,14 +947,52 @@ impl Renderer {
         }
         self.queue
             .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
-        let shade = if v.moving { &self.motion } else { &self.shade };
-        let scene = |p: &RenderPipeline| {
+        let (normal, shade) = if detailed {
+            let pipelines = self.detailed.get_or_init(|| {
+                [
+                    print_pipeline(
+                        d,
+                        &self.print,
+                        "sectionNormal",
+                        TextureFormat::Rgba8Unorm,
+                        1,
+                    ),
+                    print_pipeline(
+                        d,
+                        &self.print,
+                        "sectionShade",
+                        TextureFormat::Rgba16Float,
+                        4,
+                    ),
+                    print_pipeline(
+                        d,
+                        &self.print,
+                        "sectionShade",
+                        TextureFormat::Rgba16Float,
+                        1,
+                    ),
+                ]
+            });
+            (&pipelines[0], &pipelines[1 + usize::from(v.moving)])
+        } else {
+            (
+                &self.normal,
+                if v.moving { &self.motion } else { &self.shade },
+            )
+        };
+        let scene = |p: &RenderPipeline, section: Option<&Buffer>| {
             group(
                 d,
                 p.get_bind_group_layout(0),
-                [(0, uniforms.as_entire_binding())],
+                std::iter::once((0, uniforms.as_entire_binding()))
+                    .chain(section.map(|b| (3, b.as_entire_binding()))),
             )
         };
+        let detailed_groups: Vec<_> = sections
+            .iter()
+            .take(chunks)
+            .map(|buffer| [scene(normal, Some(buffer)), scene(shade, Some(buffer))])
+            .collect();
         let floor = v
             .background
             .and_then(|_| self.ground(&mut cmd, &data, v, density, shadow));
@@ -965,7 +1028,14 @@ impl Renderer {
             }
             let roof = pipeline == &self.roof;
             if z.is_some() || roof {
-                for (buf, count) in &paths {
+                for (i, (buf, count)) in paths.iter().enumerate() {
+                    if detailed && !roof && i > 0 {
+                        pass.set_bind_group(
+                            0,
+                            &detailed_groups[i][usize::from(pipeline == shade)],
+                            &[],
+                        );
+                    }
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..if roof { 4 } else { 18 }, 0..*count);
                 }
@@ -1056,8 +1126,12 @@ impl Renderer {
                     accumulation::Accumulation::new(self, targets, data, v.transparent)
                 })
         });
-        let normals = [scene(&self.normal)];
-        let bindings = [scene(shade), lighting, ground];
+        let [prepass, material] = detailed_groups
+            .first()
+            .cloned()
+            .unwrap_or_else(|| [scene(normal, None), scene(shade, None)]);
+        let normals = [prepass];
+        let bindings = [material, lighting, ground];
         let pan = [data[scene::PAN], data[scene::PAN + 1]];
         let start = average.as_ref().map_or(0, |a| a.completed);
         for sample in start..samples {
@@ -1075,7 +1149,7 @@ impl Renderer {
             }
             draw(
                 &mut cmd,
-                &self.normal,
+                normal,
                 &targets.normals,
                 None,
                 Some(&targets.depth),

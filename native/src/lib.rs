@@ -30,6 +30,8 @@ mod wasm;
 pub use finish::{Material, Preset};
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu;
+#[cfg(not(target_arch = "wasm32"))]
+mod sections;
 pub mod slice;
 mod sweep;
 mod tiles;
@@ -70,6 +72,8 @@ pub struct Model {
     // A renderer keeps a clone while its GPU buffers describe this revision.
     #[cfg(not(target_arch = "wasm32"))]
     revision: std::sync::Arc<()>,
+    #[cfg(not(target_arch = "wasm32"))]
+    sections: sections::Sections,
     // path() in print.wgsl and deposit() in density.wgsl share this layout.
     segments: Vec<[f32; 15]>,
     emitted: usize,
