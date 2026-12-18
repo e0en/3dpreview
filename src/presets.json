@@ -1,0 +1,40 @@
+{
+  "pla": { "id": 0, "name": "PLA", "roughness": 45 },
+  "matte": { "id": 1, "name": "Matte", "roughness": 88 },
+  "glossy": { "id": 2, "name": "Glossy", "roughness": 23 },
+  "silk": { "id": 3, "name": "Silk", "roughness": 27, "silk": true },
+  "galaxy": {
+    "id": 4,
+    "name": "Galaxy",
+    "roughness": 40,
+    "glitter": true,
+    "color": "#20201F"
+  },
+  "marble": {
+    "id": 5,
+    "name": "Marble",
+    "roughness": 74,
+    "transmission": 3,
+    "particles": true,
+    "color": "#C5BDB7"
+  },
+  "clear": {
+    "id": 6,
+    "name": "Clear",
+    "roughness": 14,
+    "transmission": 90,
+    "color": "#EFF9FF"
+  },
+  "carbon": {
+    "id": 7,
+    "name": "Carbon Fiber",
+    "roughness": 70,
+    "color": "#363B42"
+  },
+  "mix": {
+    "id": 8,
+    "name": "Color mixing",
+    "roughness": 16,
+    "glitterRoughness": 38
+  }
+}

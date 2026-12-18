@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use serde::Deserialize;
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Deserialize, Default, Clone)]
 #[serde(default, deny_unknown_fields)]
@@ -14,7 +14,7 @@ pub struct Material {
     pub particles: Option<bool>,
 }
 
-#[derive(Deserialize, Default, Clone, Copy, PartialEq)]
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
     #[default]
@@ -53,9 +53,24 @@ struct Inclusion {
     variation: f32,
     opacity: f32,
     softness: f32,
-    roughness: f32,
-    transmission: f32,
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Finish {
+    roughness: f32,
+    glitter_roughness: Option<f32>,
+    #[serde(default)]
+    transmission: f32,
+    #[serde(default)]
+    glitter: bool,
+    #[serde(default)]
+    silk: bool,
+    #[serde(default)]
+    particles: bool,
+}
+static FINISHES: LazyLock<HashMap<Preset, Finish>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../src/presets.json")).expect("embedded material presets")
+});
 static PROFILES: LazyLock<Vec<Profile>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../src/colormix.json")).expect("embedded mixing profiles")
 });
@@ -86,38 +101,32 @@ impl Material {
                 && self.preset == Mix
                 && (rgb(&p.color) == color || p.aliases.iter().any(|s| rgb(s) == color))
         });
-        let rough = self.roughness.unwrap_or(match self.preset {
-            Pla => 0.45,
-            Matte => 0.88,
-            Glossy => 0.23,
-            Silk => 0.27,
-            Galaxy => INCLUSIONS[1].roughness / 100.,
-            Marble => INCLUSIONS[0].roughness / 100.,
-            Clear => 0.14,
-            Carbon => 0.70,
-            Mix if profile.is_some_and(|p| p.glitter) => 0.38,
-            Mix => 0.16,
+        let defaults = &FINISHES[&self.preset];
+        let glitter_profile = profile.is_some_and(|p| p.glitter);
+        let rough = self.roughness.unwrap_or_else(|| {
+            let percent = if glitter_profile {
+                defaults.glitter_roughness.unwrap_or(defaults.roughness)
+            } else {
+                defaults.roughness
+            };
+            percent / 100.
         });
-        let clear = self.transmission.unwrap_or(match self.preset {
-            Clear => 0.90,
-            Marble => INCLUSIONS[0].transmission / 100.,
-            _ => profile.map_or(0., |p| p.clear as f32 / 100.),
-        });
+        let clear = self
+            .transmission
+            .unwrap_or_else(|| profile.map_or(defaults.transmission, |p| p.clear as f32) / 100.);
         ensure!(
             (0.0..=1.).contains(&rough) && (0.0..=1.).contains(&clear),
             "invalid roughness or transmission"
         );
         let tint = profile.map_or(color, |p| rgb(&p.color));
         let [r, g, b] = tint.map(|c| c as f32 / 255.);
-        let glitter = self
-            .glitter
-            .unwrap_or(self.preset == Galaxy || profile.is_some_and(|p| p.glitter));
+        let glitter = self.glitter.unwrap_or(defaults.glitter || glitter_profile);
         let flags = glitter as u8
             + 2 * (self.preset == Carbon) as u8
             + 4 * blend as u8
             + 8 * profile.is_some() as u8;
-        let silk = self.silk.unwrap_or(self.preset == Silk);
-        let particles = self.particles.unwrap_or(self.preset == Marble);
+        let silk = self.silk.unwrap_or(defaults.silk);
+        let particles = self.particles.unwrap_or(defaults.particles);
         let material = [
             r,
             g,
@@ -152,4 +161,41 @@ pub(crate) fn calibrated(color: [u8; 3]) -> bool {
     PROFILES
         .iter()
         .any(|p| rgb(&p.color) == color || p.aliases.iter().any(|s| rgb(s) == color))
+}
+
+#[test]
+fn presets_pack_percentages_and_preserve_explicit_overrides() -> Result<()> {
+    let presets: serde_json::Value = serde_json::from_str(include_str!("../../src/presets.json"))?;
+    for (key, p) in presets.as_object().unwrap() {
+        let material: Material = serde_json::from_value(serde_json::json!({"preset": key}))?;
+        let (finish, _) = material.uniforms([1, 2, 3], false)?;
+        assert_eq!(finish[3], p["roughness"].as_f64().unwrap() as f32 / 100.);
+        assert_eq!(
+            finish[4],
+            p["transmission"].as_f64().unwrap_or(0.) as f32 / 100.
+        );
+        assert_eq!(finish[5] > 0., key == "silk");
+        assert_eq!(finish[6] > 0., key == "marble");
+        assert_eq!(
+            finish[7] as u8,
+            match key.as_str() {
+                "galaxy" => 1,
+                "carbon" => 2,
+                _ => 0,
+            }
+        );
+    }
+    let gold = rgb("#DDCAA9");
+    let mut mix = Material {
+        preset: Preset::Mix,
+        ..Default::default()
+    };
+    let (finish, _) = mix.uniforms(gold, true)?;
+    assert_eq!(finish[3], 0.38);
+    mix.roughness = Some(0.5);
+    mix.transmission = Some(0.);
+    mix.glitter = Some(false);
+    let (finish, _) = mix.uniforms(gold, true)?;
+    assert_eq!(&finish[3..], &[0.5, 0., 0., 0., 12.]);
+    Ok(())
 }

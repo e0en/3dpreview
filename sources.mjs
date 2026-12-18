@@ -119,6 +119,7 @@ execFileSync("tar", [
   "assets/oak-veneer.jpg",
   "assets/OCCT_LGPL_EXCEPTION.txt",
   "src/materials.json",
+  "src/presets.json",
   "src/colormix.json",
   "native/Cargo.toml",
   "native/build.rs",

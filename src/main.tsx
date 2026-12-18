@@ -71,7 +71,8 @@ import {
 import { demos, type Demo } from "./demo";
 import {
   names,
-  presetColors,
+  presets,
+  presetButtons,
   colorMix,
   colorMixPreset,
   importedMaterial,
@@ -110,9 +111,9 @@ const linkedDemo = demos.find(
 );
 
 function demoDefault(id: Demo["id"], tool: number) {
-  if (id === "gridfinity") return material(0, swatches[8]);
-  if (id === "benchy") return material(2, swatches[0]);
-  if (id === "twist-vase") return material(6, "#35B878");
+  if (id === "gridfinity") return material(presets.pla.id, swatches[8]);
+  if (id === "benchy") return material(presets.glossy.id, swatches[0]);
+  if (id === "twist-vase") return material(presets.clear.id, "#35B878");
   return benchyMaterials[tool];
 }
 
@@ -2118,11 +2119,8 @@ function App() {
                   </button>
                 </div>
                 <div className="presets">
-                  {[0, 1, 2, 3, 5, 6, 7, 4].map((i) => {
-                    const value = material(
-                      i,
-                      presetColors[names[i]] ?? current.color,
-                    );
+                  {presetButtons.map(({ id: i, color }) => {
+                    const value = material(i, color ?? current.color);
                     return (
                       <button
                         key={i}

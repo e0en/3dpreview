@@ -26,6 +26,7 @@ import shader from "./print.wgsl?raw";
 import {
   backgrounds,
   colorMixPreset,
+  presets,
   mixingProfile,
   lightGain,
   useDarkWatermark,
@@ -1143,7 +1144,7 @@ export async function renderer(
           +m.silk,
           +m.particles,
           +m.glitter +
-            (m.preset === 7 ? 2 : 0) +
+            (m.preset === presets.carbon.id ? 2 : 0) +
             (v.blend ? 4 : 0) +
             (profile ? 8 : 0),
         ],

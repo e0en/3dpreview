@@ -1,24 +1,21 @@
 import mixProfiles from "./colormix.json" with { type: "json" };
 import type { Model } from "./path.ts";
-import profiles from "./materials.json" with { type: "json" };
-export const names = [
-  "PLA",
-  "Matte",
-  "Glossy",
-  "Silk",
-  "Galaxy",
-  "Marble",
-  "Clear",
-  "Carbon Fiber",
-  "Color mixing",
+import presets from "./presets.json" with { type: "json" };
+export { presets };
+// Button order is independent of the IDs in saved scenes and custom presets.
+export const presetButtons: { id: number; color?: string }[] = [
+  presets.pla,
+  presets.matte,
+  presets.glossy,
+  presets.silk,
+  presets.marble,
+  presets.clear,
+  presets.carbon,
+  presets.galaxy,
 ];
-export const colorMixPreset = names.indexOf("Color mixing");
-export const presetColors: Record<string, string | undefined> = {
-  Marble: "#C5BDB7",
-  Clear: "#EFF9FF",
-  "Carbon Fiber": "#363B42",
-  Galaxy: "#20201F",
-};
+const finishes = Object.values(presets).sort((a, b) => a.id - b.id);
+export const names = finishes.map((p) => p.name);
+export const colorMixPreset = presets.mix.id;
 export const swatches = [
   "#EF663D",
   "#F6B83D",
@@ -31,25 +28,16 @@ export const swatches = [
   "#91959A",
   "#363B42",
 ];
-export function material(preset = 0, color = swatches[0]) {
+export function material(preset = presets.pla.id, color = swatches[0]) {
+  const p = finishes[preset];
   return {
     preset,
     color,
-    rough: [
-      45,
-      88,
-      23,
-      27,
-      profiles[1].roughness,
-      profiles[0].roughness,
-      14,
-      70,
-      16,
-    ][preset],
-    clear: preset === 6 ? 90 : preset === 5 ? profiles[0].transmission : 0,
-    silk: preset === 3,
-    particles: preset === 5,
-    glitter: preset === 4,
+    rough: p.roughness,
+    clear: "transmission" in p ? p.transmission : 0,
+    silk: "silk" in p && p.silk,
+    particles: "particles" in p && p.particles,
+    glitter: "glitter" in p && p.glitter,
   };
 }
 export type Material = ReturnType<typeof material>;
@@ -74,7 +62,7 @@ export const colorMix = mixProfiles.map(
       ...material(colorMixPreset, color),
       clear,
       glitter,
-      rough: glitter ? 38 : 16,
+      rough: glitter ? presets.mix.glitterRoughness : presets.mix.roughness,
     },
   }),
 );
@@ -151,13 +139,16 @@ export function importedMaterial(
     );
     return match
       ? { ...match.settings }
-      : material(0, model.colors[tool] || swatches[slot % swatches.length]);
+      : material(
+          presets.pla.id,
+          model.colors[tool] || swatches[slot % swatches.length],
+        );
   }
   const code = model.colorMix?.[tool];
   const preset = colorMix.find((p) => p.code === code)?.settings;
   const color =
     model.colors[tool] || preset?.color || swatches[slot % swatches.length];
-  return preset ? { ...preset, color } : material(0, color);
+  return preset ? { ...preset, color } : material(presets.pla.id, color);
 }
 
 // BGCode may use display primaries as tool identifiers. Keep the original
@@ -183,14 +174,14 @@ export function mixingProfile(
 
 // Prusa INDX 8T tool numbers differ from the order of first extrusion.
 export const benchyMaterials = [
-  material(4, presetColors.Galaxy), // hull
-  { ...material(0, "#C4C6CE"), glitter: true }, // deck
-  material(0, "#FAF9F6"), // cargo box
-  material(0, "#FF8B16"), // chimney and window frames
-  material(0, "#FFEB08"), // gunwale and door trim
-  material(0, "#F31A2B"), // roof
-  material(0, "#0086DB"), // portholes
-  material(0, "#68D638"), // cabin
+  material(presets.galaxy.id, presets.galaxy.color), // hull
+  { ...material(presets.pla.id, "#C4C6CE"), glitter: true }, // deck
+  material(presets.pla.id, "#FAF9F6"), // cargo box
+  material(presets.pla.id, "#FF8B16"), // chimney and window frames
+  material(presets.pla.id, "#FFEB08"), // gunwale and door trim
+  material(presets.pla.id, "#F31A2B"), // roof
+  material(presets.pla.id, "#0086DB"), // portholes
+  material(presets.pla.id, "#68D638"), // cabin
 ];
 
 // A single draw can contain strands from every slot. Only omit effects absent from all slots.
@@ -201,7 +192,7 @@ export function shaderFeatures(materials: readonly Material[], blend: boolean) {
     useParticles: +materials.some((m) => m.particles),
     useGlitter: +materials.some((m) => m.glitter),
     useColorMix: +blend,
-    useCarbon: +materials.some((m) => m.preset === 7),
+    useCarbon: +materials.some((m) => m.preset === presets.carbon.id),
   };
 }
 

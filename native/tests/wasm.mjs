@@ -5,7 +5,50 @@ import { openBgcode } from "@chestnutlabs/gcode-bgcode";
 import { binary, parse } from "./bridge.mjs";
 import { instantiate } from "../../src/bridge.ts";
 import { createHash } from "node:crypto";
-import { colorMix, rgb } from "../../src/material.ts";
+import {
+  colorMix,
+  rgb,
+  material,
+  names,
+  presets,
+  restoreMaterial,
+} from "../../src/material.ts";
+
+test("saved preset IDs retain their finishes independently of button order", () => {
+  const keys = [
+    "pla",
+    "matte",
+    "glossy",
+    "silk",
+    "galaxy",
+    "marble",
+    "clear",
+    "carbon",
+    "mix",
+  ];
+  assert.equal(names.length, keys.length);
+  keys.forEach((key, id) => {
+    const p = presets[key];
+    assert.equal(p.id, id);
+    assert.equal(names[id], p.name);
+    const value = material(id);
+    assert.deepEqual(restoreMaterial(JSON.stringify(value)), value);
+    assert.deepEqual(value, {
+      preset: id,
+      color: value.color,
+      rough: p.roughness,
+      clear: p.transmission ?? 0,
+      silk: p.silk ?? false,
+      particles: p.particles ?? false,
+      glitter: p.glitter ?? false,
+    });
+  });
+  for (const { settings } of colorMix)
+    assert.equal(
+      settings.rough,
+      settings.glitter ? presets.mix.glitterRoughness : presets.mix.roughness,
+    );
+});
 
 const core = instantiate(binary);
 test("streamed BGCode and independently decoded G-code match the original Benchy segments", async () => {

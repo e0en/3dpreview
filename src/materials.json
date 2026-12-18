@@ -1,7 +1,5 @@
 [
   {
-    "roughness": 74,
-    "transmission": 3,
     "color": "#000000",
     "diameter": 0.32,
     "density": 4,
@@ -10,8 +8,6 @@
     "softness": 0.07
   },
   {
-    "roughness": 40,
-    "transmission": 0,
     "color": "#D4D7DA",
     "diameter": 0.056,
     "density": 2.85,
