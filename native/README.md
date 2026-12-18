@@ -44,7 +44,7 @@ Check the floor reflection and the hull across the center of the image. The comm
 - `background` accepts `studio`, `ivory`, `sage`, `slate`, `charcoal`, `mat`, `glass`, `stone`, `oak` or `{"custom":[100,115,245]}`. Set `"transparent":true` to keep the selected floor's effect on the model and omit the floor from the image. Omitting the background retains the original transparent render.
 - `temperature` ranges from 2500 to 10500 K and `intensity` from 0 to 200 percent.
 - `samples` ranges from 1 to 256 and defaults to 1. Each still sample uses 4× MSAA. Native and browser exports use the same centered Halton sequence and average linear HDR before display conversion. Motion uses one sample without accumulation.
-- `tile_size` defaults to 2048 pixels per side before border padding. It accepts 256 through the device texture limit. Smaller tiles reduce GPU memory use and repeat geometry processing. The complete RGBA output must fit in host memory. Each axis is limited to 32768 pixels and the total to 268435456 pixels.
+- `tile_size` defaults to 4096 pixels per side before border padding. Use 2048 to match the browser’s 4K tile layout. It accepts 256 through the device texture limit. Smaller tiles reduce GPU memory use and repeat geometry processing. The complete RGBA output must fit in host memory. Each axis is limited to 32768 pixels and the total to 268435456 pixels.
 
 ## Preview slicing
 

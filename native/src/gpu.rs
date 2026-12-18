@@ -63,7 +63,7 @@ impl Default for View {
             pan: [0.; 2],
             moving: false,
             samples: 1,
-            tile_size: 2048,
+            tile_size: 4096,
             temporal: false,
             light: 0,
             temperature: 6500,
