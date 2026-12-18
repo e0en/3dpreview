@@ -1,4 +1,4 @@
-"""Launch the Linux Flatpak with a session-local FDM Preview page."""
+"""Launch the Linux Flatpak with a session-local 3DPreview page."""
 
 import argparse
 import json
@@ -15,7 +15,7 @@ PROFILE = Path.home() / ".var/app" / APP / "config/OrcaSlicer"
 ROOT = HERE.parent.parent
 RELEASE = ROOT / "build/fdm-preview-linux-x86_64.pyz"
 BINARY = ROOT / "native/target/release/fdm-orca"
-PAGE = "FDM Preview"
+PAGE = "3DPreview"
 PACKAGE = "fdm-preview"
 MODULE = "orca_fdm_preview_plugin_any.py"
 STATE = ".install_state.json"
@@ -74,7 +74,7 @@ def main():
     profile = args.datadir.resolve()
     packages = profile / "orca_plugins"
     if (packages / PACKAGE / MODULE).exists():
-        parser.error("FDM Preview is installed. Start OrcaSlicer normally.")
+        parser.error("3DPreview is installed. Start OrcaSlicer normally.")
     packages.mkdir(parents=True, exist_ok=True)
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "fdm-orca"
     cache.mkdir(parents=True, exist_ok=True)

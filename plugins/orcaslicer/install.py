@@ -1,4 +1,4 @@
-"""Install FDM Preview in the OrcaSlicer Flatpak profile, or remove it."""
+"""Install 3DPreview in the OrcaSlicer Flatpak profile, or remove it."""
 
 import argparse
 import mmap
@@ -145,7 +145,7 @@ def main():
     try:
         if args.uninstall:
             uninstall(profile)
-            print(f"Removed FDM Preview from {profile}")
+            print(f"Removed 3DPreview from {profile}")
             return
         if not isinstance(__loader__, zipimporter):
             if not RELEASE.is_file():
@@ -166,7 +166,7 @@ def main():
                 return
             check_flatpak(binary)
             install(profile, binary, output)
-            print(f"Installed FDM Preview in {profile}. Start OrcaSlicer normally.")
+            print(f"Installed 3DPreview in {profile}. Start OrcaSlicer normally.")
     except KeyboardInterrupt:
         return
     except (ValueError, OSError, subprocess.SubprocessError) as error:

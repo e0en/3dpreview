@@ -38,6 +38,7 @@ class Installation(unittest.TestCase):
         state = json.loads((self.folder / STATE).read_text())
         self.assertEqual(state["permissions"], {"process": [repr(command)]})
         self.assertTrue(state["enabled"])
+        self.assertEqual(state["capabilities"], [{"3DPreview": True}])
         code = (self.folder / MODULE).read_text()
         self.assertIn(f"COMMAND = {command!r}", code)
         self.assertIn('data-exported="no"', code)

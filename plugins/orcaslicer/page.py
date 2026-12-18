@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.12"
 # [tool.orcaslicer.plugin]
-# name = "FDM Preview for OrcaSlicer"
+# name = "3DPreview"
 # description = "Render the latest sliced plate locally"
 # author = "FDM Preview"
 # version = "0.4.0"
@@ -56,13 +56,13 @@ def start():
 
 class Preview(orca.pages.PagesPluginCapabilityBase):
     def get_name(self):
-        return "FDM Preview"
+        return "3DPreview"
 
     def get_ui(self):
         try:
             return HTML.replace("__ENDPOINT__", start())
         except (OSError, RuntimeError, subprocess.SubprocessError):
-            return "<p>FDM Preview could not start. Check the plugin permissions or reinstall it.</p>"
+            return "<p>3DPreview could not start. Check the plugin permissions or reinstall it.</p>"
 
 
 @orca.plugin

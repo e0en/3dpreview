@@ -83,7 +83,7 @@ export function nativePreview(
       };
       socket.onclose = () => {
         done();
-        notify("Renderer disconnected. Reopen FDM Preview.");
+        notify("Renderer disconnected. Reopen 3DPreview.");
       };
       socket.onmessage = ({ data }) => {
         done();
@@ -117,7 +117,7 @@ export function nativePreview(
     });
   }
   socket.onopen = sync;
-  socket.onerror = () => notify("Renderer disconnected. Reopen FDM Preview.");
+  socket.onerror = () => notify("Renderer disconnected. Reopen 3DPreview.");
   const poll = window.setInterval(sync, 1500);
   function draw(view: View, motion: boolean, transparent: boolean) {
     stopRefinement();

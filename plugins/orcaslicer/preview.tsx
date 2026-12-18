@@ -159,7 +159,7 @@ function Preview() {
     <main className={wide ? "wide" : ""}>
       <header>
         <img src={icon} alt="" />
-        <h1>3D Print Preview</h1>
+        <h1>3DPreview</h1>
         <LanguagePicker />
         <ThemePicker />
         <button

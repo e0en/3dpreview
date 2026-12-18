@@ -1,4 +1,4 @@
-# FDM Preview for OrcaSlicer
+# 3DPreview for OrcaSlicer
 
 Open a native Rust and wgpu rendering of the last sliced plate inside OrcaSlicer. The page reads extrusion paths and filament colors from Orca's temporary G-code. Preview settings only affect the image. The plugin never sends commands to a printer.
 
@@ -10,7 +10,7 @@ Use the single file `fdm-preview-linux-x86_64.pyz` on Linux x86-64 with Python 3
 python3 fdm-preview-linux-x86_64.pyz
 ```
 
-Launch the usual OrcaSlicer icon. **FDM Preview** starts one renderer inside the Flatpak on first use. The installed copy works independently of the archive and source checkout. The installer grants the plugin permission for the specific renderer command, including its input directory and PNG destination. Closing OrcaSlicer releases the control pipe and stops the renderer.
+Launch the usual OrcaSlicer icon. **3DPreview** starts one renderer inside the Flatpak on first use. The installed copy works independently of the archive and source checkout. The installer grants the plugin permission for the specific renderer command, including its input directory and PNG destination. Closing OrcaSlicer releases the control pipe and stops the renderer.
 
 The installer checks for the Python Pages class name in the standard Orca executable when present and runs the bundled binary inside the Flatpak before replacing the plugin. These checks do not guarantee that every host API or slice format is compatible. The renderer needs glibc 2.28 or newer in its execution environment and a wgpu-compatible graphics driver.
 
@@ -33,7 +33,7 @@ The host renderer follows the selected file and opens a local page in the defaul
 ## Preview a plate
 
 1. In **Prepare**, choose a printer and filament, load the model and click **Slice plate**.
-2. Open **FDM Preview** in the top bar. Widen the window if the tab is missing. Bambu profiles can have an extra Calibration tab.
+2. Open **3DPreview** in the top bar. Widen the window if the tab is missing. Bambu profiles can have an extra Calibration tab.
 3. Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Move **Layer** to inspect infill. Use **Play turntable** for continuous rotation or **Fit view** to reset the camera.
 4. In **Filament**, select the G-code tool and adjust its color and finish. The initial finish is PLA. In **Scene**, adjust the lighting, choose a background or surface, and toggle supports, the wipe tower and the skirt or brim individually.
 5. Pause rotation and wait for the counter to reach 64 / 64. **Save PNG** saves the current scene under `~/Pictures/FDM Preview` by default. For a cutout, select **Transparent background** beside the save button before saving. Label shared images as renders.
