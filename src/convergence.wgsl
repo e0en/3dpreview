@@ -17,8 +17,8 @@ fn compare(@builtin(workgroup_id) tile: vec3u,
       if (all(p < textureDimensions(current))) {
         let d = abs(textureLoad(current, p, 0).rgb - textureLoad(earlier, p, 0).rgb);
         let delta = max(d.r, max(d.g, d.b)) * 255.;
-        moderate += select(0u, 1u, delta > 3.5);
-        high += select(0u, 1u, delta > 7.5);
+        moderate += select(0u, 1u, delta > 4.5);
+        high += select(0u, 1u, delta > 8.5);
       }
     }
   }
@@ -26,7 +26,7 @@ fn compare(@builtin(workgroup_id) tile: vec3u,
   atomicAdd(&strong, high);
   workgroupBarrier();
   if (all(thread.xy == vec2u(0)) &&
-      (atomicLoad(&changed) >= 192u || atomicLoad(&strong) >= 40u)) {
+      (atomicLoad(&changed) >= 224u || atomicLoad(&strong) >= 52u)) {
     atomicStore(&refine, 1u);
   }
 }

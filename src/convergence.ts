@@ -1,4 +1,4 @@
-// Save the displayed image at 8 and 16 samples. Only a single flag comes
+// Save the displayed image at 4, 8 and 16 samples. Only a single flag comes
 // back to the CPU when comparing the next doubling against that image.
 export function checkpoints(
   device: GPUDevice,

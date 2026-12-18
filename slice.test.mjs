@@ -26,7 +26,11 @@ import {
   neutralLight,
   useDarkWatermark,
 } from "./src/material.ts";
-import { autoPngSamples, wallPrepassHeight } from "./src/quality.ts";
+import {
+  autoPngSamples,
+  refinementDelay,
+  wallPrepassHeight,
+} from "./src/quality.ts";
 import { memoryWarning } from "./src/memory.ts";
 import { checkFileSize, rotationBounds, stride } from "./src/path.ts";
 import { preview } from "vite";
@@ -463,6 +467,13 @@ test("timelapse builds to the selected layer independently of rotation", () => {
       }
     }
   }
+});
+
+test("only fast views that need more than 16 samples pause for input", () => {
+  assert.equal(refinementDelay(8, 100), 0);
+  assert.equal(refinementDelay(16, 100), 250);
+  assert.equal(refinementDelay(16, 400), 0);
+  assert.equal(refinementDelay(32, 100), 0);
 });
 
 test("automatic PNG quality scales with the first two samples and stays within 4–64", () => {
@@ -2642,9 +2653,11 @@ test("still refinement detects local changes and compares successive averages", 
       const result = [
         await patch(1, 255),
         await patch(256, 3),
-        await patch(192, 4),
-        await patch(40, 8, true),
-        await patch(40, 9),
+        await patch(223, 5),
+        await patch(224, 5),
+        await patch(51, 9),
+        await patch(52, 9, true),
+        await patch(52, 10),
       ];
       check.destroy();
       device.destroy();
@@ -2652,7 +2665,7 @@ test("still refinement detects local changes and compares successive averages", 
     },
     readFileSync("src/convergence.wgsl", "utf8"),
   );
-  assert.deepEqual(decisions, [false, false, true, true, false]);
+  assert.deepEqual(decisions, [false, false, false, true, false, true, false]);
 });
 
 test("ColorMix respects layer thickness, wall resolution and opaque filaments", async (t) => {
