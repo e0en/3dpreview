@@ -6,31 +6,71 @@ use glam::Vec3;
 use std::io::Read;
 
 type Ring = [[f32; 6]; 8];
+// Low two bits of an endpoint reference select the payload. The rest is
+// its offset in groups of eight f32 values. Zero is reserved for later push_path additions on GPU.
+const ANALYTIC: u32 = 0;
+const NORMALS: u32 = 1;
+const MIRRORED: u32 = 2;
+const FULL: u32 = 3;
+const LENGTH: [usize; 4] = [0, 24, 40, 48];
+
 #[derive(Default)]
 pub(crate) struct Sections {
-    rings: Vec<Ring>,
-    starts: Vec<u32>,
+    data: Vec<f32>,
+    endpoints: Vec<[u32; 2]>,
 }
 
 impl Sections {
     pub(crate) fn is_empty(&self) -> bool {
-        self.starts.is_empty()
+        self.endpoints.is_empty()
     }
-    // One range per path upload. Zero offsets select ordinary analytic segments
-    // appended with push_path. Offsets are measured in f32 words.
-    pub(crate) fn words(&self, first: usize, count: usize) -> Vec<u32> {
-        let mut data = vec![0; count];
-        if first < self.starts.len() {
-            let starts = &self.starts[first..(first + count).min(self.starts.len())];
-            let base = starts[0];
-            for (offset, &ring) in data.iter_mut().zip(starts) {
-                *offset = count as u32 + (ring - base) * 48;
+
+    fn push(&mut self, ring: &Ring, profile: &Profile) -> Result<u32> {
+        let kind = profile.kind(ring);
+        ensure!(
+            self.data.len() / 8 <= (u32::MAX >> 2) as usize,
+            "section data exceeds 32 GiB"
+        );
+        let reference = ((self.data.len() / 8) as u32) << 2 | kind;
+        if kind != ANALYTIC {
+            for vertex in ring {
+                self.data.extend_from_slice(&vertex[3..]);
             }
-            data.extend_from_slice(bytemuck::cast_slice(
-                &self.rings[base as usize..*starts.last().unwrap() as usize + 2],
-            ));
+            if kind == MIRRORED {
+                // Corners 5..7 mirror 3..1 in XY. The segment already has
+                // the top centre for both 2 and 6. Each Z remains independent.
+                for i in [0, 1, 3, 4] {
+                    self.data.extend_from_slice(&ring[i][..2]);
+                }
+                self.data.extend(ring.iter().map(|v| v[2]));
+            } else if kind == FULL {
+                for vertex in ring {
+                    self.data.extend_from_slice(&vertex[..3]);
+                }
+            }
         }
-        data
+        Ok(reference)
+    }
+
+    // Rebase endpoint references for one upload. Each shared ring is stored
+    // once, including when a segment needs only one detailed endpoint.
+    pub(crate) fn upload(&self, first: usize, count: usize) -> (Vec<u32>, &[f32]) {
+        let header = 2 * count;
+        if first >= self.endpoints.len() {
+            return (vec![0; header], &[]);
+        }
+        let refs = &self.endpoints[first..(first + count).min(self.endpoints.len())];
+        let base = refs[0][0] >> 2;
+        let last = refs[refs.len() - 1][1];
+        let end = (last >> 2) as usize * 8 + LENGTH[(last & 3) as usize];
+        let mut data = Vec::with_capacity(header);
+        data.extend(
+            refs.as_flattened()
+                .iter()
+                .map(|&r| (((r >> 2) - base) * 8 + header as u32) << 2 | (r & 3)),
+        );
+        data.resize(header, 0);
+        (data, &self.data[base as usize * 8..end])
     }
 }
 
@@ -42,6 +82,29 @@ struct Profile {
 }
 
 impl Profile {
+    fn kind(&self, ring: &Ring) -> u32 {
+        if (1..4).any(|i| ring[i][..2] != ring[8 - i][..2]) {
+            return FULL;
+        }
+        // Allow rounding from the desktop's f32 metre-to-mm conversion.
+        let side = (Vec3::from_slice(&ring[0]) - Vec3::from_slice(&ring[4])).truncate();
+        let mut analytic = true;
+        for (i, vertex) in ring.iter().enumerate() {
+            let c = fdm_core::sweep::CIRCLE[i].as_vec2();
+            let p = self.top + (side * c.x).extend(self.height * (c.y - 1.)) * 0.5;
+            if !p.abs_diff_eq(Vec3::from_slice(vertex), 0.00001) {
+                return MIRRORED;
+            }
+            if analytic {
+                let r = c.perp() * 0.41421356;
+                let dims = glam::Vec2::new(self.height, self.width);
+                let n = (((c + r) * dims).normalize() + ((c - r) * dims).normalize()).normalize();
+                let expected = (side * (n.x / self.width)).extend(n.y);
+                analytic = expected.abs_diff_eq(Vec3::from_slice(&vertex[3..]), 0.0001);
+            }
+        }
+        if analytic { ANALYTIC } else { NORMALS }
+    }
     fn new(ring: &Ring) -> Self {
         let p = |i: usize| Vec3::from_slice(&ring[i]);
         let side = (p(0) - p(4)).truncate();
@@ -66,7 +129,7 @@ impl Model {
             high: glam::DVec3::splat(f64::NEG_INFINITY),
             ..Default::default()
         };
-        let mut previous: Option<Profile> = None;
+        let mut previous: Option<(Profile, u32)> = None;
         let mut along = 0.;
         let mut run_start = 0;
         loop {
@@ -104,6 +167,7 @@ impl Model {
                 m.high = m.high.max(p);
             }
             let b = Profile::new(&ring);
+            let next = m.sections.push(&ring, &b)?;
             let slot = match m.tools.iter().position(|&t| t == tool) {
                 Some(slot) => slot,
                 None => {
@@ -123,7 +187,7 @@ impl Model {
                 run_start = m.segments.len();
                 m.run += 1;
                 along = 0.;
-            } else if let Some(a) = previous {
+            } else if let Some((a, prior)) = previous {
                 let [x, y, z] = a.top.to_array();
                 let [u, v, w] = b.top.to_array();
                 let packed = slot as u32 + u32::from(flags & 14) * 16;
@@ -150,11 +214,10 @@ impl Model {
                     b.height,
                 ]);
                 along += a.top.distance(b.top);
-                m.sections.starts.push((m.sections.rings.len() - 1) as u32);
+                m.sections.endpoints.push([prior, next]);
                 *m.layers.last_mut().unwrap() = m.segments.len();
             }
-            m.sections.rings.push(ring);
-            previous = Some(b);
+            previous = Some((b, next));
         }
         ensure!(
             m.segments.len() > run_start,
@@ -175,7 +238,8 @@ mod tests {
         for (x, flags) in [(0., 49), (5., 1), (10., 1), (0., 49), (10., 1)] {
             out.extend([0, flags, 0, 0]);
             for corner in 0..8 {
-                let (s, c) = (corner as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                let [c, s] = fdm_core::sweep::CIRCLE[corner].as_vec2().to_array();
+                let c = if corner % 4 == 2 { 0. } else { c };
                 for value in [x, c * 0.25, 0.1 * (1. + s), 0., c, s] {
                     out.extend(value.to_le_bytes());
                 }
@@ -185,12 +249,36 @@ mod tests {
         out
     }
     #[test]
+    fn regular_rings_and_arbitrary_distortion_use_independent_payloads() -> Result<()> {
+        let mut ring: Ring = std::array::from_fn(|i| {
+            let [c, s] = fdm_core::sweep::CIRCLE[i].as_vec2().to_array();
+            let c = if i % 4 == 2 { 0. } else { c };
+            [0., c * 0.1, 0.1 * (1. + s), 0., c, s]
+        });
+        let mut sections = Sections::default();
+        let a = sections.push(&ring, &Profile::new(&ring))?;
+        assert_eq!(a, ANALYTIC);
+        assert!(sections.data.is_empty());
+        ring[7][0] += 0.02;
+        let b = sections.push(&ring, &Profile::new(&ring))?;
+        sections.endpoints.push([a, b]);
+        let (words, payload) = sections.upload(0, 1);
+        assert_eq!(&words[..2], &[8, 11]);
+        assert_eq!(payload.len(), 48);
+        assert_eq!(payload[24 + 21], 0.02);
+        Ok(())
+    }
+
+    #[test]
     fn records_preserve_layers_and_reject_truncation() -> Result<()> {
         let bytes = sample();
         let model = Model::from_sections(bytes.as_slice())?;
         assert_eq!(model.layers(), [2, 3]);
-        assert_eq!(model.sections.starts, [0, 1, 3]);
-        assert_eq!(&model.sections.words(1, 3)[..3], &[3, 99, 0]);
+        assert_eq!(model.sections.data.len(), 5 * 24);
+        assert_eq!(
+            &model.sections.upload(1, 3).0[..6],
+            &[25, 121, 217, 313, 0, 0]
+        );
         assert_eq!(model.colors()[0].as_deref(), Some("#112233"));
         for len in [0, 8, 70, bytes.len() - 4, bytes.len() - 1] {
             assert!(Model::from_sections(&bytes[..len]).is_err());
@@ -213,9 +301,14 @@ mod tests {
         let before = gpu.render(&m, &view)?;
         assert!(before.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
         let path = m.segments.clone();
-        m.sections.rings[1][1][2] += 0.7;
-        m.sections.rings[1][3][2] += 0.7;
-        std::sync::Arc::make_mut(&mut m.revision);
+        let mut bytes = bytes;
+        let ring = bytes.len() - 4 - 4 * 196;
+        for i in [1, 3] {
+            let z = ring + 4 + 24 * i + 8;
+            bytes[z..z + 4].copy_from_slice(&0.87f32.to_le_bytes());
+        }
+        m = Model::from_sections(bytes.as_slice())?;
+        assert_eq!(m.sections.data.len(), 4 * 24 + 40);
         let changed = gpu.render(&m, &view)?;
         assert_eq!(path, m.segments);
         assert_ne!(before, changed);

@@ -872,12 +872,22 @@ impl Renderer {
             .skip(buffers.len())
         {
             if detailed {
-                let words = m.sections.words(buffers.len() * chunk_size, chunk.len());
-                sections.push(d.create_buffer_init(&util::BufferInitDescriptor {
+                let (offsets, rings) = m.sections.upload(buffers.len() * chunk_size, chunk.len());
+                // Fill the mapped allocation directly to avoid one full chunk of staging RAM.
+                let buffer = d.create_buffer(&BufferDescriptor {
                     label: Some("Section offsets and rings"),
-                    contents: bytemuck::cast_slice(&words),
+                    size: ((offsets.len() + rings.len()) * 4) as u64,
                     usage: BufferUsages::STORAGE,
-                }));
+                    mapped_at_creation: true,
+                });
+                {
+                    let mut bytes = buffer.slice(..).get_mapped_range_mut();
+                    let (head, body) = bytes.split_at_mut(offsets.len() * 4);
+                    head.copy_from_slice(bytemuck::cast_slice(&offsets));
+                    body.copy_from_slice(bytemuck::cast_slice(rings));
+                }
+                buffer.unmap();
+                sections.push(buffer);
             }
             buffers.push(d.create_buffer_init(&util::BufferInitDescriptor {
                 label: Some("paths"),

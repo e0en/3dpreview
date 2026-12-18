@@ -47,28 +47,49 @@ fn project(p:vec3f)->vec4f {
 }
 @vertex fn path(@builtin(vertex_index) index:u32,@location(0) a:vec3f,@location(1) b:vec3f,
     @location(2) startDim:vec2f,@location(3) packed:f32,@location(4) direction:vec2f,@location(5) strand:vec2f,@location(6) endDim:vec2f)->Varying {
-  return pathVertex(index,a,b,startDim,packed,direction,strand,endDim);
+  return pathVertex(index,a,b,startDim,packed,direction,strand,endDim,false);
 }
 
-// The section pipeline alone binds this side table. Each instance points to
-// two consecutive rings of eight (position, normal) pairs in bed coordinates.
+// The section pipeline alone binds this side table. Each endpoint uses
+// the compact profile or a payload described in native/src/sections.rs.
 @group(0) @binding(3) var<storage,read> sections:array<u32>;
 @vertex fn sectionPath(@builtin(instance_index) instance:u32,@builtin(vertex_index) index:u32,@location(0) a:vec3f,@location(1) b:vec3f,
     @location(2) startDim:vec2f,@location(3) packed:f32,@location(4) direction:vec2f,@location(5) strand:vec2f,@location(6) endDim:vec2f)->Varying {
-  var o=pathVertex(index,a,b,startDim,packed,direction,strand,endDim);
-  let base=sections[instance];
-  if(base!=0u && ((u32(packed)>>5u) & u32(s.pan.z))==0u){
-    let j=base+6u*(8u*(index%2u)+(index/2u)%8u);
-    o.world=bitcast<vec3f>(vec3u(sections[j],sections[j+1u],sections[j+2u]));
+  let end=index%2u;
+  let refWord=sections[2u*instance+end];
+  var o=pathVertex(index,a,b,startDim,packed,direction,strand,endDim,refWord!=0u && (refWord&3u)==0u);
+  if(refWord!=0u && ((u32(packed)>>5u) & u32(s.pan.z))==0u){
+    let base=refWord>>2u;
+    let kind=refWord&3u;
+    let corner=(index/2u)%8u;
+    let top=select(a,b,end==1u);
+    if(kind==3u){
+      let j=base+24u+3u*corner;
+      o.world=bitcast<vec3f>(vec3u(sections[j],sections[j+1u],sections[j+2u]));
+    } else if(kind==2u){
+      let i=min(corner,8u-corner);
+      var xy=top.xy;
+      if(i!=2u){
+        let j=base+24u+2u*select(i,i-1u,i>2u);
+        xy=bitcast<vec2f>(vec2u(sections[j],sections[j+1u]));
+      }
+      o.world=vec3f(xy,bitcast<f32>(sections[base+32u+corner]));
+    } else {
+      // Desktop rings use the exact half-height, without web overlap.
+      o.world.z=top.z+o.dim.y*(sin(f32(corner)*(.25*PI))-1.)*.5;
+    }
     o.clip=project(o.world);
-    let n=bitcast<vec3f>(vec3u(sections[j+3u],sections[j+4u],sections[j+5u]));
-    if(dot(n,n)>0.){o.normal=normalize(n);}
+    if(kind!=0u){
+      let j=base+3u*corner;
+      let n=bitcast<vec3f>(vec3u(sections[j],sections[j+1u],sections[j+2u]));
+      if(dot(n,n)>0.){o.normal=normalize(n);}
+    }
     o.straight=o.normal;
   }
   return o;
 }
 
-fn pathVertex(index:u32,a:vec3f,b:vec3f,startDim:vec2f,packed:f32,direction:vec2f,strand:vec2f,endDim:vec2f)->Varying {
+fn pathVertex(index:u32,a:vec3f,b:vec3f,startDim:vec2f,packed:f32,direction:vec2f,strand:vec2f,endDim:vec2f,analyticRing:bool)->Varying {
   var o:Varying;
   if(((u32(packed)>>5u) & u32(s.pan.z))!=0u){o.clip=vec4f(2,2,2,1);return o;}
   let end=index%2u;
@@ -88,7 +109,7 @@ fn pathVertex(index:u32,a:vec3f,b:vec3f,startDim:vec2f,packed:f32,direction:vec2
   // Average the two adjoining octagon faces.
   let rotated=vec2f(-section.y,section.x)*.41421356;
   let normal=normalize(normalize((section+rotated)*dim.yx)+normalize((section-rotated)*dim.yx));
-  let slope=dot(normal,delta)/max(.001,length(b.xy-a.xy));
+  let slope=select(dot(normal,delta)/max(.001,length(b.xy-a.xy)),0.,analyticRing);
   o.normal=normalize(vec3f(side*normal.x-axis*slope,normal.y));
   let segment=normalize(b.xy-a.xy);
   let perpendicular=vec2f(-segment.y,segment.x);
