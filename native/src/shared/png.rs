@@ -20,7 +20,7 @@ pub fn encode(
     let mut encoder = Encoder::new(output, width, height);
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(BitDepth::Eight);
-    encoder.set_compression(Compression::Fast);
+    encoder.set_compression(Compression::Balanced);
     encoder.set_pixel_dims(pixels_per_meter.map(|(xppu, yppu)| PixelDimensions {
         xppu,
         yppu,
