@@ -8,8 +8,6 @@ const libraries = [
   "fflate",
   "manifold-3d",
   "mediabunny",
-  "three",
-  "three-mesh-bvh",
   "@chestnutlabs/gcode-bgcode",
   "@chestnutlabs/gcode-containers",
   "@chestnutlabs/toolpath-core",

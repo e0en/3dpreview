@@ -1,6 +1,5 @@
 // Exercise the worker's actual binary interface without a browser or Vite.
 import { zipSync, strToU8 } from "fflate";
-import { paintLookup } from "../../src/paint.ts";
 import { readFileSync } from "node:fs";
 import { parseStream, slicer, optics } from "../../src/bridge.ts";
 import { begin, finish } from "../../src/batch.ts";
@@ -30,7 +29,7 @@ export function parse(
       report,
       sourceBytes,
     ).model;
-  const core = slicer(binary, () => 0);
+  const core = slicer(binary);
   begin(
     core,
     input.map(({ tool }) => ({ tool })),
@@ -67,7 +66,7 @@ export function parse(
 // Pack test inputs through the same 3MF importer used by a browser worker.
 function project(files, vertices, triangles, version = "") {
   const xml = `<model>${version}<resources><object id="1"><mesh><vertices>${vertices}</vertices><triangles>${triangles}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`;
-  return slicer(binary, () => 0).geometry(
+  return slicer(binary).geometry(
     zipSync({ ...files, "3D/3dmodel.model": strToU8(xml) }),
     2,
     "",
@@ -98,7 +97,10 @@ export function surfacePaint({ vertices, faces, paint, paintEncoding }) {
       ? '<metadata name="slic3rpe:MmPaintingVersion">2</metadata>'
       : "",
   );
-  return paintLookup(g.positions, g.tools, 0);
+  const worker = slicer(binary);
+  worker.surface(0, g);
+  return (x, y, z, depth) =>
+    worker.send({ op: "Lookup", volume: 0, point: [x, y, z], depth, base: 0 });
 }
 
 export const { colorMixMedium } = optics(binary);

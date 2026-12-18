@@ -12,6 +12,7 @@ type Core = {
   slice(): number;
   metadata(): number;
   lighting(): number;
+  surface(volume: number): void;
 
   sample(count: number): number;
   rings(next: number): void;
@@ -42,13 +43,6 @@ export function instantiate(
   module: WebAssembly.Module,
   source?: Uint8Array,
   emit?: (chunk: Float32Array) => void,
-  paint?: (
-    volume: number,
-    x: number,
-    y: number,
-    z: number,
-    depth: number,
-  ) => number,
   groups: Geometry[] = [],
 ) {
   const host = {
@@ -64,7 +58,7 @@ export function instantiate(
         g.tools = new Uint8Array(core.memory.buffer, tools, count).slice();
       } else g.meshes.push(positions);
     },
-    paint: paint ?? (() => 0),
+
     read(ptr: number, length: number, position: number): number {
       const bytes = source!.subarray(position, position + length);
       new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes);
@@ -130,16 +124,7 @@ export function parseStream(
 
 // Worker-local memory is reused across calls. Copy the JSON before the next
 // call can grow Wasm memory or replace the output buffer.
-export function slicer(
-  module: WebAssembly.Module,
-  paint: (
-    volume: number,
-    x: number,
-    y: number,
-    z: number,
-    depth: number,
-  ) => number,
-) {
+export function slicer(module: WebAssembly.Module) {
   let chunks: Float32Array[] = [];
   let report: ReportMemory | undefined;
   let used = 0;
@@ -152,13 +137,32 @@ export function slicer(
       used += chunk.byteLength;
       report?.(used + core.memory.buffer.byteLength);
     },
-    paint,
     groups,
   );
   const { encode, send, result } = requests(core);
   return {
     module,
     send,
+    surface(
+      volume: number,
+      { positions, tools }: { positions: Float32Array; tools: Uint8Array },
+    ) {
+      if (positions.length !== 9 * tools.length)
+        throw Error("Invalid 3MF paint data.");
+      const size = positions.byteLength + tools.byteLength;
+      const ptr = core.input(size);
+      const bytes = new Uint8Array(core.memory.buffer, ptr, size);
+      bytes.set(
+        new Uint8Array(
+          positions.buffer,
+          positions.byteOffset,
+          positions.byteLength,
+        ),
+      );
+      bytes.set(tools, positions.byteLength);
+      core.surface(volume);
+      report?.(used + core.memory.buffer.byteLength);
+    },
     beadProfile(chunks: Float32Array[]): [number, number] {
       for (const [i, chunk] of chunks.entries()) {
         const ptr = core.sample(chunk.length / stride);

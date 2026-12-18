@@ -14,6 +14,9 @@ export function begin(
   base = 0,
 ) {
   core.reset(report, base);
+  stacks.forEach(({ paint }, i) => {
+    if (paint) core.surface(i, paint);
+  });
   const tools = palette.sublayers.size
     ? palette.colors.flatMap((_, i) => (palette.sublayers.has(i) ? [] : [i]))
     : [];
@@ -32,10 +35,10 @@ export function begin(
         ]),
       ),
     },
-    volumes: stacks.map(({ tool, paint, fuzzy }) => {
+    volumes: stacks.map(({ tool, fuzzy }) => {
       return {
         tool,
-        paint: !!paint,
+
         fuzzy: fuzzy && {
           spacing: fuzzy.spacing,
           thickness: fuzzy.thickness,

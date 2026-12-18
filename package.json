@@ -21,15 +21,12 @@
     "mediabunny": "1.66.8",
     "occt-import-js": "0.0.23",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "three": "^0.187.0",
-    "three-mesh-bvh": "^0.10.1"
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@chestnutlabs/gcode-bgcode": "^0.25.0",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
-    "@types/three": "^0.187.0",
     "@webgpu/types": "^0.1.74",
     "fflate": "^0.8.4",
     "playwright-core": "^1.66.0",

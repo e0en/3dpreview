@@ -7,24 +7,20 @@ use super::{
 use crate::layout::{medium, scene};
 use crate::mixing::{Alternating, Mixing};
 use crate::slice::output::{self, Lookup, Output};
-use glam::DVec2;
+use crate::slice::paint::{Face, Paint};
+use glam::{DVec2, DVec3};
 use std::collections::HashMap;
 
 #[derive(serde::Deserialize)]
 struct Volume {
     tool: u8,
-    paint: bool,
+
     fuzzy: Option<slice::FuzzySkin>,
-}
-struct Surface(usize);
-impl Lookup for Surface {
-    fn lookup(&self, p: glam::DVec3, depth: f64, _: u8) -> u8 {
-        unsafe { paint(self.0, p.x, p.y, p.z, depth) }
-    }
 }
 
 #[derive(Default)]
 struct Batch {
+    paints: HashMap<usize, Paint>,
     output: Output,
     volumes: Vec<Volume>,
     min_z: f64,
@@ -44,7 +40,7 @@ impl Batch {
             .volumes
             .get(volume)
             .ok_or_else(|| anyhow::anyhow!("Missing volume."))?;
-        let surface = Surface(volume);
+
         self.output.layer(
             model,
             layer,
@@ -53,7 +49,7 @@ impl Batch {
                 index,
                 min_z: self.min_z,
                 spiral,
-                paint: v.paint.then_some(&surface as &dyn Lookup),
+                paint: self.paints.get(&volume).map(|p| p as &dyn Lookup),
             },
             if self.wait_seed { None } else { v.fuzzy },
         )?;
@@ -82,7 +78,6 @@ struct Job {
 // reuses the allocation. No typed view survives a WebAssembly memory growth.
 #[link(wasm_import_module = "host")]
 unsafe extern "C" {
-    fn paint(volume: usize, x: f64, y: f64, z: f64, depth: f64) -> u8;
     fn read(dst: *mut u8, len: usize, position: usize) -> usize;
     fn output(src: *const f32, segments: usize);
 }
@@ -218,6 +213,12 @@ pub extern "C" fn medium(rgb: u32, clear: f64, reference: f64, scatter: f64) -> 
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", content = "data")]
 enum Operation {
+    Lookup {
+        volume: usize,
+        point: DVec3,
+        depth: f64,
+        base: u8,
+    },
     Limits {
         nozzle: Option<f64>,
         height: Option<f64>,
@@ -277,6 +278,19 @@ impl Job {
     fn slice(&mut self) -> anyhow::Result<Vec<u8>> {
         let input: Operation = serde_json::from_slice(&self.input)?;
         Ok(match input {
+            Operation::Lookup {
+                volume,
+                point,
+                depth,
+                base,
+            } => {
+                let paint = self
+                    .batch
+                    .paints
+                    .get(&volume)
+                    .ok_or_else(|| anyhow::anyhow!("Missing paint surface."))?;
+                serde_json::to_vec(&paint.lookup(point, depth, base))?
+            }
             Operation::Limits {
                 nozzle,
                 height,
@@ -335,6 +349,7 @@ impl Job {
                     ..Default::default()
                 };
                 self.batch = Batch {
+                    paints: std::mem::take(&mut self.batch.paints),
                     volumes,
                     min_z,
                     wait_seed,
@@ -441,14 +456,51 @@ pub extern "C" fn slice() -> usize {
     })
 }
 
-// Manifold and the browser's spatial index consume packed Float32 vertices.
+// Each layer worker keeps one tree per volume across batches of the same model.
+#[unsafe(no_mangle)]
+pub extern "C" fn surface(volume: usize) {
+    JOB.with_borrow_mut(|job| {
+        let bytes = std::mem::take(&mut job.input);
+        let (xyz, tools) = bytes.split_at(bytes.len() / 37 * 36);
+        let faces = xyz
+            .as_chunks::<36>()
+            .0
+            .iter()
+            .zip(tools)
+            .map(|(triangle, &tool)| {
+                let words = triangle.as_chunks::<4>().0;
+                Face(
+                    std::array::from_fn(|i| {
+                        DVec3::from_array(std::array::from_fn(|j| {
+                            f32::from_le_bytes(words[3 * i + j]) as f64
+                        }))
+                    }),
+                    tool,
+                )
+            })
+            .collect();
+        drop(bytes);
+        job.batch.paints.insert(volume, Paint::from_ordered(faces));
+    })
+}
+
 // Transfer geometry separately from the small project description.
 #[link(wasm_import_module = "host")]
 unsafe extern "C" {
     fn geometry(volume: usize, xyz: *const f32, count: usize, tools: *const u8);
 }
 
-fn send_mesh(volume: usize, faces: &[slice::Triangle], tools: Option<&[u8]>) {
+fn send_paint(volume: usize, mut faces: Vec<Face>) {
+    Paint::order(&mut faces);
+    let mut points = Vec::with_capacity(faces.len());
+    let mut tools = Vec::with_capacity(faces.len());
+    for face in faces {
+        points.push(face.0.map(|p| p.as_vec3().to_array()));
+        tools.push(face.1);
+    }
+    unsafe { geometry(volume, points.as_ptr().cast(), points.len(), tools.as_ptr()) }
+}
+fn send_mesh(volume: usize, faces: &[slice::Triangle]) {
     let points: Vec<_> = faces
         .iter()
         .map(|t| t.map(|p| p.map(|x| x as f32)))
@@ -458,7 +510,7 @@ fn send_mesh(volume: usize, faces: &[slice::Triangle], tools: Option<&[u8]>) {
             volume,
             points.as_ptr().cast(),
             faces.len(),
-            tools.map_or(std::ptr::null(), <[u8]>::as_ptr),
+            std::ptr::null(),
         )
     }
 }
@@ -468,14 +520,21 @@ fn import(bytes: &[u8], kind: u32, mtl: &[u8]) -> anyhow::Result<serde_json::Val
         0 => {
             let faces =
                 slice::import::stl(bytes).map_err(|e| anyhow::anyhow!("Invalid STL mesh. {e}"))?;
-            send_mesh(0, &faces, None);
+            send_mesh(0, &faces);
             Ok(json!({"volumes":[{"tool":0}]}))
         }
         1 => {
             let obj = slice::import::obj(bytes, mtl)?;
-            send_mesh(0, &obj.faces, None);
+            send_mesh(0, &obj.faces);
             if obj.colors.len() > 1 {
-                send_mesh(0, &obj.faces, Some(&obj.tools));
+                send_paint(
+                    0,
+                    obj.faces
+                        .into_iter()
+                        .zip(obj.tools)
+                        .map(|(t, id)| Face(t.map(DVec3::from_array), id))
+                        .collect(),
+                );
             }
             Ok(json!({"volumes":[{"tool":0}],"colors":obj.colors}))
         }
@@ -485,16 +544,10 @@ fn import(bytes: &[u8], kind: u32, mtl: &[u8]) -> anyhow::Result<serde_json::Val
             for (i, g) in groups.into_iter().enumerate() {
                 volumes.push(json!({"tool":g.tool,"fuzzy":g.fuzzy}));
                 for faces in g.meshes {
-                    send_mesh(i, &faces, None);
+                    send_mesh(i, &faces);
                 }
                 if !g.paint.is_empty() {
-                    let mut points = Vec::with_capacity(g.paint.len());
-                    let mut tools = Vec::with_capacity(g.paint.len());
-                    for face in g.paint {
-                        points.push(face.0.map(|p| p.as_vec3().to_array()));
-                        tools.push(face.1);
-                    }
-                    unsafe { geometry(i, points.as_ptr().cast(), points.len(), tools.as_ptr()) }
+                    send_paint(i, g.paint);
                 }
             }
             Ok(json!({"volumes":volumes,"colors":model.colors(),"mixing":model.mixing}))
@@ -505,6 +558,7 @@ fn import(bytes: &[u8], kind: u32, mtl: &[u8]) -> anyhow::Result<serde_json::Val
 #[unsafe(no_mangle)]
 pub extern "C" fn mesh(kind: u32, len: usize) -> usize {
     JOB.with_borrow_mut(|job| {
+        job.batch.paints.clear();
         let (bytes, mtl) = job.input.split_at(len);
         let result =
             import(bytes, kind, mtl).unwrap_or_else(|e| serde_json::json!({"error":e.to_string()}));
@@ -538,7 +592,7 @@ pub extern "C" fn repair(vertices: usize, vase: bool, project: bool) -> usize {
         job.input = vec![];
         let result = match slice::repair::repair(points, faces, vase, project) {
             Ok((mesh, kind)) => {
-                send_mesh(0, &mesh, None);
+                send_mesh(0, &mesh);
                 serde_json::json!({"kind":kind})
             }
             Err(e) => serde_json::json!({"error":e.to_string()}),

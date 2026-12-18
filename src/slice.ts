@@ -1,7 +1,6 @@
 import init, { type SimplePolygon } from "manifold-3d";
 import wasm from "manifold-3d/manifold.wasm?url";
 import { stride, type Model, type ReportMemory } from "./path.ts";
-import { restorePaint, type PaintData, type Paint } from "./paint.ts";
 import { Palette, type Spectrum } from "./palette.ts";
 import { solid, type Volume } from "./solid.ts";
 import {
@@ -12,10 +11,7 @@ import {
 import { begin, finish } from "./batch.ts";
 import { loadSlicer } from "./core.ts";
 
-const paints: Paint[] = [];
-const core = await loadSlicer((volume, x, y, z, depth) =>
-  paints[volume]!(x, y, z, depth),
-);
+const core = await loadSlicer();
 type Stack = Omit<Volume, "body"> & {
   section: (layer: number) => SimplePolygon[];
 };
@@ -32,7 +28,7 @@ export type LayerTask = Layers & {
   volumes: {
     tool: number;
     fuzzy?: Volume["fuzzy"];
-    paint?: PaintData;
+    paint?: Volume["paint"];
     contours: SimplePolygon[][];
   }[];
   texture?: MessagePort;
@@ -147,7 +143,7 @@ function receive<T>(port: MessagePort) {
   });
 }
 
-// Each layer worker belongs to one model. Its paint trees are sent only once.
+// Each layer worker belongs to one model. Its ordered paint faces are sent only once.
 
 export async function sliceRange({
   volumes,
@@ -160,12 +156,11 @@ export async function sliceRange({
   const first = layers.settings.spiralVase
     ? range.start
     : Math.max(0, range.start - skins);
-  const stacks = volumes.map(({ tool, fuzzy, paint, contours }, index) => {
-    if (paint) paints[index] = restorePaint(paint);
+  const stacks = volumes.map(({ tool, fuzzy, paint, contours }) => {
     return {
       tool,
       fuzzy,
-      paint: paints[index],
+      paint,
       section: (i: number) => contours[i - first],
     };
   });
@@ -244,7 +239,7 @@ async function parallelLayers(
       return {
         tool: stack.tool,
         fuzzy: stack.fuzzy,
-        paint: initial ? stack.paint?.data : undefined,
+        paint: initial ? stack.paint : undefined,
         contours: cache,
       };
     });
@@ -364,18 +359,12 @@ export async function sliceModel(
   ) {
     const memory =
       (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 4;
-    // Bound per-worker copies of the paint geometry and its spatial index.
-    const paintBytes = stacks.reduce((n, { paint }) => {
-      if (!paint) return n;
-      const { positions, tools, tree } = paint.data;
-      return (
-        n +
-        positions.buffer.byteLength +
-        tools.byteLength +
-        (tree.indirectBuffer?.byteLength ?? 0) +
-        tree.roots.reduce((sum, r) => sum + r.byteLength, 0)
-      );
-    }, 0);
+    // Per face budget includes two packed copies (37 bytes each), the
+    // Rust face (80 bytes), tree nodes and allocation overhead.
+    const paintBytes = stacks.reduce(
+      (n, { paint }) => n + (paint?.tools.length ?? 0) * 192,
+      0,
+    );
     const workerBytes = 32 * 1024 ** 2 + paintBytes;
     const workers = Math.min(
       settings.spiralVase ? 6 : 12,
@@ -398,7 +387,6 @@ export async function sliceModel(
     }
   }
   if (!model) {
-    stacks.forEach((v, i) => (paints[i] = v.paint));
     begin(core, stacks, min[2], palette, false, false, report, meshBytes);
     plan(stacks, layers, { start: 0, end: count }, update);
     model = finish(core, palette) ?? undefined;

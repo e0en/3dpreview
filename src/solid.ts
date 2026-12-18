@@ -1,7 +1,6 @@
 import type { Manifold, ManifoldToplevel } from "manifold-3d";
 import occtUrl from "occt-import-js/dist/occt-import-js.wasm?url";
 
-import { paintLookup, type Paint } from "./paint.ts";
 import { Palette } from "./palette.ts";
 import type { Model } from "./path.ts";
 
@@ -71,7 +70,7 @@ type FuzzySkin = {
 export type Volume = {
   body: Manifold;
   tool: number;
-  paint?: Paint;
+  paint?: { positions: Float32Array; tools: Uint8Array };
   fuzzy?: FuzzySkin;
 };
 
@@ -116,8 +115,7 @@ export async function solid(
               thickness: fuzzy.thickness,
             }
           : undefined,
-        paint:
-          positions && tools ? paintLookup(positions, tools, tool) : undefined,
+        paint: positions && tools ? { positions, tools } : undefined,
       };
     });
     return { palette, volumes: solids, repair };

@@ -5,7 +5,7 @@ mod mesh;
 pub(crate) mod output;
 pub use mesh::Triangle;
 pub(crate) mod import;
-mod paint;
+pub(crate) mod paint;
 pub(crate) mod project;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod repair;

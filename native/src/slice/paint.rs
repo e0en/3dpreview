@@ -94,40 +94,77 @@ impl Face {
     }
 }
 
-// Split on the longest axis. Search the nearer box first to prune distant faces.
-pub(super) struct Paint {
+// Partition once at import. Workers receive faces in this order and only
+// rebuild bounding boxes, without sorting or copying faces into leaves.
+pub(crate) struct Paint {
+    faces: Vec<Face>,
+    root: Node,
+}
+const LEAF: usize = 8;
+
+fn bounds(faces: &[Face]) -> (DVec3, DVec3) {
+    let mut lo = DVec3::splat(f64::INFINITY);
+    let mut hi = -lo;
+    for p in faces.iter().flat_map(|f| f.0) {
+        lo = lo.min(p);
+        hi = hi.max(p);
+    }
+    (lo, hi)
+}
+
+impl Paint {
+    pub(crate) fn order(faces: &mut [Face]) {
+        if faces.len() <= LEAF {
+            return;
+        }
+        let (lo, hi) = bounds(faces);
+        let axis = (hi - lo).max_position();
+        let center = |f: &Face| f.0.iter().map(|p| p[axis]).sum::<f64>();
+        let mid = faces.len() / 2;
+        faces.select_nth_unstable_by(mid, |a, b| center(a).total_cmp(&center(b)));
+        let (left, right) = faces.split_at_mut(mid);
+        Self::order(left);
+        Self::order(right);
+    }
+    pub(super) fn new(mut faces: Vec<Face>) -> Self {
+        Self::order(&mut faces);
+        Self::from_ordered(faces)
+    }
+    pub(crate) fn from_ordered(faces: Vec<Face>) -> Self {
+        Self {
+            root: Node::new(&faces),
+            faces,
+        }
+    }
+}
+
+struct Node {
     lo: DVec3,
     hi: DVec3,
-    node: Node,
+    children: Option<Box<[Node; 2]>>,
 }
-enum Node {
-    Leaf(Vec<Face>),
-    Branch(Box<[Paint; 2]>),
-}
-impl Paint {
-    pub(super) fn new(mut faces: Vec<Face>) -> Self {
-        let mut lo = DVec3::splat(f64::INFINITY);
-        let mut hi = -lo;
-        for p in faces.iter().flat_map(|f| f.0) {
-            lo = lo.min(p);
-            hi = hi.max(p);
+impl Node {
+    fn new(faces: &[Face]) -> Self {
+        if faces.len() <= LEAF {
+            let (lo, hi) = bounds(faces);
+            return Self {
+                lo,
+                hi,
+                children: None,
+            };
         }
-        let node = if faces.len() <= 8 {
-            Node::Leaf(faces)
-        } else {
-            let axis = (hi - lo).max_position();
-            let center = |f: &Face| f.0.iter().map(|p| p[axis]).sum::<f64>();
-            let mid = faces.len() / 2;
-            faces.select_nth_unstable_by(mid, |a, b| center(a).total_cmp(&center(b)));
-            let right = faces.split_off(mid);
-            faces.shrink_to_fit();
-            Node::Branch(Box::new([Self::new(faces), Self::new(right)]))
-        };
-        Self { lo, hi, node }
+        let (left, right) = faces.split_at(faces.len() / 2);
+        let a = Self::new(left);
+        let b = Self::new(right);
+        Self {
+            lo: a.lo.min(b.lo),
+            hi: a.hi.max(b.hi),
+            children: Some(Box::new([a, b])),
+        }
     }
-    fn nearest(&self, p: DVec3, best: &mut (f64, u8)) {
-        match &self.node {
-            Node::Leaf(faces) => {
+    fn nearest(&self, faces: &[Face], p: DVec3, best: &mut (f64, u8)) {
+        match &self.children {
+            None => {
                 for f in faces {
                     let d = f.distance_squared(p);
                     if d < best.0 {
@@ -135,19 +172,20 @@ impl Paint {
                     }
                 }
             }
-            Node::Branch(children) => {
+            Some(children) => {
+                let (left, right) = faces.split_at(faces.len() / 2);
                 let distance = |child: &Self| p.distance_squared(p.clamp(child.lo, child.hi));
                 let [a, b] = children.as_ref();
                 let da = distance(a);
                 let db = distance(b);
                 let order = if da < db {
-                    [(da, a), (db, b)]
+                    [(da, a, left), (db, b, right)]
                 } else {
-                    [(db, b), (da, a)]
+                    [(db, b, right), (da, a, left)]
                 };
-                for (d, child) in order {
+                for (d, child, part) in order {
                     if d < best.0 {
-                        child.nearest(p, best)
+                        child.nearest(part, p, best)
                     }
                 }
             }
@@ -158,7 +196,7 @@ impl Paint {
 impl super::output::Lookup for Paint {
     fn lookup(&self, p: DVec3, depth: f64, base: u8) -> u8 {
         let mut hit = (depth * depth, base);
-        self.nearest(p, &mut hit);
+        self.root.nearest(&self.faces, p, &mut hit);
         hit.1
     }
 }

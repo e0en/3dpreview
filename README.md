@@ -43,7 +43,7 @@ npm run build
 npm run preview
 ```
 
-`npm run build` and `npm run dev` compile the Rust core for WebAssembly. After editing Rust during a dev session, run `npm run core` and reload. The browser and native app share streaming G-code, BGCode and plate decoding, STL, OBJ and 3MF import, path planning, paint and tool assignment, filament mixing and extrusion geometry. Browser workers share a compiled WASM module and keep separate working memory. They use occt-import-js for STEP, Manifold for cross sections and three-mesh-bvh for nearest-face queries. The browser renders the paths with WebGPU.
+`npm run build` and `npm run dev` compile the Rust core for WebAssembly. After editing Rust during a dev session, run `npm run core` and reload. The browser and native app share streaming G-code, BGCode and plate decoding, STL, OBJ and 3MF import, path planning, paint and tool assignment, filament mixing and extrusion geometry. Browser workers share a compiled WASM module and keep separate working memory. They use occt-import-js for STEP, Manifold for cross sections and the shared Rust spatial index for nearest-face queries. The browser renders the paths with WebGPU.
 
 For the standalone renderer, Rust library and C ABI, see [Native FDM preview](native/README.md).
 

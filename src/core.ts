@@ -29,6 +29,6 @@ export async function parseCore(
 ) {
   return parseStream(await compileCore(), bytes, name, plate, report);
 }
-export async function loadSlicer(paint: Parameters<typeof slicer>[1]) {
-  return slicer(await compileCore(), paint);
+export async function loadSlicer() {
+  return slicer(await compileCore());
 }
