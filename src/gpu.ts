@@ -814,18 +814,16 @@ export async function renderer(
   let buffers: GPUBuffer[] = [],
     model: Model;
   function upload(data: Float32Array | Uint16Array) {
+    // Mapping every chunk at creation can exhaust Chromium's shared memory.
     const b = device.createBuffer({
       size: data.byteLength,
       usage:
-        data instanceof Uint16Array
+        GPUBufferUsage.COPY_DST |
+        (data instanceof Uint16Array
           ? GPUBufferUsage.INDEX
-          : GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE,
-      mappedAtCreation: true,
+          : GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE),
     });
-    new Uint8Array(b.getMappedRange()).set(
-      new Uint8Array(data.buffer, data.byteOffset, data.byteLength),
-    );
-    b.unmap();
+    device.queue.writeBuffer(b, 0, data);
     return b;
   }
   const bananaResources = lazy(() => {
