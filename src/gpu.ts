@@ -16,6 +16,7 @@ import {
   refinementDelay,
 } from "./quality";
 import studioURL from "./studio.bin?url";
+import { unpackLighting } from "./probe";
 import profiles from "./materials.json";
 import lights from "./studio.json";
 
@@ -267,7 +268,9 @@ export async function renderer(
         throw Error("Cannot load studio lighting.");
       return new Response(
         response.body.pipeThrough(new DecompressionStream("gzip")),
-      ).arrayBuffer();
+      )
+        .arrayBuffer()
+        .then((data) => unpackLighting(new Uint8Array(data)));
     }),
     fetch(oakURL)
       .then((response) => response.blob())

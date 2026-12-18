@@ -3,6 +3,7 @@
 import { writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import sharp from "sharp";
+import { packLighting, unpackLighting } from "./src/probe.ts";
 
 const pi = Math.PI;
 function direction(azimuth, elevation) {
@@ -161,7 +162,13 @@ const metadata = presets.map(({ name, softness, lights }) => {
   probes.push(...buffers.map((a) => Buffer.from(a.buffer)));
   return { name, softness, directions, floorRGB };
 });
-writeFileSync("src/studio.bin", gzipSync(Buffer.concat(probes), { level: 9 }));
+const raw = Buffer.concat(probes);
+const packed = packLighting(
+  new Uint16Array(raw.buffer, raw.byteOffset, raw.length / 2),
+);
+if (!raw.equals(Buffer.from(unpackLighting(packed))))
+  throw Error("Studio lighting failed to round-trip");
+writeFileSync("src/studio.bin", gzipSync(packed, { level: 9 }));
 writeFileSync("src/studio.json", JSON.stringify(metadata));
 
 await sharp("assets/oak-veneer.jpg")
