@@ -1,4 +1,25 @@
-export const livePixelBudget = 3_500_000;
+const livePixelBudget = 3_500_000;
+
+export function previewSize(
+  w: number,
+  h: number,
+  pixelRatio: number,
+  motionScale: number,
+  limit: number,
+) {
+  const scale =
+    motionScale *
+    Math.min(
+      Math.max(pixelRatio, 1.5),
+      Math.sqrt(livePixelBudget / (w * h)),
+      limit / Math.max(w, h),
+    );
+  return {
+    width: Math.max(1, Math.round(w * scale)),
+    height: Math.max(1, Math.round(h * scale)),
+    displayScale: Math.max(1, scale / pixelRatio),
+  };
+}
 
 // Sample print Z at desktop export resolution without enlarging the shaded frame.
 export function wallPrepassHeight(

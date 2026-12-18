@@ -9,7 +9,7 @@ import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
 import {
   MotionQuality,
-  livePixelBudget,
+  previewSize,
   wallPrepassHeight,
   autoPngSamples,
   refinementDelay,
@@ -1008,11 +1008,6 @@ export async function renderer(
     const { clientWidth: w, clientHeight: h } = offscreen ?? canvas;
     if (!w || !h) return;
     const start = performance.now();
-    const nativeScale = Math.min(
-      Math.max(devicePixelRatio, 1.5),
-      Math.sqrt(livePixelBudget / (w * h)),
-      device.limits.maxTextureDimension2D / Math.max(w, h),
-    );
     // The material variant is known only once the model's first view arrives.
     if (motionPipelines && !lastView && !moving && !exporting && !sample) {
       const ready = Promise.all([
@@ -1024,10 +1019,14 @@ export async function renderer(
       preparing = ready;
     }
     const motion = quality.settings(moving);
-    const scale = nativeScale * motion.scale;
-    const width =
-        offscreen?.surface.width ?? Math.max(1, Math.round(w * scale)),
-      height = offscreen?.surface.height ?? Math.max(1, Math.round(h * scale));
+    const size = previewSize(
+      w,
+      h,
+      devicePixelRatio,
+      motion.scale,
+      device.limits.maxTextureDimension2D,
+    );
+    const { width, height } = offscreen?.surface ?? size;
     if (
       !sample &&
       !exporting &&
@@ -1212,7 +1211,7 @@ export async function renderer(
     u.set(beltVfa, s.beltVfa);
     u[s.normalDebug] = normalDebug;
     u[s.pan + 2] = v.hidden;
-    u[s.pan + 3] = offscreen?.size ? 1 : Math.max(1, scale / devicePixelRatio);
+    u[s.pan + 3] = offscreen?.size ? 1 : size.displayScale;
     u.set(
       [
         ...rgb(backgrounds[v.bg].color ?? v.customColor),

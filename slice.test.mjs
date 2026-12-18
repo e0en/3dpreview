@@ -31,6 +31,7 @@ import {
 import {
   autoPngSamples,
   MotionQuality,
+  previewSize,
   refinementDelay,
   wallPrepassHeight,
 } from "./src/quality.ts";
@@ -2667,6 +2668,23 @@ test("social cards are present before the viewer loads", () => {
   );
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
   assert.ok(statSync("dist/share.jpg").size > 0);
+});
+
+test("preview sampling tracks display density and both GPU limits", () => {
+  assert.deepEqual(previewSize(1260, 845, 1, 1, 4096), {
+    width: 1890,
+    height: 1268,
+    displayScale: 1.5,
+  });
+  assert.deepEqual(previewSize(800, 600, 2, 0.9, 4096), {
+    width: 1440,
+    height: 1080,
+    displayScale: 1,
+  });
+  assert.equal(previewSize(4000, 200, 2, 1, 4096).width, 4096);
+  const large = previewSize(2800, 2000, 2, 1, 4096);
+  assert.ok(large.width * large.height <= 3500000 + large.width);
+  assert.equal(large.displayScale, 1);
 });
 
 test("motion warms up before reprojection and recovers without oscillating", () => {

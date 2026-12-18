@@ -1,10 +1,11 @@
 import { type Bounds, type CameraCore, zoomFor } from "../../src/framing";
-import { backgrounds, presets, type View } from "../../src/material";
 import {
-  livePixelBudget,
-  MotionQuality,
-  refinementDelay,
-} from "../../src/quality";
+  backgrounds,
+  colorBytes,
+  renderMaterial,
+  type View,
+} from "../../src/material";
+import { previewSize, MotionQuality, refinementDelay } from "../../src/quality";
 
 declare const __CAMERA_WASM__: number[];
 const cameraModule = new WebAssembly.Module(new Uint8Array(__CAMERA_WASM__));
@@ -12,11 +13,6 @@ const fitZoom = zoomFor(
   new WebAssembly.Instance(cameraModule).exports as CameraCore,
 );
 
-const names = Object.entries(presets)
-  .sort((a, b) => a[1].id - b[1].id)
-  .map(([name]) => name);
-const colorBytes = (hex: string) =>
-  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 export const targetSamples = 64;
 export type Slice = Bounds & {
   tools: number[];
@@ -52,15 +48,7 @@ export function nativeView(v: View, transparent: boolean) {
     blend: v.blend,
     layers: v.layer,
     hidden: ["Support", "Tower", "Brim"].filter((_, i) => v.hidden & (1 << i)),
-    materials: v.materials.map((m) => ({
-      preset: names[m.preset],
-      color: colorBytes(m.color),
-      roughness: m.rough / 100,
-      transmission: m.clear / 100,
-      silk: m.silk,
-      particles: m.particles,
-      glitter: m.glitter,
-    })),
+    materials: v.materials.map(renderMaterial),
   };
 }
 
@@ -143,19 +131,19 @@ export function nativePreview(
     const settings = quality.settings(motion);
     const temporal = settings.temporal && view.cam !== previousCamera;
     previousCamera = view.cam;
-    const ratio =
-      settings.scale *
-      Math.min(
-        devicePixelRatio,
-        Math.sqrt(livePixelBudget / (w * h)),
-        4096 / Math.max(w, h),
-      );
-    const width = Math.max(1, Math.round(w * ratio)),
-      height = Math.max(1, Math.round(h * ratio));
+    const { width, height, displayScale } = previewSize(
+      w,
+      h,
+      devicePixelRatio,
+      settings.scale,
+      4096,
+    );
     const options = {
       ...nativeView(view, transparent()),
       width,
       height,
+      viewport: [w, h],
+      display_scale: displayScale,
       moving: temporal,
       temporal,
     };
@@ -187,9 +175,10 @@ export function nativePreview(
         if (motion) quality.sample(before, now - before);
         else {
           progress(samples);
+          // Keep early feedback, then transfer one full RGBA frame per four samples.
           if (samples < targetSamples)
             timer = window.setTimeout(
-              () => frame(Math.min(samples + 2, samples * 2)),
+              () => frame(Math.min(samples + 4, samples * 2, targetSamples)),
               refinementDelay(samples, now - start),
             );
         }

@@ -68,6 +68,13 @@ test(
       clientWidth: c.clientWidth,
       clientHeight: c.clientHeight,
     }));
+    assert.deepEqual(frames.at(-1).viewport, [
+      size.clientWidth,
+      size.clientHeight,
+    ]);
+    assert.equal(frames.at(-1).width, Math.round(size.clientWidth * 1.5));
+    assert.equal(frames.at(-1).height, Math.round(size.clientHeight * 1.5));
+    assert.equal(frames.at(-1).display_scale, 1.5);
     const home = initialCamera(renderCore(binary).fitZoom, model, size);
     assert.equal(frames.at(-1).azimuth, home.az);
     assert.equal(frames.at(-1).elevation, home.el);

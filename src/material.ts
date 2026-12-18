@@ -42,6 +42,24 @@ export function material(preset = presets.pla.id, color = swatches[0]) {
 }
 export type Material = ReturnType<typeof material>;
 
+const presetKeys = new Map(
+  Object.entries(presets).map(([key, p]) => [p.id, key]),
+);
+export const colorBytes = (hex: string) =>
+  [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+
+export function renderMaterial(m: Material) {
+  return {
+    preset: presetKeys.get(m.preset),
+    color: colorBytes(m.color),
+    roughness: m.rough / 100,
+    transmission: m.clear / 100,
+    silk: m.silk,
+    particles: m.particles,
+    glitter: m.glitter,
+  };
+}
+
 // Prusament PLA ColorMix, calibrated against the 5T cone photo in feeder-preview.
 export const colorMix = mixProfiles.map(
   ({

@@ -29,6 +29,10 @@ pub struct View {
     pub file_colors: bool,
     pub width: u32,
     pub height: u32,
+    /// CSS viewport before supersampling. Standalone renders use the output size.
+    pub viewport: Option<[u32; 2]>,
+    /// Render pixels per display pixel for layer and surface filtering.
+    pub display_scale: f32,
     /// Camera angles in degrees.
     pub azimuth: f32,
     pub elevation: f32,
@@ -70,6 +74,8 @@ impl Default for View {
             file_colors: true,
             width: 1024,
             height: 768,
+            viewport: None,
+            display_scale: 1.,
             azimuth: -60.,
             elevation: 22.,
             zoom: 1.,
@@ -575,7 +581,8 @@ impl Renderer {
         profile: Option<[f32; 2]>,
     ) -> Result<[f32; scene::FLOATS]> {
         let size = [v.width as f64, v.height as f64];
-        let frame = crate::camera::frame(size, size, v.pan.map(f64::from), v.zoom.into());
+        let viewport = v.viewport.map_or(size, |dims| dims.map(f64::from));
+        let frame = crate::camera::frame(viewport, viewport, v.pan.map(f64::from), v.zoom.into());
         let columns = (v.blend || m.mixing.active()) && m.tools.len() > 1;
         crate::camera::write(
             &mut data,
@@ -587,7 +594,7 @@ impl Renderer {
             if columns { 768 } else { 0 },
         );
         data[scene::PAN + 2] = v.hidden.iter().fold(0, |mask, f| mask | f.mask()) as f32;
-        data[scene::PAN + 3] = 1.;
+        data[scene::PAN + 3] = v.display_scale;
         data[scene::BACKGROUND..scene::BACKGROUND + 4].copy_from_slice(&[0.9, 0.9, 0.9, 0.]);
         data[scene::SIZE..scene::SIZE + 2].copy_from_slice(&size.map(|v| v as f32));
         if let Some(bg) = v.background {
@@ -804,6 +811,9 @@ impl Renderer {
         ensure!(
             !v.colors.is_empty()
                 && (0.0..=1.).contains(&v.roughness)
+                && v.viewport.is_none_or(|[w, h]| w > 0 && h > 0)
+                && v.display_scale.is_finite()
+                && v.display_scale >= 1.
                 && v.azimuth.is_finite()
                 && v.elevation.is_finite()
                 && v.pan.iter().all(|x| x.is_finite())
@@ -1356,6 +1366,10 @@ fn web_scene_camera_and_material_parity() -> Result<()> {
     model.mixing.stacks.insert(254, vec![(0, 0.25), (31, 0.75)]);
     let mut view = View {
         blend: true,
+        viewport: Some([640, 360]),
+        width: 960,
+        height: 540,
+        display_scale: 1.5,
         colors: vec![[32, 128, 224]],
         materials: vec![
             crate::Material {
@@ -1379,7 +1393,7 @@ fn web_scene_camera_and_material_parity() -> Result<()> {
         const sublayers = [[254, [{tool:0, ratio:0.25}, {tool:31, ratio:0.75}]]];
         const data = new Float32Array(layout.Scene.floats);
         const core = renderCore(binary);
-        core.writeCamera(data, {az:-60,el:22,zoom:1,x:0,y:0}, [-3,2,0], [8,19,4], 1024,768,160,768);
+        core.writeCamera(data, {az:-60,el:22,zoom:1,x:0,y:0}, [-3,2,0], [8,19,4], 640,360,160,768);
         writeMaterials(data, {tools, sublayers}, {materials, blend:true}, core);
         process.stdout.write(Buffer.from(data.buffer));
     "#]).output()?;
@@ -1389,6 +1403,7 @@ fn web_scene_camera_and_material_parity() -> Result<()> {
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(output.stdout.len(), std::mem::size_of_val(&native));
+    assert_eq!(native[scene::PAN + 3], 1.5);
     assert!(native[scene::STACKS + 255 * scene::STACKS_STRIDE] > 0.);
     for (i, bytes) in output
         .stdout
