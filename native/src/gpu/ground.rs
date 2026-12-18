@@ -11,6 +11,8 @@ pub enum Background {
     Mat,
     Glass,
     Stone,
+    Oak,
+    Custom([u8; 3]),
 }
 
 impl Background {
@@ -23,6 +25,8 @@ impl Background {
             Self::Charcoal => (0x303239, 1.),
             Self::Mat => (0x326050, 2.),
             Self::Glass => (0xDCD9D0, 4.),
+            Self::Oak => (0xBE966B, 3.),
+            Self::Custom([r, g, b]) => (u32::from_be_bytes([0, r, g, b]), 0.),
             Self::Stone => (0xAAA5A1, 5.),
         };
         for i in 0..3 {
@@ -34,7 +38,7 @@ impl Background {
             .max(if glass { 4. } else { 8. });
         for (i, n) in [v.width, v.height].into_iter().enumerate() {
             data[scene::DIRECTIONS + (3 + i) * scene::DIRECTIONS_STRIDE + 3] =
-                if (glass || kind == 1.) && v.elevation > 0. {
+                if (glass || kind <= 1.) && v.elevation > 0. {
                     (n as f32 / divisor).ceil()
                 } else {
                     1.
@@ -68,6 +72,7 @@ pub(super) fn light_gain(v: &View) -> Result<[f32; 3]> {
 }
 
 pub(super) struct Floor {
+    oak: OnceLock<TextureView>,
     light: RenderPipeline,
     reflection: RenderPipeline,
     blur: [RenderPipeline; 2],
@@ -81,6 +86,39 @@ pub(super) struct Shadow {
 }
 
 impl Renderer {
+    pub(super) fn oak<'a>(&'a self, v: &View, light: &'a Light) -> &'a TextureView {
+        if !matches!(v.background, Some(Background::Oak)) {
+            return &light.environment;
+        }
+        self.floor().oak.get_or_init(|| {
+            let mut data = Vec::new();
+            flate2::read::GzDecoder::new(&include_bytes!("../../../src/oak.bin")[..])
+                .read_to_end(&mut data)
+                .expect("embedded oak mip chain");
+            self.device
+                .create_texture_with_data(
+                    &self.queue,
+                    &TextureDescriptor {
+                        label: Some("Oak desk"),
+                        size: Extent3d {
+                            width: 1024,
+                            height: 1024,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 11,
+                        sample_count: 1,
+                        dimension: TextureDimension::D2,
+                        format: TextureFormat::Rgba8UnormSrgb,
+                        usage: TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    },
+                    util::TextureDataOrder::MipMajor,
+                    &data,
+                )
+                .create_view(&Default::default())
+        })
+    }
+
     pub(super) fn floor(&self) -> &Floor {
         self.floor.get_or_init(|| {
             let pass = |name| {
@@ -93,6 +131,7 @@ impl Renderer {
                 )
             };
             Floor {
+                oak: OnceLock::new(),
                 light: pass("floorLight"),
                 reflection: pass("reflectionColor"),
                 blur: [pass("blurReflection"), pass("verticalBlur")],
@@ -233,7 +272,7 @@ impl Renderer {
             vec![
                 (2, BindingResource::Sampler(&self.panorama)),
                 (4, sampler),
-                (6, tex(&light.environment)),
+                (6, tex(self.oak(v, light))),
             ],
         );
         groups.push(group(

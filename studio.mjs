@@ -183,3 +183,17 @@ await sharp("assets/oak-veneer.jpg")
   .resize(1024, 1024)
   .webp({ quality: 95 })
   .toFile("src/oak-veneer.webp");
+
+// Native wgpu has no browser image decoder. Build the same sRGB mip chain
+// from the web asset without adding a runtime image library.
+const oakLevels = [];
+let pixels = await sharp("src/oak-veneer.webp").ensureAlpha().raw().toBuffer();
+for (let width = 1024; width >= 1; width /= 2) {
+  oakLevels.push(pixels);
+  if (width > 1)
+    pixels = await sharp(pixels, { raw: { width, height: width, channels: 4 } })
+      .resize(width / 2, width / 2)
+      .raw()
+      .toBuffer();
+}
+writeFileSync("src/oak.bin", gzipSync(Buffer.concat(oakLevels)));

@@ -953,7 +953,7 @@ impl Renderer {
                 (3, tex(density)),
                 (4, BindingResource::Sampler(&self.linear)),
                 (5, tex(&targets.depth)),
-                (6, tex(&light.environment)),
+                (6, tex(self.oak(v, light))),
                 (7, tex(&targets.normals)),
                 (9, mass.as_entire_binding()),
             ],
@@ -1242,6 +1242,8 @@ fn interactive_frames_reuse_only_matching_resources() -> Result<()> {
     let full = gpu.render(&model, &view)?;
     for bg in [
         Background::Studio,
+        Background::Oak,
+        Background::Custom([100, 115, 245]),
         Background::Glass,
         Background::Mat,
         Background::Stone,
