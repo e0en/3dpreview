@@ -16,7 +16,7 @@ import {
   refinementDelay,
 } from "./quality";
 import studioURL from "./studio.bin?url";
-import { unpackLighting } from "./probe";
+
 import layouts from "./sceneLayout.json";
 import { writeMaterials } from "./sceneUniforms";
 import lights from "./studio.json";
@@ -253,7 +253,7 @@ export async function renderer(
     );
   const [
     { device, ctx, format, module, uniforms, volume, canvasUsage, compare },
-    probe,
+    packedLighting,
     oakImage,
     optics,
   ] = await Promise.all([
@@ -263,15 +263,14 @@ export async function renderer(
         throw Error("Cannot load studio lighting.");
       return new Response(
         response.body.pipeThrough(new DecompressionStream("gzip")),
-      )
-        .arrayBuffer()
-        .then((data) => unpackLighting(new Uint8Array(data)));
+      ).arrayBuffer();
     }),
     fetch(oakURL)
       .then((response) => response.blob())
       .then((blob) => createImageBitmap(blob)),
     loadMedium(),
   ]);
+  const probe = optics.unpackLighting(new Uint8Array(packedLighting));
   const layout = device.createBindGroupLayout({
     entries: [
       {

@@ -566,3 +566,14 @@ pub extern "C" fn profile() -> *const f64 {
         j.profile.as_ptr()
     })
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lighting() -> *const u8 {
+    JOB.with_borrow_mut(|job| {
+        let Ok(decoded) = crate::unpack_lighting(&job.input) else {
+            return std::ptr::null();
+        };
+        job.input = decoded;
+        job.input.as_ptr()
+    })
+}

@@ -199,13 +199,12 @@ impl Renderer {
             1.,
             1.,
         ]);
-        // Match the split-byte RGBA16F deltas written by studio.mjs.
         let mut packed = Vec::new();
         flate2::read::GzDecoder::new(&include_bytes!("../../src/studio.bin")[..])
             .read_to_end(&mut packed)?;
-        let (low, high) = packed.split_at(packed.len() / 2);
-        let mut deltas = low.iter().zip(high);
-        let mut channels = [0u16; 4];
+        let lighting = crate::unpack_lighting(&packed)?;
+        drop(packed);
+        let mut remaining = lighting.as_slice();
         let mut upload = |width, height, layers, levels| -> Result<TextureView> {
             let t = device.create_texture(&TextureDescriptor {
                 label: None,
@@ -223,19 +222,15 @@ impl Renderer {
             });
             for level in 0..levels {
                 let (w, h) = (width >> level, height >> level);
-                let mut data = vec![0; (w * h * layers * 8) as usize];
-                for (i, word) in data.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                    let (&lo, &hi) = deltas.next().context("truncated studio lighting")?;
-                    let channel = &mut channels[i % 4];
-                    *channel = channel.wrapping_add(u16::from_le_bytes([lo, hi]));
-                    *word = channel.to_le_bytes();
-                }
+                let data = remaining
+                    .split_off(..(w * h * layers * 8) as usize)
+                    .context("truncated studio lighting")?;
                 queue.write_texture(
                     TexelCopyTextureInfo {
                         mip_level: level,
                         ..t.as_image_copy()
                     },
-                    &data,
+                    data,
                     TexelCopyBufferLayout {
                         offset: 0,
                         bytes_per_row: Some(w * 8),

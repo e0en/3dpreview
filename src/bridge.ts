@@ -11,6 +11,7 @@ type Core = {
   stream(binary: boolean, len: number, archive: boolean): number;
   slice(): number;
   metadata(): number;
+  lighting(): number;
 
   sample(count: number): number;
   rings(next: number): void;
@@ -248,6 +249,14 @@ export function optics(module: WebAssembly.Module) {
   let cachedKey: string | undefined;
   let cached: Float32Array;
   return {
+    unpackLighting(bytes: Uint8Array) {
+      const ptr = core.input(bytes.length);
+      new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes);
+      const result = core.lighting();
+      if (!result) throw Error("Truncated studio lighting.");
+      return new Uint8Array(core.memory.buffer, result, bytes.length).slice()
+        .buffer;
+    },
     materials(data: object) {
       const key = JSON.stringify(data);
       if (key !== cachedKey) {

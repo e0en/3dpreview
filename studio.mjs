@@ -1,9 +1,9 @@
 // Build the five diffuse sectors and seven reflection levels consumed by gpu.ts.
 // Angles are degrees. All lamps face the origin.
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import sharp from "sharp";
-import { packLighting, unpackLighting } from "./src/probe.ts";
+import { packLighting } from "./src/probe.ts";
 
 const pi = Math.PI;
 function direction(azimuth, elevation) {
@@ -166,8 +166,16 @@ const raw = Buffer.concat(probes);
 const packed = packLighting(
   new Uint16Array(raw.buffer, raw.byteOffset, raw.length / 2),
 );
-if (!raw.equals(Buffer.from(unpackLighting(packed))))
-  throw Error("Studio lighting failed to round-trip");
+if (process.argv.includes("--verify")) {
+  const { optics } = await import("./src/bridge.ts");
+  const module = new WebAssembly.Module(
+    readFileSync(
+      "native/target/wasm32-unknown-unknown/release/fdm_preview.wasm",
+    ),
+  );
+  if (!raw.equals(Buffer.from(optics(module).unpackLighting(packed))))
+    throw Error("Studio lighting failed to round-trip");
+}
 writeFileSync("src/studio.bin", gzipSync(packed, { level: 9 }));
 writeFileSync("src/studio.json", JSON.stringify(metadata));
 

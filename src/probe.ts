@@ -9,12 +9,3 @@ export function packLighting(words: Uint16Array) {
   }
   return bytes;
 }
-
-export function unpackLighting(bytes: Uint8Array) {
-  const words = new Uint16Array(bytes.length / 2);
-  for (let i = 0; i < words.length; i++) {
-    const delta = bytes[i] | (bytes[i + words.length] << 8);
-    words[i] = delta + (i < 4 ? 0 : words[i - 4]);
-  }
-  return words.buffer;
-}

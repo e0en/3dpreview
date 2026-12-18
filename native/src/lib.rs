@@ -6,6 +6,21 @@ mod ffi;
 mod finish;
 mod gcode;
 mod material;
+
+// Undo the split-byte RGBA16F deltas produced by studio.mjs.
+fn unpack_lighting(bytes: &[u8]) -> Result<Vec<u8>> {
+    ensure!(bytes.len().is_multiple_of(8), "truncated studio lighting");
+    let (low, high) = bytes.split_at(bytes.len() / 2);
+    let mut channels = [0u16; 4];
+    let mut data = Vec::with_capacity(bytes.len());
+    for (i, (&lo, &hi)) in low.iter().zip(high).enumerate() {
+        let channel = &mut channels[i % 4];
+        *channel = channel.wrapping_add(u16::from_le_bytes([lo, hi]));
+        data.extend_from_slice(&channel.to_le_bytes());
+    }
+    Ok(data)
+}
+
 mod mixing;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
