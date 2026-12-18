@@ -109,10 +109,7 @@ pub struct Renderer {
     fill: ComputePipeline,
     reduce: ComputePipeline,
     roof: RenderPipeline,
-    normal: RenderPipeline,
-    detailed: OnceLock<[RenderPipeline; 3]>,
-    shade: RenderPipeline,
-    motion: RenderPipeline,
+    paths: [OnceLock<[RenderPipeline; 3]>; 2],
     debug_display: OnceLock<RenderPipeline>,
     cutout: RenderPipeline,
     print: ShaderModule,
@@ -379,12 +376,31 @@ fn print_pipeline(
     })
 }
 
+fn path_pipelines(device: &Device, print: &ShaderModule, detailed: bool) -> [RenderPipeline; 3] {
+    let (normal, shade) = if detailed {
+        ("sectionNormal", "sectionShade")
+    } else {
+        ("surfaceNormal", "shade")
+    };
+    [
+        print_pipeline(device, print, normal, TextureFormat::Rgba8Unorm, 1),
+        print_pipeline(device, print, shade, TextureFormat::Rgba16Float, 4),
+        print_pipeline(device, print, shade, TextureFormat::Rgba16Float, 1),
+    ]
+}
+
 impl Renderer {
     pub async fn new() -> Result<Self> {
-        Self::with_memory_hints(MemoryHints::default()).await
+        Self::for_paths(false).await
     }
 
-    pub(super) async fn with_memory_hints(memory_hints: MemoryHints) -> Result<Self> {
+    pub(super) async fn for_paths(detailed: bool) -> Result<Self> {
+        // Single-frame section exports cannot reuse large upload allocations.
+        let memory_hints = if detailed {
+            MemoryHints::MemoryUsage
+        } else {
+            MemoryHints::default()
+        };
         let adapter = Instance::default()
             .request_adapter(&RequestAdapterOptions::default())
             .await?;
@@ -427,9 +443,8 @@ impl Renderer {
         let reduce = compute("reduce");
         let pipeline = |name, format, count| print_pipeline(&device, &print, name, format, count);
         let roof = pipeline("storeLayer", TextureFormat::R8Unorm, 1);
-        let normal = pipeline("surfaceNormal", TextureFormat::Rgba8Unorm, 1);
-        let shade = pipeline("shade", TextureFormat::Rgba16Float, 4);
-        let motion = pipeline("shade", TextureFormat::Rgba16Float, 1);
+        let paths = [OnceLock::new(), OnceLock::new()];
+        paths[usize::from(detailed)].get_or_init(|| path_pipelines(&device, &print, detailed));
         let cutout = pipeline("cutout", TextureFormat::Rgba8Unorm, 1);
         if let Some(error) = device.pop_error_scope().await {
             anyhow::bail!("{error}")
@@ -535,9 +550,7 @@ impl Renderer {
             device,
             queue,
             roof,
-            normal,
-            detailed: OnceLock::new(),
-            shade,
+            paths,
             debug_display: OnceLock::new(),
             cutout,
             print,
@@ -549,7 +562,6 @@ impl Renderer {
             fill,
             reduce,
             lights,
-            motion,
             panorama,
             linear,
             cache: Mutex::default(),
@@ -966,39 +978,9 @@ impl Renderer {
         }
         self.queue
             .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
-        let (normal, shade) = if detailed {
-            let pipelines = self.detailed.get_or_init(|| {
-                [
-                    print_pipeline(
-                        d,
-                        &self.print,
-                        "sectionNormal",
-                        TextureFormat::Rgba8Unorm,
-                        1,
-                    ),
-                    print_pipeline(
-                        d,
-                        &self.print,
-                        "sectionShade",
-                        TextureFormat::Rgba16Float,
-                        4,
-                    ),
-                    print_pipeline(
-                        d,
-                        &self.print,
-                        "sectionShade",
-                        TextureFormat::Rgba16Float,
-                        1,
-                    ),
-                ]
-            });
-            (&pipelines[0], &pipelines[1 + usize::from(v.moving)])
-        } else {
-            (
-                &self.normal,
-                if v.moving { &self.motion } else { &self.shade },
-            )
-        };
+        let pipelines = self.paths[usize::from(detailed)]
+            .get_or_init(|| path_pipelines(d, &self.print, detailed));
+        let (normal, shade) = (&pipelines[0], &pipelines[1 + usize::from(v.moving)]);
         let scene = |p: &RenderPipeline, section: Option<&Buffer>| {
             group(
                 d,

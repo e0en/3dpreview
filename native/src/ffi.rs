@@ -208,8 +208,17 @@ pub unsafe extern "C" fn fdm_render_sections_png(
         let path = OsStr::from_bytes(unsafe { CStr::from_ptr(output) }.to_bytes());
         let view = unsafe { parse_view(view_json) }?;
         let input = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
-        let model = Model::from_sections(BufReader::with_capacity(256 * 1024, File::from(input)))?;
-        model.render_png(&view, path)?;
+        // Read the cached geometry while the driver initializes the device.
+        // Join even on failure so the borrowed input is idle when we return.
+        let (model, renderer) = std::thread::scope(|scope| {
+            let load = scope.spawn(move || {
+                Model::from_sections(BufReader::with_capacity(256 * 1024, File::from(input)))
+            });
+            let renderer = pollster::block_on(Renderer::for_paths(true));
+            (load.join(), renderer)
+        });
+        let model = model.map_err(|_| anyhow::anyhow!("section reader failed"))??;
+        model.write_png(&renderer?, &view, path)?;
         Ok(1)
     })
 }
