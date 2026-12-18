@@ -6,7 +6,7 @@ use std::{
 };
 
 fn main() -> Result<()> {
-    const USAGE: &str = "usage: fdm-preview [--model-only] [--view VIEW.json] [--plate ENTRY | --slice SETTINGS.json] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]";
+    const USAGE: &str = "usage: fdm-preview [--model-only] [--mtl FILE] [--view VIEW.json] [--plate ENTRY | --slice SETTINGS.json] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]";
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "--help" || a == "-h") {
         println!(
@@ -16,11 +16,13 @@ fn main() -> Result<()> {
     }
     let mut view = View::default();
     let mut plate = None;
+    let mut mtl = None;
     let mut settings = None;
     let mut model_only = false;
     while let Some(flag) = args.next_if(|s| s.to_string_lossy().starts_with("--")) {
         match flag.to_str() {
             Some("--model-only") => model_only = true,
+            Some("--mtl") => mtl = Some(args.next().context(USAGE)?),
             Some("--view") => {
                 view = serde_json::from_reader(File::open(args.next().context(USAGE)?)?)?
             }
@@ -59,6 +61,7 @@ fn main() -> Result<()> {
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
+    ensure!(mtl.is_none() || ext == "obj", "--mtl requires OBJ input.");
     let mesh = matches!(ext.as_str(), "stl" | "obj" | "step" | "stp");
     ensure!(
         settings.is_none() || mesh || ext == "3mf",
@@ -79,7 +82,13 @@ fn main() -> Result<()> {
         };
         file.take(limit + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 <= limit, "Input exceeds size limit.");
-        if mesh || settings.is_some() {
+        if let Some(path) = mtl {
+            let mut library = vec![];
+            File::open(path)?
+                .take((4 << 20) + 1)
+                .read_to_end(&mut library)?;
+            Model::slice_obj(&bytes, &library, settings.unwrap_or_default())?
+        } else if mesh || settings.is_some() {
             Model::slice_file(&bytes, &ext, settings.unwrap_or_default())?
         } else {
             Model::from_bytes(&bytes, plate.as_deref())?

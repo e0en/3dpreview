@@ -223,3 +223,29 @@ pub unsafe extern "C" fn fdm_slice_mesh(
         Ok(1)
     })
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_slice_obj(
+    ctx: *mut FdmPreview,
+    obj: *const u8,
+    len: usize,
+    mtl: *const u8,
+    mtl_len: usize,
+    settings: *const c_char,
+) -> i32 {
+    guard(|| {
+        let ctx = unsafe { ctx.as_mut() }.context("null handle")?;
+        ensure!(
+            !obj.is_null() && !mtl.is_null() && len <= 200 << 20 && mtl_len <= 4 << 20,
+            "Invalid OBJ or MTL buffer."
+        );
+        ctx.model = unsafe {
+            Model::slice_obj(
+                slice::from_raw_parts(obj, len),
+                slice::from_raw_parts(mtl, mtl_len),
+                slice_settings(settings)?,
+            )?
+        };
+        Ok(1)
+    })
+}

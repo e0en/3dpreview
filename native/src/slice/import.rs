@@ -19,7 +19,7 @@ impl Model {
                 strip_collapsed_base(&mut faces);
                 Self::slice_mesh(&faces, settings)
             }
-            "obj" => Self::slice_mesh(&obj(std::str::from_utf8(bytes)?)?, settings),
+            "obj" => Self::slice_obj(bytes, b"", settings),
             "3mf" => super::project::slice(bytes, settings),
             _ => bail!("Expected STL, OBJ, STEP or 3MF mesh."),
         }
@@ -70,70 +70,143 @@ fn stl(bytes: &[u8]) -> Result<Vec<Triangle>> {
     Ok(faces)
 }
 
-fn obj(text: &str) -> Result<Vec<Triangle>> {
-    let mut vertices = Vec::<DVec3>::new();
-    let mut faces = Vec::new();
+fn diffuse_colors(text: &str) -> std::collections::HashMap<String, String> {
+    let mut colors = std::collections::HashMap::new();
+    let mut name = String::new();
     for line in text.lines() {
         let mut fields = line.split('#').next().unwrap().split_ascii_whitespace();
         match fields.next() {
-            Some("v") => {
-                ensure!(vertices.len() < 3 * MAX_FACES, "Too many OBJ vertices.");
-                let mut v = [0.; 3];
-                for c in &mut v {
-                    *c = fields.next().context("Incomplete OBJ vertex.")?.parse()?;
-                }
-                let p = DVec3::from_array(v);
-                ensure!(
-                    p.is_finite() && p.abs().max_element() <= 1e7,
-                    "Invalid OBJ coordinate."
-                );
-                vertices.push(p);
-            }
-            Some("f") => {
-                let mut polygon = vec![];
-                for entry in fields {
-                    let id = entry.split('/').next().unwrap().parse::<isize>()?;
-                    let index = if id < 0 {
-                        vertices.len() as isize + id
-                    } else {
-                        id - 1
-                    };
-                    polygon.push(*vertices.get(index as usize).context("Invalid OBJ index.")?);
-                }
-                let n = polygon.len();
-                ensure!(
-                    n >= 3 && n - 2 <= MAX_FACES - faces.len(),
-                    "Invalid OBJ face count."
-                );
-                if n == 3 {
-                    faces.push([
-                        polygon[0].to_array(),
-                        polygon[1].to_array(),
-                        polygon[2].to_array(),
-                    ]);
-                    continue;
-                }
-                // Project onto the dominant face plane before triangulating concave polygons.
-                let mut area = DVec3::ZERO;
-                for i in 0..n {
-                    area += polygon[i].cross(polygon[(i + 1) % n]);
-                }
-                let axis = area.abs().max_position();
-                let flat: Vec<_> = polygon
-                    .iter()
-                    .flat_map(|p| [p[(axis + 1) % 3], p[(axis + 2) % 3]])
-                    .collect();
-                let triangles = earcutr::earcut(&flat, &[], 2)
-                    .map_err(|_| anyhow::anyhow!("Invalid OBJ polygon."))?;
-                ensure!(!triangles.is_empty(), "Empty OBJ polygon.");
-                for ids in triangles.as_chunks::<3>().0 {
-                    faces.push(ids.map(|i| polygon[i].to_array()));
+            Some("newmtl") => name = fields.collect::<Vec<_>>().join(" "),
+            Some("Kd") if !name.is_empty() => {
+                let rgb = fields.map(str::parse::<f64>).collect::<Result<Vec<_>, _>>();
+                if let Ok(rgb) = rgb
+                    && rgb.len() == 3
+                    && rgb.iter().all(|v| (0.0..=1.).contains(v))
+                {
+                    let mut color = String::from("#");
+                    for c in rgb {
+                        color.push_str(&format!("{:02X}", (c * 255.).round() as u8));
+                    }
+                    colors.insert(name.clone(), color);
                 }
             }
             _ => {}
         }
     }
-    Ok(faces)
+    colors
+}
+
+impl Model {
+    /// Resolve diffuse colors from an explicit library without following paths in the OBJ.
+    pub fn slice_obj(bytes: &[u8], mtl: &[u8], settings: SliceSettings) -> Result<Self> {
+        use super::{
+            mesh::Volume,
+            paint::{Face, Paint},
+        };
+        ensure!(
+            bytes.len() <= 200 << 20 && mtl.len() <= 4 << 20,
+            "OBJ or MTL exceeds size limit."
+        );
+        let text = std::str::from_utf8(bytes)?;
+        let colors = diffuse_colors(std::str::from_utf8(mtl)?);
+        let mut slots = Vec::new();
+        let mut color = None;
+        let mut tools = vec![];
+        let mut vertices = Vec::<DVec3>::new();
+        let mut faces = Vec::new();
+        for line in text.lines() {
+            let mut fields = line.split('#').next().unwrap().split_ascii_whitespace();
+            match fields.next() {
+                Some("v") => {
+                    ensure!(vertices.len() < 3 * MAX_FACES, "Too many OBJ vertices.");
+                    let mut v = [0.; 3];
+                    for c in &mut v {
+                        *c = fields.next().context("Incomplete OBJ vertex.")?.parse()?;
+                    }
+                    let p = DVec3::from_array(v);
+                    ensure!(
+                        p.is_finite() && p.abs().max_element() <= 1e7,
+                        "Invalid OBJ coordinate."
+                    );
+                    vertices.push(p);
+                }
+                Some("usemtl") => color = colors.get(&fields.collect::<Vec<_>>().join(" ")),
+                Some("f") => {
+                    let slot = if let Some(i) = slots.iter().position(|c| *c == color) {
+                        i
+                    } else {
+                        ensure!(slots.len() < 32, "Too many OBJ materials.");
+                        slots.push(color);
+                        slots.len() - 1
+                    };
+                    let mut polygon = vec![];
+                    for entry in fields {
+                        let id = entry.split('/').next().unwrap().parse::<isize>()?;
+                        let index = if id < 0 {
+                            vertices.len() as isize + id
+                        } else {
+                            id - 1
+                        };
+                        polygon.push(*vertices.get(index as usize).context("Invalid OBJ index.")?);
+                    }
+                    if polygon.len() > 1 && polygon.first() == polygon.last() {
+                        polygon.pop();
+                    }
+                    let n = polygon.len();
+                    ensure!(
+                        n >= 3 && n - 2 <= MAX_FACES - faces.len(),
+                        "Invalid OBJ face count."
+                    );
+                    if n == 3 {
+                        tools.push(slot as u8);
+                        faces.push([
+                            polygon[0].to_array(),
+                            polygon[1].to_array(),
+                            polygon[2].to_array(),
+                        ]);
+                        continue;
+                    }
+                    // Project onto the dominant face plane before triangulating concave polygons.
+                    let mut area = DVec3::ZERO;
+                    for i in 0..n {
+                        area += polygon[i].cross(polygon[(i + 1) % n]);
+                    }
+                    let axis = area.abs().max_position();
+                    let flat: Vec<_> = polygon
+                        .iter()
+                        .flat_map(|p| [p[(axis + 1) % 3], p[(axis + 2) % 3]])
+                        .collect();
+                    let triangles = earcutr::earcut(&flat, &[], 2)
+                        .map_err(|_| anyhow::anyhow!("Invalid OBJ polygon."))?;
+                    ensure!(!triangles.is_empty(), "Empty OBJ polygon.");
+                    for ids in triangles.as_chunks::<3>().0 {
+                        tools.push(slot as u8);
+                        faces.push(ids.map(|i| polygon[i].to_array()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let paint = (slots.len() > 1).then(|| {
+            Paint::new(
+                faces
+                    .iter()
+                    .zip(tools)
+                    .map(|(&t, id)| Face::new(t, id))
+                    .collect(),
+            )
+        });
+        let mut model = Self::slice_volumes(
+            &[Volume {
+                mesh: &faces,
+                tool: 0,
+                paint,
+            }],
+            settings,
+        )?;
+        model.palette.filament = slots.into_iter().map(|s| s.cloned()).collect();
+        Ok(model)
+    }
 }
 
 #[cfg(feature = "step")]

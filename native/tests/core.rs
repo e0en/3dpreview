@@ -337,6 +337,19 @@ fn obj_and_ascii_stl_handle_the_same_square() -> Result<()> {
     for [x, y, z] in sides(10.).into_iter().flatten() {
         stl.push_str(&format!("vertex {x} {y} {z}\n"));
     }
+    let colored = std::str::from_utf8(obj)?
+        .replace("f 1 2", "usemtl red\nf 1 2")
+        .replace("f 2 3", "usemtl green\nf 2 3");
+    let painted = Model::slice_obj(
+        colored.as_bytes(),
+        b"newmtl red\nKd 1 0 0\nnewmtl green\nKd 0 1 0",
+        Default::default(),
+    )?;
+    assert_eq!(painted.tools().len(), 2);
+    assert_eq!(
+        painted.colors(),
+        [Some("#FF0000".into()), Some("#00FF00".into())]
+    );
     let a = Model::slice_file(obj, "model.obj", Default::default())?;
     let b = Model::slice_file(stl.as_bytes(), "model.stl", Default::default())?;
     assert_eq!(a.layers(), b.layers());

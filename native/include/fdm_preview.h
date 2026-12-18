@@ -22,6 +22,8 @@ int fdm_load(FdmPreview *ctx, const uint8_t *bytes, size_t len, const char *plat
    filename selects STL, OBJ, optional STEP or 3MF. xyz has nine doubles per triangle. */
 int fdm_slice_file(FdmPreview *ctx, const uint8_t *bytes, size_t len,
                    const char *filename, const char *settings);
+int fdm_slice_obj(FdmPreview *ctx, const uint8_t *obj, size_t len,
+                  const uint8_t *mtl, size_t mtl_len, const char *settings);
 int fdm_slice_mesh(FdmPreview *ctx, const double *xyz, size_t triangles,
                    const char *settings);
 int fdm_clear(FdmPreview *ctx);

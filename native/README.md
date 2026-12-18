@@ -17,7 +17,7 @@ cargo build --locked --release
 The executable embeds the shaders and studio lighting. It needs a graphics driver with a compatible wgpu adapter. It runs without Node.js, a browser or a web server.
 
 ```text
-fdm-preview [--model-only] [--view VIEW.json] [--plate ENTRY | --slice SETTINGS.json] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]
+fdm-preview [--model-only] [--mtl FILE] [--view VIEW.json] [--plate ENTRY | --slice SETTINGS.json] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]
 ```
 
 The default is 1024 × 768 with all layers visible. A positive layer count shows the first N layers. The output path must be new. The input stays unchanged. Use the process exit status to detect errors. The renderer uses 4× MSAA and one studio exposure. It writes straight-alpha RGBA without the web watermark. Label shared images as renders.
@@ -46,7 +46,7 @@ Check that the image shows the exposed gyroid and two walls at layer 61. The 20 
 | spiralVase | false | One continuous loop above three solid base layers |
 | fuzzy | omitted | Object with spacing and thickness in mm, and optional all flag for inner walls |
 
-The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. Contour tracing tolerates reversed winding and flat open rims. It can close one missing triangle with edges up to 0.2 mm and discard collapsed STL bases within 0.05 mm of the bottom. Prusa and Bambu face paint and 3MF material groups apply to walls and dense surfaces at 0.2 mm sampling intervals. OBJ material libraries and virtual material assignments remain in the browser. For these features in a native host, submit prepared triangles or the host's finished extrusion paths.
+The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. Contour tracing tolerates reversed winding and flat open rims. It can close one missing triangle with edges up to 0.2 mm and discard collapsed STL bases within 0.05 mm of the bottom. Prusa and Bambu face paint and 3MF material groups apply to walls and dense surfaces at 0.2 mm sampling intervals. For OBJ colors pass `--mtl colors.mtl` or supply the MTL bytes to `Model::slice_obj` or `fdm_slice_obj`. The importer reads up to 4 MiB of diffuse colors and never opens paths embedded in the model. Virtual material assignments remain in the browser. For these features in a native host, submit prepared triangles or the host's finished extrusion paths.
 
 ## Rust integration
 
