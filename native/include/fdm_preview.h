@@ -38,6 +38,12 @@ size_t fdm_tools(const FdmPreview *ctx, uint8_t *tools, size_t capacity);
    Provide at least width * height * 4 writable bytes for straight RGBA8. */
 int fdm_render(FdmPreview *ctx, uint32_t width, uint32_t height,
                const char *view_json, uint8_t *rgba, size_t capacity);
+#if defined(__unix__) || defined(__APPLE__)
+/* Read one FDMSEC01 stream from a valid borrowed descriptor, advancing its
+   offset. view_json is NULL for defaults or a UTF-8 View object.
+   output is a native path for a new PNG file. Existing files are preserved. */
+int fdm_render_sections_png(int fd, const char *view_json, const char *output);
+#endif
 #ifdef __cplusplus
 }
 #endif

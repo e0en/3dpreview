@@ -41,6 +41,23 @@ use glam::DVec3;
 pub use gpu::{Background, NormalDebug, Renderer, View};
 use sweep::Station;
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Model {
+    /// Render a single frame to a new PNG file. Existing files are preserved.
+    pub fn render_png(&self, view: &View, output: impl AsRef<std::path::Path>) -> Result<()> {
+        let renderer = pollster::block_on(Renderer::new())?;
+        let pixels = renderer.render(self, view)?;
+        let file = std::fs::File::create_new(output)?;
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), view.width, view.height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header()?;
+        writer.write_image_data(&pixels)?;
+        writer.finish()?;
+        Ok(())
+    }
+}
+
 #[derive(Default, Clone, Copy, PartialEq, serde::Deserialize)]
 pub enum Feature {
     #[default]

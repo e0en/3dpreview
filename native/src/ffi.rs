@@ -162,11 +162,7 @@ pub unsafe extern "C" fn fdm_render(
             len > 0 && !rgba.is_null() && len <= capacity && len <= isize::MAX as usize,
             "invalid output buffer"
         );
-        let mut view: View = if json.is_null() {
-            View::default()
-        } else {
-            serde_json::from_slice(unsafe { CStr::from_ptr(json) }.to_bytes())?
-        };
+        let mut view = unsafe { parse_view(json) }?;
         view.width = width;
         view.height = height;
         if ctx.renderer.is_none() {
@@ -179,6 +175,66 @@ pub unsafe extern "C" fn fdm_render(
         unsafe { ptr::copy_nonoverlapping(ctx.pixels.as_ptr(), rgba, len) };
         Ok(1)
     })
+}
+
+unsafe fn parse_view(json: *const c_char) -> Result<View> {
+    if json.is_null() {
+        return Ok(View::default());
+    }
+    Ok(serde_json::from_slice(
+        unsafe { CStr::from_ptr(json) }.to_bytes(),
+    )?)
+}
+
+#[cfg(unix)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_render_sections_png(
+    fd: i32,
+    view_json: *const c_char,
+    output: *const c_char,
+) -> i32 {
+    use std::{
+        ffi::OsStr,
+        fs::File,
+        io::BufReader,
+        os::{fd::BorrowedFd, unix::ffi::OsStrExt},
+    };
+
+    guard(|| {
+        ensure!(
+            fd >= 0 && !output.is_null(),
+            "invalid section descriptor or output path"
+        );
+        let path = OsStr::from_bytes(unsafe { CStr::from_ptr(output) }.to_bytes());
+        let view = unsafe { parse_view(view_json) }?;
+        let input = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
+        let model = Model::from_sections(BufReader::with_capacity(256 * 1024, File::from(input)))?;
+        model.render_png(&view, path)?;
+        Ok(1)
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_sections_leave_the_callers_descriptor_open() -> Result<()> {
+    use std::{
+        io::{Read, Write},
+        os::{fd::AsRawFd, unix::net::UnixStream},
+    };
+
+    let (mut input, mut source) = UnixStream::pair()?;
+    source.write_all(b"badmagic")?;
+    let result = unsafe { fdm_render_sections_png(input.as_raw_fd(), ptr::null(), c"".as_ptr()) };
+    assert_eq!(result, 0);
+    assert_eq!(
+        unsafe { CStr::from_ptr(fdm_error()) },
+        c"invalid section header"
+    );
+    source.write_all(b"x")?;
+    let mut byte = [0];
+    input.read_exact(&mut byte)?;
+    assert_eq!(byte, *b"x");
+    Ok(())
 }
 
 unsafe fn slice_settings(json: *const c_char) -> Result<crate::slice::SliceSettings> {

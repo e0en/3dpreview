@@ -1,9 +1,6 @@
 use anyhow::{Context, Result, ensure};
-use fdm_preview::{Feature, Model, Renderer, View};
-use std::{
-    fs::File,
-    io::{BufWriter, Read},
-};
+use fdm_preview::{Feature, Model, View};
+use std::{fs::File, io::Read};
 
 fn main() -> Result<()> {
     const USAGE: &str = "usage: fdm-preview [--model-only] [--mtl FILE] [--view VIEW.json] [--plate ENTRY | --slice SETTINGS.json] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]";
@@ -98,17 +95,5 @@ fn main() -> Result<()> {
             }
         }
     };
-    let renderer = pollster::block_on(Renderer::new())?;
-    let pixels = renderer.render(&model, &view)?;
-    let file = File::options()
-        .write(true)
-        .create_new(true)
-        .open(&args[1])?;
-    let mut encoder = png::Encoder::new(BufWriter::new(file), view.width, view.height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header()?;
-    writer.write_image_data(&pixels)?;
-    writer.finish()?;
-    Ok(())
+    model.render_png(&view, &args[1])
 }
