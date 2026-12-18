@@ -8,6 +8,8 @@ Inline G-code colors override BGCode block defaults. For sliced 3MF files, mixed
 
 G-code uses millimetres and the XY plane. Specify arcs with either I/J offsets or a signed R. Negative R selects the longer arc. Use I/J for full circles. The parser targets 0.03 mm chord error and caps each arc at 65,536 segments.
 
+The native CLI also accepts `-` as input for a desktop `FDMSEC01` stream on stdin. Rust callers can use `Model::from_sections`. Each ring carries eight positions in bed millimetres and eight surface normals. The renderer shares adjacent rings and uploads them only for detailed models. Density and roof blending still use the derived centreline and dimensions. Open paths need end rings from the producer.
+
 ## Build and run
 
 Use stable Rust with Cargo, Node.js 24 and npm. From the web repository root, install the web dependencies once and generate the lighting assets. Rerun `node studio.mjs` after changing the studio lights or oak texture. Both the browser and the native renderer need the generated assets.
@@ -43,6 +45,8 @@ Check the floor reflection and the hull across the center of the image. The comm
 
 - `background` accepts `studio`, `ivory`, `sage`, `slate`, `charcoal`, `mat`, `glass`, `stone`, `oak` or `{"custom":[100,115,245]}`. Set `"transparent":true` to keep the selected floor's effect on the model and omit the floor from the image. Omitting the background retains the original transparent render.
 - `temperature` ranges from 2500 to 10500 K and `intensity` from 0 to 200 percent.
+- `vfa_um` sets the CoreXY belt error amplitude from 0 to 60 µm. `belt_pitch` is 1.5 or 2 mm (default). The rotation affects both exterior bead and shell normals before material shading. The silhouette stays fixed.
+- `normal_debug` accepts `off`, `bead`, `shell`, `confidence` or `shading`. Diagnostic PNGs use a transparent background and encode normals as (N + 1) / 2 without tone mapping. Confidence is grayscale. The browser accepts the same query parameters, for example `?vfa_um=25&belt_pitch=1.5&normal_debug=shell`.
 - `samples` ranges from 1 to 256 and defaults to 1. Each still sample uses 4× MSAA. Native and browser exports use the same centered Halton sequence and average linear HDR before display conversion. Motion uses one sample without accumulation.
 - `tile_size` defaults to 4096 pixels per side before border padding. Use 2048 to match the browser’s 4K tile layout. It accepts 256 through the device texture limit. Smaller tiles reduce GPU memory use and repeat geometry processing. The complete RGBA output must fit in host memory. Each axis is limited to 32768 pixels and the total to 268435456 pixels.
 

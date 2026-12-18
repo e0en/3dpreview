@@ -10,7 +10,7 @@ fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "--help" || a == "-h") {
         println!(
-            "{USAGE}\n--model-only hides support, purge tower, skirt and brim paths.\nSTL, OBJ, optional STEP and unsliced 3MF use preview slicing. --slice forces mesh slicing with JSON settings."
+            "{USAGE}\n--model-only hides support, purge tower, skirt and brim paths.\nUse - for binary FDMSEC01 sections on stdin.\nSTL, OBJ, optional STEP and unsliced 3MF use preview slicing. --slice forces mesh slicing with JSON settings."
         );
         return Ok(());
     }
@@ -54,8 +54,6 @@ fn main() -> Result<()> {
     if args.len() == 5 {
         view.layers = Some(args[4].to_string_lossy().parse()?);
     }
-    let file = File::open(&args[0])?;
-    ensure!(file.metadata()?.len() <= 1 << 30, "input exceeds 1 GiB");
     let ext = std::path::Path::new(&args[0])
         .extension()
         .and_then(|s| s.to_str())
@@ -71,27 +69,33 @@ fn main() -> Result<()> {
         plate.is_none() || (settings.is_none() && ext == "3mf"),
         "--plate requires a sliced 3MF without --slice."
     );
-    let model = if ext == "gcode" {
-        Model::from_gcode(std::io::BufReader::new(file))?
+    let model = if args[0] == "-" {
+        Model::from_sections(std::io::BufReader::new(std::io::stdin().lock()))?
     } else {
-        let mut bytes = Vec::new();
-        let limit = if mesh || ext == "3mf" {
-            200 << 20
+        let file = File::open(&args[0])?;
+        ensure!(file.metadata()?.len() <= 1 << 30, "input exceeds 1 GiB");
+        if ext == "gcode" {
+            Model::from_gcode(std::io::BufReader::new(file))?
         } else {
-            1 << 30
-        };
-        file.take(limit + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 <= limit, "Input exceeds size limit.");
-        if let Some(path) = mtl {
-            let mut library = vec![];
-            File::open(path)?
-                .take((4 << 20) + 1)
-                .read_to_end(&mut library)?;
-            Model::slice_obj(&bytes, &library, settings.unwrap_or_default())?
-        } else if mesh || settings.is_some() {
-            Model::slice_file(&bytes, &ext, settings.unwrap_or_default())?
-        } else {
-            Model::from_bytes(&bytes, plate.as_deref())?
+            let mut bytes = Vec::new();
+            let limit = if mesh || ext == "3mf" {
+                200 << 20
+            } else {
+                1 << 30
+            };
+            file.take(limit + 1).read_to_end(&mut bytes)?;
+            ensure!(bytes.len() as u64 <= limit, "Input exceeds size limit.");
+            if let Some(path) = mtl {
+                let mut library = vec![];
+                File::open(path)?
+                    .take((4 << 20) + 1)
+                    .read_to_end(&mut library)?;
+                Model::slice_obj(&bytes, &library, settings.unwrap_or_default())?
+            } else if mesh || settings.is_some() {
+                Model::slice_file(&bytes, &ext, settings.unwrap_or_default())?
+            } else {
+                Model::from_bytes(&bytes, plate.as_deref())?
+            }
         }
     };
     let renderer = pollster::block_on(Renderer::new())?;
