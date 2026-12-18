@@ -1,0 +1,112 @@
+use super::*;
+
+/// Match the browser's copyFrame pass. Keep RGB and coverage linear until display.
+pub(super) struct Accumulation<'a> {
+    pipeline: &'a RenderPipeline,
+    bindings: BindGroup,
+    pub(super) average: TextureView,
+}
+
+impl<'a> Accumulation<'a> {
+    pub(super) fn new(renderer: &'a Renderer, targets: &Targets) -> Self {
+        let d = &renderer.device;
+        let pipeline = renderer.accumulate.get_or_init(|| {
+            print_pipeline(
+                d,
+                &renderer.print,
+                "copyFrame",
+                TextureFormat::Rgba16Float,
+                1,
+            )
+        });
+        let bindings = group(
+            d,
+            pipeline.get_bind_group_layout(0),
+            [(1, tex(&targets.hdr))],
+        );
+        let average = d
+            .create_texture(&TextureDescriptor {
+                label: Some("Average HDR"),
+                size: targets.size,
+                dimension: TextureDimension::D2,
+                mip_level_count: 1,
+                sample_count: 1,
+                format: TextureFormat::Rgba16Float,
+                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        Self {
+            pipeline,
+            bindings,
+            average,
+        }
+    }
+
+    pub(super) fn blend(&self, cmd: &mut CommandEncoder, sample: u32) {
+        let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: &self.average,
+                resolve_target: None,
+                depth_slice: None,
+                ops: Operations {
+                    load: if sample == 0 {
+                        LoadOp::Clear(Color::TRANSPARENT)
+                    } else {
+                        LoadOp::Load
+                    },
+                    store: StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        let w = 1. / f64::from(sample + 1);
+        pass.set_pipeline(self.pipeline);
+        pass.set_bind_group(0, &self.bindings, &[]);
+        pass.set_blend_constant(Color {
+            r: w,
+            g: w,
+            b: w,
+            a: w,
+        });
+        pass.draw(0..3, 0..1);
+    }
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn still_samples_refine_coverage_without_contaminating_other_frames() -> Result<()> {
+    let gpu = pollster::block_on(Renderer::new())?;
+    let mut model = Model::default();
+    model.push_path(
+        &[[0., 0., 0.2], [10., 2., 0.2]],
+        0.45,
+        0.2,
+        0,
+        Feature::Wall,
+        0,
+    )?;
+    let mut view = View {
+        width: 151,
+        height: 105,
+        ..Default::default()
+    };
+    let first = gpu.render(&model, &view)?;
+    view.samples = 8;
+    let refined = gpu.render(&model, &view)?;
+    let coverage = |pixels: &[u8]| {
+        pixels
+            .chunks_exact(4)
+            .map(|p| p[3])
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    assert!(coverage(&refined).len() > coverage(&first).len());
+    assert_eq!(refined, gpu.render(&model, &view)?);
+    view.samples = 1;
+    assert_eq!(first, gpu.render(&model, &view)?);
+    for samples in [0, 257] {
+        view.samples = samples;
+        assert!(gpu.render(&model, &view).is_err());
+    }
+    Ok(())
+}

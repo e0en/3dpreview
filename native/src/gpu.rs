@@ -4,6 +4,7 @@ use std::io::Read;
 use std::sync::{Arc, Mutex, OnceLock};
 use wgpu::{util::DeviceExt, *};
 
+mod accumulation;
 mod ground;
 pub use ground::Background;
 const SCENE: &str = include_str!("../../src/scene.wgsl");
@@ -27,6 +28,8 @@ pub struct View {
     pub pan: [f32; 2],
     /// Use a single sample during interaction instead of 4× MSAA.
     pub moving: bool,
+    /// Number of centered and jittered HDR samples for stills, from 1 to 256.
+    pub samples: u32,
     /// Reproject previous frames during motion. Requires two extra HDR targets.
     pub temporal: bool,
     /// Studio (0), softbox (1), or side light (2).
@@ -55,6 +58,7 @@ impl Default for View {
             zoom: 1.,
             pan: [0.; 2],
             moving: false,
+            samples: 1,
             temporal: false,
             light: 0,
             temperature: 6500,
@@ -88,6 +92,7 @@ pub struct Renderer {
     motion: RenderPipeline,
     cutout: RenderPipeline,
     print: ShaderModule,
+    accumulate: OnceLock<RenderPipeline>,
     orbit: OnceLock<RenderPipeline>,
     lights: Vec<Light>,
     cache: Mutex<Cache>,
@@ -275,7 +280,19 @@ fn print_pipeline(
     };
     let orbit = name == "resolveOrbit";
     let screen = !matches!(name, "shade" | "surfaceNormal" | "storeLayer");
-    let mut targets = vec![Some(format.into())];
+    let mut color: ColorTargetState = format.into();
+    if name == "copyFrame" {
+        let blend = BlendComponent {
+            src_factor: BlendFactor::Constant,
+            dst_factor: BlendFactor::OneMinusConstant,
+            operation: BlendOperation::Add,
+        };
+        color.blend = Some(BlendState {
+            color: blend,
+            alpha: blend,
+        });
+    }
+    let mut targets = vec![Some(color)];
     if orbit {
         targets.push(Some(TextureFormat::Rgba16Float.into()));
     }
@@ -480,6 +497,7 @@ impl Renderer {
             shade,
             cutout,
             print,
+            accumulate: OnceLock::new(),
             orbit: OnceLock::new(),
             floor: OnceLock::new(),
             transmission,
@@ -709,6 +727,8 @@ impl Renderer {
     /// Reuse the caller's RGBA storage across frames. Calls on one renderer are serialized.
     pub fn render_into(&self, m: &Model, v: &View, pixels: &mut Vec<u8>) -> Result<()> {
         let d = &self.device;
+        ensure!((1..=256).contains(&v.samples), "invalid sample count");
+        let samples = if v.moving { 1 } else { v.samples };
         let (width, height) = (v.width, v.height);
         let limit = d.limits().max_texture_dimension_2d;
         ensure!(
@@ -753,7 +773,7 @@ impl Renderer {
             });
             *revision = Some(m.revision.clone());
         }
-        let data = Self::scene_data(light.scene, m, v, *profile)?;
+        let mut data = Self::scene_data(light.scene, m, v, *profile)?;
         let hidden = data[scene::PAN + 2] as u32;
         let uniforms = &self.uniforms;
 
@@ -950,22 +970,43 @@ impl Renderer {
                 }),
             )],
         );
-        draw(
-            &mut cmd,
-            &self.normal,
-            &targets.normals,
-            None,
-            Some(&targets.depth),
-            &[scene(&self.normal)],
-        );
-        draw(
-            &mut cmd,
-            shade,
-            targets.multisample.as_ref().unwrap_or(&targets.hdr),
-            targets.multisample.as_ref().map(|_| &targets.hdr),
-            Some(&targets.shade_depth),
-            &[scene(shade), lighting, ground],
-        );
+        let average = (samples > 1).then(|| accumulation::Accumulation::new(self, targets));
+        let normals = [scene(&self.normal)];
+        let bindings = [scene(shade), lighting, ground];
+        let pan = [data[scene::PAN], data[scene::PAN + 1]];
+        for sample in 0..samples {
+            if sample > 0 {
+                // Submit before changing the shared camera uniform for the next sample.
+                self.queue.submit([cmd.finish()]);
+                cmd = d.create_command_encoder(&Default::default());
+                let dx = 2. * crate::camera::jitter(sample, 0.75, false) / f64::from(v.width);
+                let dy = 2. * crate::camera::jitter(sample, 0.75, true) / f64::from(v.height);
+                data[scene::PAN] = (f64::from(pan[0]) + dx) as f32;
+                data[scene::PAN + 1] = (f64::from(pan[1]) - dy) as f32;
+                data[scene::ODD_SAMPLE] = (sample % 2) as f32;
+                self.queue
+                    .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
+            }
+            draw(
+                &mut cmd,
+                &self.normal,
+                &targets.normals,
+                None,
+                Some(&targets.depth),
+                &normals,
+            );
+            draw(
+                &mut cmd,
+                shade,
+                targets.multisample.as_ref().unwrap_or(&targets.hdr),
+                targets.multisample.as_ref().map(|_| &targets.hdr),
+                Some(&targets.shade_depth),
+                &bindings,
+            );
+            if let Some(acc) = &average {
+                acc.blend(&mut cmd, sample);
+            }
+        }
         if let Some(history) = &targets.history {
             let orbit = if floor.is_some() {
                 &self.floor().orbit
@@ -1011,7 +1052,8 @@ impl Renderer {
             } else {
                 &self.cutout
             };
-            let display = group(d, output.get_bind_group_layout(0), [(1, tex(&targets.hdr))]);
+            let hdr = average.as_ref().map_or(&targets.hdr, |acc| &acc.average);
+            let display = group(d, output.get_bind_group_layout(0), [(1, tex(hdr))]);
             draw(
                 &mut cmd,
                 output,
