@@ -1,6 +1,8 @@
 //! Native FDM preview. Distances are in millimetres.
 mod bgcode;
 mod camera;
+#[path = "shared/color.rs"]
+mod color;
 mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
@@ -26,6 +28,8 @@ fn unpack_lighting(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 mod mixing;
+#[path = "shared/optics.rs"]
+mod optics;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 pub use finish::{Material, Preset};
