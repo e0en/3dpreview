@@ -504,7 +504,7 @@ impl Renderer {
         let presets: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../../src/studio.json"))?;
         let mut lights = Vec::new();
-        for light in presets {
+        for mut light in presets {
             let mut scene = [0.; scene::FLOATS];
 
             for i in 0..scene::DIRECTIONS_COUNT {
@@ -528,6 +528,12 @@ impl Renderer {
                 1.,
                 1.,
             ]);
+            let rays: Vec<f32> = serde_json::from_value(light["floorRays"].take())?;
+            ensure!(
+                rays.len() == scene::FLOOR_RAYS_COUNT * scene::FLOOR_RAYS_STRIDE,
+                "invalid floor rays"
+            );
+            scene[scene::FLOOR_RAYS..scene::FLOOR_RAYS + rays.len()].copy_from_slice(&rays);
             lights.push(Light {
                 scene,
                 irradiance: upload(64, 32, 5, 1)?,
@@ -1155,7 +1161,6 @@ impl Renderer {
                 let dy = 2. * jy / f64::from(v.height);
                 data[scene::PAN] = (f64::from(pan[0]) + dx) as f32;
                 data[scene::PAN + 1] = (f64::from(pan[1]) - dy) as f32;
-                data[scene::ODD_SAMPLE] = (sample % 2) as f32;
                 self.queue
                     .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
             }
@@ -1417,7 +1422,7 @@ fn web_scene_camera_and_material_parity() -> Result<()> {
                 || (scene::INCLUSIONS..scene::BEAD_PROFILE).contains(i)
                 || (scene::COLUMN_EXTENT..scene::BANANA).contains(i)
                 || *i == scene::TRANSMITTING
-                || (scene::HALF_XY..scene::ODD_SAMPLE).contains(i)
+                || (scene::HALF_XY..scene::HALF_XY + 2).contains(i)
         })
     {
         let web = f32::from_ne_bytes(*bytes);

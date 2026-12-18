@@ -163,7 +163,7 @@ fn volumeInterval(origin:vec3f,dir:vec3f,size:f32)->vec2f {
 }
 
 // The cone footprint selects the density mip. Distances are in millimetres.
-fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32)->f32 {
+fn conePath(p:vec3f,dir:vec3f,aperture:f32,cutoff:f32)->vec2f {
   let pitch=s.center.w;
   let size=pitch*s.size.w;
   let origin=p-s.center.xyz;
@@ -172,42 +172,60 @@ fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32)->f32 {
   let stop=bounds.y;
   var stepLength=max(.85*pitch,start*aperture*.45);
   var openArea=1.;
-  for(var i=0;i<21&&start<stop&&openArea>.01;i++){
+  var mass=0.;
+  for(var i=0;i<21&&start<stop&&openArea>cutoff;i++){
     let interval=min(stepLength,stop-start);
     let t=start+interval*.5;
     let lod=clamp(log2(max(1.,t*aperture/pitch)),0.,4.);
     let uv=(origin+dir*t)/size+.5;
-    openArea*=1.-textureSampleLevel(density,volumeSampler,uv,lod).r;
+    let fill=textureSampleLevel(density,volumeSampler,uv,lod).r;
+    openArea*=1.-fill;
+    mass+=fill*interval;
     start+=interval;
     stepLength*=1.23;
   }
-  return openArea;
+  return vec2f(openArea,mass);
+}
+fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32)->f32 {
+  return conePath(p,dir,aperture,.01).x;
 }
 fn sky(r:vec3f,width:f32)->vec3f {
   return textureSampleLevel(environment,panoramaSampler,panorama(r),width*6.).rgb;
 }
-fn surfaceReflection(n:vec3f,axis:vec3f,width:f32,sigma:f32,floorHeight:f32)->vec3f {
-  if(sigma<.001){return sky(reflect(-s.eye.xyz,n),width);}
+fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32,sheen:bool)->vec3f {
+  let ray=reflect(-s.eye.xyz,normal);
+  var light=sky(ray,width);
+  if(sheen){return light;}
+  if(ray.z<-.002){
+    let height=max(0.,origin.z-s.center.z+s.size.z)/(s.eye.w*.2);
+    let weight=smoothstep(-.173648,0.,s.eye.z)*(1.-width)*(1.-smoothstep(.7,2.5,height/(-ray.z)));
+    light=mix(light,linear(s.background.rgb),weight);
+  }
+  // A closed cone can still transmit light through the remaining material.
+  let transmitting=useTransmission && s.materials[slot].finish.x>0.;
+  let path=conePath(origin,ray,width*width,select(0.,-1.,transmitting));
+  let covered=1.-path.x;
+  if(transmitting && covered>0.){
+    let through=slab(s.media[slot],path.y/covered).transmission;
+    return light*(path.x+covered*through);
+  }
+  return light*path.x;
+}
+fn surfaceReflection(origin:vec3f,n:vec3f,axis:vec3f,width:f32,sigma:f32,slot:u32,sheen:bool)->vec3f {
+  if(sigma<=.001){return reflectedRay(origin,n,width,slot,sheen);}
   var result=vec3f(0);
   var sum=0.;
-  // Interleave the 17 glossy reflection directions across successive
-  // refinement samples. A moving view keeps the centered nine directions.
-  let offset=select(0.,.5,floorHeight>=0. && width<.25 && s.oddSample!=0.);
-  for(var i=-4;i<=4;i++){
-    if(i==4 && offset>0.){break;}
-    let x=.52*(f32(i)+offset);
+  // Resolve occlusion separately for each slope before averaging radiance.
+  let taps=select(4,8,width<.25 && !sheen);
+  for(var i=-taps;i<=taps;i++){
+    let x=2.08*f32(i)/f32(taps);
     let flank=n*cos(x*sigma)+axis*sin(x*sigma);
     let w=exp(-.5*x*x)*max(0.,dot(flank,s.eye.xyz));
-    let ray=reflect(-s.eye.xyz,flank);
-    var light=sky(ray,width);
-    if(floorHeight>=0. && ray.z<0.){
-      let weight=(1.-width)*(1.-smoothstep(.7,2.5,floorHeight/(-ray.z)));
-      light=mix(light,linear(s.background.rgb),weight);
-    }
-    result+=w*light;
+    if(w<=0.){continue;}
+    result+=w*reflectedRay(origin,flank,width,slot,sheen);
     sum+=w;
   }
-  return result/max(sum,.0001);
+  return result/max(sum,1e-6);
 }
 fn densityAt(uv:vec3f)->f32 {
   return textureSampleLevel(density,volumeSampler,uv,0.).g;
@@ -597,19 +615,14 @@ override useCarbon:bool = true;
   let a004=min(ab.x*ab.x,exp2(-9.28*facing))*ab.x+ab.y;
   let dfg=vec2f(-1.04,1.04)*a004+ab.zw;
   let width=sqrt(rough*rough+.020*(1.-detail));
-  let ray=reflect(-s.eye.xyz,n);
-  // Each unresolved flank sees a different part of the floor and studio.
-  let perSlope=(bits&8u)!=0u && spread>=.001 && floorInfluence>0.;
-  let height=(origin.z-s.center.z+s.size.z)/(s.eye.w*.2);
-  let groundWeight=floorInfluence*(1.-width)*(1.-smoothstep(.7,2.5,height/max(.001,-ray.z)));
-  let specular=surfaceReflection(n,axis,width,spread,select(-1.,max(0.,height),perSlope));
-  let reflected=mix(specular,linear(s.background.rgb),select(groundWeight,0.,perSlope))*coneVisibility(origin,ray,width*width);
+  let reflectionSpread=select(0.,spread,length(across)>.001);
+  let reflected=surfaceReflection(origin,n,axis,width,reflectionSpread,f.slot,false);
   let reflectance=clamp(.04*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
     col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,(bits&8u)!=0u,mixedWall);
   }
   if(useSilk && m.finish.y>0.){
-    let silk=surfaceReflection(n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)),-1.);
+    let silk=surfaceReflection(origin,n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)),f.slot,true);
     let sheen=mix(pigment,sqrt(pigment),.22)*silk*1.22;
     col=mix(col,sheen,.90*clamp(dfg.x,0.,1.));
   }
@@ -742,12 +755,37 @@ fn floorVisibility(origin:vec3f,dir:vec3f,aperture:f32)->vec3f {
   return vec3f(open)+(1.-open)*through;
 }
 
+// Stay below one cell per step. Only the base density level resolves
+// separate walls. Stop once the ray crosses an opaque strand.
+fn opaqueFloorVisibility(p:vec3f,dir:vec3f)->f32 {
+  let bounds=volumeInterval(p,dir,s.size.w);
+  var mass=0.;
+  for(var t=bounds.x;t<bounds.y;t+=.75){
+    let step=min(.75,bounds.y-t);
+    let uv=(p+(t+.5*step)*dir)/s.size.w+.5;
+    mass+=step*textureSampleLevel(density,volumeSampler,uv,0.).r;
+    if(mass>=.5){return 0.;}
+  }
+  return 1.-smoothstep(0.,.5,mass);
+}
+
 // Cache relative incident light on the table.
 // Sample an extended source around each studio direction.
 @fragment fn floorLight(@builtin(position) pos:vec4f)->@location(0) vec4f {
   let p=vec3f(pos.xy-1.5*s.size.w,-s.size.z/s.center.w);
   var total=vec3f(0);
   var incident=vec3f(0);
+  if(s.transmitting==0.){
+    // Match the desktop atlas. Keep the centre at voxel pitch and stretch
+    // the outer quarters to cover long shadows from low studio emitters.
+    let q=p.xy/(1.5*s.size.w);
+    let outer=.25/max(1.-abs(q),vec2f(1e-6));
+    let xy=sign(q)*select(abs(q),outer,abs(q)>vec2f(.5))*(1.5*s.size.w);
+    for(var i=0u;i<192u;i+=2u){
+      incident+=s.floorRays[i+1u].rgb*opaqueFloorVisibility(vec3f(xy,p.z),s.floorRays[i].xyz);
+    }
+    return vec4f(incident,1.);
+  }
   for(var i=0u;i<5u;i++){
     let sector=textureSampleLevel(irradiance,panoramaSampler,vec2f(.5,0),i,0.).rgb;
     let dir=s.directions[i].xyz;
@@ -773,6 +811,12 @@ fn floorVisibility(origin:vec3f,dir:vec3f,aperture:f32)->vec3f {
 }
 fn groundLight(q:vec3f)->vec3f {
   let coord=q.xy/(3.*s.size.w*s.center.w);
+  if(s.transmitting==0.){
+    let q=2.*coord;
+    let outer=1.-.25/max(abs(q),vec2f(.5));
+    let uv=.5+.5*sign(q)*select(abs(q),outer,abs(q)>vec2f(.5));
+    return textureSampleLevel(shadowMap,volumeSampler,uv,0.).rgb;
+  }
   let uv=coord+.5;
   let light=textureSampleLevel(shadowMap,volumeSampler,uv,0.).rgb;
   let edge=smoothstep(.36,.5,max(abs(coord.x),abs(coord.y)));

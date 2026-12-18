@@ -140,7 +140,7 @@ impl Material {
             flags as f32,
         ]);
         let mut optical = [0.; medium::FLOATS];
-        if blend {
+        if blend || clear > 0. {
             let reference = profile.map_or(0., |p| p.reference.unwrap_or(p.clear));
             let scatter = profile.map_or(1., |p| p.scatter);
             let amount = if clear == 0. && self.preset != Mix {
@@ -216,6 +216,20 @@ pub(crate) fn calibrated(color: [u8; 3]) -> bool {
     PROFILES
         .iter()
         .any(|p| rgb(&p.color) == color || p.aliases.iter().any(|s| rgb(s) == color))
+}
+
+#[test]
+fn clear_material_has_reflection_extinction_without_color_mixing() -> Result<()> {
+    let material = Material {
+        transmission: Some(0.6),
+        ..Default::default()
+    };
+    let color = [42, 116, 185];
+    let (_, optical) = material.uniforms(color, false, None)?;
+    let (_, mixed) = material.uniforms(color, true, None)?;
+    assert_eq!(optical, mixed);
+    assert!(optical[medium::ABSORPTION] > optical[medium::ABSORPTION + 2]);
+    Ok(())
 }
 
 #[test]

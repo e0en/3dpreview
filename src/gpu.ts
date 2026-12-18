@@ -1273,7 +1273,7 @@ export async function renderer(
     u.set(placement, s.banana);
 
     u.set([softness, ...lightGain(v)], s.light);
-    u[s.oddSample] = sample % 2;
+    u.set(lights[v.light].floorRays, s.floorRays);
     u.set(beltVfa, s.beltVfa);
     u[s.normalDebug] = normalDebug;
     u[s.pan + 2] = v.hidden;

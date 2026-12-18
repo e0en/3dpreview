@@ -445,6 +445,30 @@ test("ColorMix coefficients reproduce the swatch and 1 mm transmission", () => {
   assert.ok(Math.abs(transmission - 0.4) < 1e-6);
 });
 
+test("studio shadow rays integrate an unblocked floor to white", () => {
+  const probes = JSON.parse(readFileSync("src/studio.json", "utf8"));
+  for (const { name, floorRays } of probes) {
+    const total = [0, 0, 0];
+    assert.equal(
+      floorRays.length,
+      layouts.Scene.floorRaysCount * layouts.Scene.floorRaysStride,
+    );
+    for (let i = 0; i < floorRays.length; i += 8) {
+      const [x, y, z] = floorRays.slice(i, i + 3);
+      assert.ok(z > 0 && Math.abs(Math.hypot(x, y, z) - 1) < 1e-6, name);
+      for (let c = 0; c < 3; c++) {
+        const weight = floorRays[i + 4 + c];
+        assert.ok(weight > 0, name);
+        total[c] += weight;
+      }
+    }
+    assert.ok(
+      total.every((v) => Math.abs(v - 1) < 1e-5),
+      name,
+    );
+  }
+});
+
 test("lighting gains preserve neutral colors and scale linear light", () => {
   assert.deepEqual(lightGain(neutralLight), [1, 1, 1]);
   for (const temperature of [2500, 4200, 6500, 8300, 10500]) {

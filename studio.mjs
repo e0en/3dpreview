@@ -58,6 +58,51 @@ const presets = [
     ],
   },
 ];
+// Split the upper hemisphere by incident energy. A narrow bright emitter
+// retains its angular extent instead of inheriting an entire diffuse sector.
+function floorSamples(sectors) {
+  const pixels = sectors.flat().map(({ ray, rgb, area }) => ({
+    ray,
+    flux: rgb.map((c) => c * area * ray[2]),
+  }));
+  const sum = (items, value) => items.reduce((a, p) => a + value(p), 0);
+  const axes = [0, 1, 2];
+  const total = axes.map((i) => sum(pixels, (p) => p.flux[i]));
+  const rays = [];
+  function split(items, count) {
+    const energy = sum(items, (p) => p.flux[1]);
+    const center = axes.map(
+      (i) => sum(items, (p) => p.ray[i] * p.flux[1]) / energy,
+    );
+    if (count === 1 || items.length === 1) {
+      const weight = axes.map((i) => sum(items, (p) => p.flux[i]) / total[i]);
+      const length = Math.hypot(...center);
+      for (let j = 0; j < count; j++)
+        rays.push(
+          ...center.map((x) => x / length),
+          0,
+          ...weight.map((x) => x / count),
+          0,
+        );
+      return;
+    }
+    const spread = axes.map((i) =>
+      sum(items, (p) => p.flux[1] * (p.ray[i] - center[i]) ** 2),
+    );
+    const axis = spread.indexOf(Math.max(...spread));
+    items.sort((a, b) => a.ray[axis] - b.ray[axis]);
+    const left = Math.floor(count / 2);
+    let cut = 0,
+      accumulated = 0;
+    while (cut < items.length - 1 && accumulated < (energy * left) / count)
+      accumulated += items[cut++].flux[1];
+    split(items.slice(0, cut), left);
+    split(items.slice(cut), count - left);
+  }
+  split(pixels, 96);
+  return rays.map((x) => Number(x.toFixed(7)));
+}
+
 function bake(lights) {
   function studio(ray) {
     for (const lamp of lights) {
@@ -154,13 +199,13 @@ function bake(lights) {
       }),
     );
   }
-  return { directions, floorRGB, buffers };
+  return { directions, floorRGB, buffers, floorRays: floorSamples(sectors) };
 }
 const probes = [];
 const metadata = presets.map(({ name, softness, lights }) => {
-  const { directions, floorRGB, buffers } = bake(lights);
+  const { directions, floorRGB, buffers, floorRays } = bake(lights);
   probes.push(...buffers.map((a) => Buffer.from(a.buffer)));
-  return { name, softness, directions, floorRGB };
+  return { name, softness, directions, floorRGB, floorRays };
 });
 const raw = Buffer.concat(probes);
 const packed = packLighting(
