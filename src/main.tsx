@@ -1,56 +1,35 @@
-import { SavedScenes } from "./SavedScenes";
+import {
+  ThemePicker,
+  PreviewViewport,
+  PreviewSettings,
+  isDark,
+} from "./PreviewControls";
 import { saved, remember } from "./preferences";
 import { useTranslation, LanguageProvider, LanguagePicker } from "./i18n";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Play,
-  Pause,
   Video,
   Share2,
   Link2,
   Copy,
   Box,
-  Pipette,
   SquareDashed,
   Info,
   Settings,
   ExternalLink,
-  Trash2,
   Layers,
   RefreshCw,
   RotateCcw,
-  Minus,
-  Plus,
-  Maximize,
-  Minimize,
   FolderOpen,
   Download,
-  SlidersHorizontal,
-  Image as Photo,
-  Check,
   ChevronDown,
-  ChevronUp,
   X,
   ShieldCheck,
-  House,
-  Sun,
-  Moon,
-  Monitor,
-  Star,
-  Grip,
   LoaderCircle,
 } from "lucide-react";
 import { ios, sharedLaunch, claimShare, type InstallPrompt } from "./pwa";
 import { previewFrames } from "./previewFrames";
-import { TouchCamera } from "./touch";
 import {
   aspectLabel,
   fps,
@@ -70,21 +49,14 @@ import {
 } from "./previewCache";
 import { demos, type Demo } from "./demo";
 import {
-  names,
   presets,
-  presetButtons,
-  colorMix,
   colorMixPreset,
   importedMaterial,
-  matches,
   restoreMaterial,
-  restorePresets,
-  type CustomPreset,
   swatches,
   backgrounds,
   benchyMaterials,
   neutralLight,
-  rgb,
   material,
   camera,
   type Material,
@@ -99,7 +71,6 @@ import {
   sliceRules,
   type SliceSettings,
 } from "./sliceSettings";
-import lights from "./studio.json";
 import "./style.css";
 
 const requestedDemo = sharedLaunch
@@ -125,217 +96,9 @@ function first(example: Demo) {
   );
 }
 
-const backgroundOptions = backgrounds.map((background, index) => ({
-  ...background,
-  index,
-}));
-const backgroundColors = backgroundOptions.filter(
-  (option) => option.floor === "paper",
-);
-const surfaces = backgroundOptions.filter(
-  (option) => option.floor !== "paper" && option.floor !== "flat",
-);
-
 function demoBackground(example: Demo) {
   const floor = example.id === "twist-vase" ? "stone" : "mat";
   return backgrounds.findIndex((b) => b.floor === floor);
-}
-
-function isDark(color: string) {
-  const [r, g, b] = rgb(color).map((c) =>
-    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
-  );
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.18;
-}
-
-function contrast(color: string) {
-  return isDark(color) ? "white" : "#191a1c";
-}
-
-function ColorInput({
-  label,
-  children,
-  groupLabel = label,
-  active = true,
-  color,
-  onChange,
-  favorites,
-  onFavorite,
-}: {
-  label: string;
-  children: ReactNode;
-  groupLabel?: string;
-  active?: boolean;
-  color: string;
-  onChange: (value: string) => void;
-  favorites: string[];
-  onFavorite: (value: string) => void;
-}) {
-  const t = useTranslation();
-  const hex = color.toUpperCase();
-  const starred = favorites.includes(hex);
-  const star = useRef<HTMLButtonElement>(null);
-  return (
-    <>
-      <div className="row color-row">{label}</div>
-      <div className="colors" role="group" aria-label={groupLabel}>
-        {children}
-        <div className="hex">
-          <label
-            className="pick"
-            title={t("Pick a color")}
-            style={{ backgroundColor: hex, color: contrast(hex) }}
-          >
-            <Pipette />
-            <input
-              aria-label={label}
-              type="color"
-              value={hex}
-              onChange={(e) => onChange(e.target.value.toUpperCase())}
-            />
-          </label>
-          <input
-            aria-label={t("Hex") + " " + label.toLowerCase()}
-            key={hex}
-            defaultValue={hex}
-            spellCheck={false}
-            maxLength={7}
-            pattern="#?([a-fA-F0-9]{3}|[a-fA-F0-9]{6})"
-            title={t("Enter a 3 or 6 digit hex color")}
-            onFocus={(e) => e.target.select()}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !active && e.currentTarget.value === hex)
-                onChange(hex);
-              if (e.key === "Escape") e.currentTarget.value = hex;
-              if (e.key === "Enter" || e.key === "Escape")
-                e.currentTarget.blur();
-            }}
-            onBlur={(e) => {
-              const value = e.target.value.replace(/^#/, "").toUpperCase();
-              const next =
-                value.length === 3 ? value.replace(/./g, "$&$&") : value;
-              e.target.value = hex;
-              if (/^[A-F0-9]{6}$/.test(next) && "#" + next !== hex)
-                onChange("#" + next);
-            }}
-          />
-          <button
-            ref={star}
-            className="favorite"
-            aria-label={t("Favorite color")}
-            aria-pressed={starred}
-            title={starred ? t("Remove favorite") : t("Save favorite")}
-            onClick={() => onFavorite(hex)}
-          >
-            <Star fill={starred ? "currentColor" : "none"} />
-          </button>
-        </div>
-      </div>
-      {favorites.length > 0 && (
-        <div
-          className="favorites"
-          role="group"
-          aria-label={t("Favorite colors")}
-        >
-          <span>{t("Favorite colors")}</span>
-          {favorites.map((c) => (
-            <div key={c} className="favorite-swatch">
-              <Swatch
-                color={c}
-                selected={active && c === hex}
-                onChange={onChange}
-              />
-              <button
-                type="button"
-                className="remove-favorite"
-                title={t("Remove favorite")}
-                aria-label={t("Remove favorite") + " " + c}
-                onClick={(event) => {
-                  onFavorite(c);
-                  if (event.detail === 0) star.current?.focus();
-                }}
-              >
-                <X />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
-function Swatch({
-  color,
-  name = color,
-  selected,
-  onChange,
-}: {
-  color: string;
-  name?: string;
-  selected: boolean;
-  onChange: (color: string) => void;
-}) {
-  return (
-    <button
-      type="button"
-      title={name}
-      aria-label={name}
-      style={{ backgroundColor: color, color: contrast(color) }}
-      aria-pressed={selected}
-      onClick={() => onChange(color)}
-    >
-      {selected && <Check />}
-    </button>
-  );
-}
-
-function ThemePicker() {
-  const t = useTranslation();
-  const [theme, setTheme] = useState(() => {
-    const choice = saved("theme");
-    return choice === "light" || choice === "dark" ? choice : "system";
-  });
-  useLayoutEffect(() => {
-    const system = matchMedia("(prefers-color-scheme: dark)");
-    const root = document.documentElement;
-    function apply() {
-      root.dataset.theme =
-        theme === "system" ? (system.matches ? "dark" : "light") : theme;
-      document
-        .querySelector('meta[name="theme-color"]')
-        ?.setAttribute("content", getComputedStyle(root).backgroundColor);
-    }
-    apply();
-    if (theme === "system") {
-      system.addEventListener("change", apply);
-      return () => system.removeEventListener("change", apply);
-    }
-  }, [theme]);
-  return (
-    <label className="theme">
-      {theme === "system" ? (
-        <Monitor />
-      ) : theme === "light" ? (
-        <Sun />
-      ) : (
-        <Moon />
-      )}
-      {t("Appearance")}
-      <select
-        aria-label={t("Appearance")}
-        value={theme}
-        onChange={(e) => {
-          setTheme(e.target.value);
-          remember("theme", e.target.value);
-        }}
-      >
-        <option value="system">{t("System")}</option>
-        <option value="light">{t("Light")}</option>
-        <option value="dark">{t("Dark")}</option>
-      </select>
-    </label>
-  );
 }
 
 const renderWarning = "Never share renders as photos of prints.";
@@ -827,7 +590,6 @@ function App() {
       : initialCamera(gpu.current?.fitZoom, model, canvas.current);
   }
   const [slot, select] = useState(0),
-    [scene, showScene] = useState(false),
     [open, expand] = useState(false),
     [wide, focus] = useState(false);
   const [fatal, fail] = useState(""),
@@ -836,28 +598,6 @@ function App() {
     [busy, loading] = useState(true),
     [message, notify] = useState(""),
     [drag, drop] = useState(false);
-  const [custom, setCustom] = useState(() =>
-    restorePresets(saved("filamentPresets")),
-  );
-  const [draft, setDraft] = useState<string | null>(null);
-  function storePresets(next: CustomPreset[]) {
-    if (!remember("filamentPresets", JSON.stringify(next))) {
-      notify("Could not save presets. Check browser storage.");
-      return false;
-    }
-    setCustom(next);
-    return true;
-  }
-  const [favorite, fav] = useState(() =>
-    Array.from(
-      new Set(
-        saved("favorites")
-          ?.toUpperCase()
-          .split(",")
-          .filter((c) => /^#[0-9A-F]{6}$/.test(c)),
-      ),
-    ).slice(0, 10),
-  );
   const current = state.materials[slot],
     cam = state.cam;
   const latest = useRef(state);
@@ -897,8 +637,6 @@ function App() {
     ),
   );
   const { cancelRender, render } = frames;
-  const touches = useRef(new TouchCamera());
-  const mouse = useRef<PointerEvent<HTMLCanvasElement> | null>(null);
   useLayoutEffect(() => {
     if (!spinning) return;
     cancelRender();
@@ -1245,81 +983,6 @@ function App() {
       materials: state.materials.map((m, i) => (i === slot ? next : m)),
     });
   }
-  function zoom(f: number) {
-    change({
-      cam: { ...cam, zoom: Math.max(0.25, Math.min(15, cam.zoom * f)) },
-    });
-  }
-  function move(e: PointerEvent<HTMLCanvasElement>) {
-    const { clientWidth, clientHeight } = e.currentTarget;
-    if (e.pointerType === "touch") {
-      const next = touches.current.move(
-        e.nativeEvent,
-        clientWidth,
-        clientHeight,
-      );
-      if (next) change({ cam: next });
-      return;
-    }
-    const prev = mouse.current;
-    if (!prev || prev.pointerId !== e.pointerId) return;
-    mouse.current = e;
-    const dx = e.clientX - prev.clientX,
-      dy = e.clientY - prev.clientY;
-    if (e.shiftKey || e.buttons !== 1) {
-      change({
-        cam: {
-          ...cam,
-          x: cam.x + (2 * dx) / clientWidth,
-          y: cam.y - (2 * dy) / clientHeight,
-        },
-      });
-    } else
-      change({
-        cam: {
-          ...cam,
-          az: (cam.az - dx * 0.45) % 360,
-          el: Math.max(-89, Math.min(89, cam.el + dy * 0.38)),
-        },
-      });
-  }
-  function endPointer(e: PointerEvent<HTMLCanvasElement>) {
-    frames.end(e.pointerId);
-    if (e.pointerType === "touch")
-      touches.current.end(e.nativeEvent, e.type !== "pointerup");
-    else if (mouse.current?.pointerId === e.pointerId) mouse.current = null;
-  }
-  useEffect(() => {
-    function key(e: KeyboardEvent) {
-      if (exportDialog.current?.open) return;
-      if (e.key === "Escape") {
-        spin(false);
-        focus(false);
-        expand(false);
-        setPlates([]);
-      }
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLSelectElement
-      )
-        return;
-      if (e.key === "0") {
-        spin(false);
-        change({ cam: home() });
-      }
-      if (e.key === "+" || e.key === "=") zoom(1.2);
-      if (e.key === "-") zoom(1 / 1.2);
-      if (e.key === "ArrowUp" || e.key === "ArrowDown")
-        change({
-          layer: Math.min(
-            model?.layers.length ?? 1,
-            Math.max(1, state.layer + (e.key === "ArrowUp" ? 1 : -1)),
-          ),
-        });
-    }
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  });
   const basename = file?.replace(/\.[^.]+$/, "") || demo.id;
   const buildLayers = timelapse && state.layer > 1;
   const canExport = png || turntable || buildLayers;
@@ -1452,24 +1115,7 @@ function App() {
     if (recording.current) recording.current.abort();
     else exportDialog.current?.close();
   }
-  const settings = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (settings.current) settings.current.scrollTop = 0;
-  }, [scene, open]);
   const background = backgrounds[state.bg];
-  const paperColor =
-    background.floor === "paper" ? background.color : state.customColor;
-  function setPaperColor(customColor: string) {
-    change({ bg: backgrounds.findIndex((b) => !b.color), customColor });
-  }
-  const count = model?.layers.length ?? 1;
-  function toggleStar(color: string) {
-    const next = favorite.includes(color)
-      ? favorite.filter((x) => x !== color)
-      : [color, ...favorite].slice(0, 10);
-    remember("favorites", next.join(","));
-    fav(next);
-  }
   const videoButton = (
     <button
       className={wide ? undefined : "primary"}
@@ -1786,222 +1432,168 @@ function App() {
         />
       )}
       <section className="viewport">
-        <canvas
-          ref={canvas}
-          data-zoom={cam.zoom.toFixed(3)}
-          aria-label={t(
-            "3D print. Drag to rotate. Pinch or scroll to zoom. Tap then drag, or Shift-drag, to pan.",
-          )}
-          onContextMenu={(e) => e.preventDefault()}
-          onPointerDown={(e) => {
-            frames.down(e.pointerId);
-            const az = liveAngle.current ?? cam.az;
-            spin(false);
-            if (e.pointerType === "touch")
-              touches.current.down(e.nativeEvent, { ...cam, az });
-            else mouse.current = e;
-            e.currentTarget.setPointerCapture(e.pointerId);
+        <PreviewViewport
+          {...{
+            state,
+            change,
+            spin,
+            liveAngle,
+            canvas,
+            frames,
+            home,
+            wide,
+            focus,
+            spinning,
+            showHint,
+            videoButton,
           }}
-          onPointerUp={endPointer}
-          onPointerCancel={endPointer}
-          onLostPointerCapture={endPointer}
-          onPointerMove={move}
-          onWheel={(e) => zoom(Math.exp(-e.deltaY * 0.0015))}
-        />
-        <div
-          className={
-            isDark(background.color ?? state.customColor)
-              ? "caption on-dark"
-              : "caption"
-          }
+          count={model?.layers.length ?? 1}
+          disabled={!model || busy || !!fatal}
+          escape={() => {
+            focus(false);
+            expand(false);
+            setPlates([]);
+          }}
         >
-          <div>
-            <Box />
-            {file ? (
-              file
-            ) : (
-              <>
-                <label className="demo-picker">
-                  {demo.name} <ChevronDown />
-                  <select
-                    aria-label={t("Demo model")}
-                    value={demo.id}
-                    disabled={busy}
-                    onChange={(e) => {
-                      const choice = demos.find((d) => d.id === e.target.value);
-                      if (choice) load({ example: choice });
-                    }}
-                  >
-                    {demos.map((d) => (
-                      <option value={d.id} key={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <small>{t("DEMO")}</small>
-                {typeof navigator.clipboard?.writeText === "function" && (
-                  <button
-                    className="demo-link"
-                    title={t("Copy demo link")}
-                    aria-label={t("Copy demo link")}
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(
-                          new URL("/?demo=" + demo.id, location.origin).href,
-                        );
-                        notify("Demo link copied.");
-                      } catch {
-                        notify("Could not copy the link.");
-                      }
-                    }}
-                  >
-                    <Link2 />
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-          {model && (
-            <p>
-              {model.high
-                .map((n, i) => (n - model.low[i]).toFixed(1))
-                .join(" × ")}{" "}
-              mm {plate}
-              {model.sliceSettings && (
+          <div
+            className={
+              isDark(background.color ?? state.customColor)
+                ? "caption on-dark"
+                : "caption"
+            }
+          >
+            <div>
+              <Box />
+              {file ? (
+                file
+              ) : (
                 <>
-                  <br />
-                  {model.sliceSettings.nozzle} {t("mm nozzle ·")}{" "}
-                  {model.sliceSettings.layerHeight.toFixed(2)} {t("mm layers")}
-                  {model.sliceSettings.spiralVase && t(" · Spiral vase")}
+                  <label className="demo-picker">
+                    {demo.name} <ChevronDown />
+                    <select
+                      aria-label={t("Demo model")}
+                      value={demo.id}
+                      disabled={busy}
+                      onChange={(e) => {
+                        const choice = demos.find(
+                          (d) => d.id === e.target.value,
+                        );
+                        if (choice) load({ example: choice });
+                      }}
+                    >
+                      {demos.map((d) => (
+                        <option value={d.id} key={d.id}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <small>{t("DEMO")}</small>
+                  {typeof navigator.clipboard?.writeText === "function" && (
+                    <button
+                      className="demo-link"
+                      title={t("Copy demo link")}
+                      aria-label={t("Copy demo link")}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(
+                            new URL("/?demo=" + demo.id, location.origin).href,
+                          );
+                          notify("Demo link copied.");
+                        } catch {
+                          notify("Could not copy the link.");
+                        }
+                      }}
+                    >
+                      <Link2 />
+                    </button>
+                  )}
                 </>
               )}
-            </p>
-          )}
-          {saving && saving === model && <p>{t("Saving preview…")}</p>}
-          {!file && (
-            <details className="credits" key={demo.id}>
-              <summary>{t("Credits")}</summary>
-              <p>{t(demo.credit)}</p>
-            </details>
-          )}
-          {model?.repair && (
-            <p role="status" className="repair">
-              <strong>
-                {model.repair === "winding"
-                  ? t("Auto-fixed face orientation")
-                  : model.repair === "base"
-                    ? t("Rebuilt the flat base")
-                    : model.repair === "vase"
-                      ? t("Temporarily capped open rims for slicing")
-                      : t("Auto-closed a small mesh gap")}
-              </strong>
-              <br />
-              {t("Preview only. Original file unchanged.")}
-            </p>
-          )}
-          {file ? (
-            <button onClick={() => load()}>{t("Back to demo")}</button>
-          ) : (
-            (previous || canReopen) &&
-            model && (
-              <>
-                <button
-                  disabled={busy || (!previous && !!saving) || !!exportType}
-                  onClick={previous ? returnToFile : reopen}
-                >
-                  {t(previous ? "Return to file" : "Reopen last file")}
-                </button>
-                {canReopen && (
-                  <button
-                    disabled={busy || !!saving}
-                    onClick={async () => {
-                      if (
-                        !window.confirm(
-                          t(
-                            "Delete the saved preview? Your original file will stay unchanged.",
-                          ),
-                        )
-                      )
-                        return;
-                      gpu.current!.discardFile();
-                      setPrevious(undefined);
-                      try {
-                        await savePreview(undefined);
-                        setCanReopen(false);
-                      } catch {
-                        notify(
-                          "Could not clear the saved preview. Check browser storage.",
-                        );
-                      }
-                    }}
-                  >
-                    {t("Delete saved preview")}
-                  </button>
+            </div>
+            {model && (
+              <p>
+                {model.high
+                  .map((n, i) => (n - model.low[i]).toFixed(1))
+                  .join(" × ")}{" "}
+                mm {plate}
+                {model.sliceSettings && (
+                  <>
+                    <br />
+                    {model.sliceSettings.nozzle} {t("mm nozzle ·")}{" "}
+                    {model.sliceSettings.layerHeight.toFixed(2)}{" "}
+                    {t("mm layers")}
+                    {model.sliceSettings.spiralVase && t(" · Spiral vase")}
+                  </>
                 )}
-              </>
-            )
-          )}
-        </div>
-        <div className="tools">
-          <button
-            title={t("Fit view (0)")}
-            onClick={() => {
-              spin(false);
-              change({ cam: home() });
-            }}
-          >
-            <House />
-          </button>
-          <button title={t("Zoom in (+)")} onClick={() => zoom(1.2)}>
-            <Plus />
-          </button>
-          <button title={t("Zoom out (-)")} onClick={() => zoom(1 / 1.2)}>
-            <Minus />
-          </button>
-          <button
-            title={spinning ? t("Pause turntable") : t("Play turntable")}
-            aria-label={spinning ? t("Pause turntable") : t("Play turntable")}
-            aria-pressed={spinning}
-            aria-describedby={showHint ? "turntable-hint" : undefined}
-            disabled={!model || busy || !!fatal}
-            onClick={() => spin(!spinning)}
-          >
-            {spinning ? <Pause /> : <Play />}
-            {showHint && (
-              <span id="turntable-hint" role="tooltip">
-                {t("Play turntable")}
-              </span>
+              </p>
             )}
-          </button>
-          {wide && videoButton}
-          <button
-            title={wide ? t("Exit full view") : t("Full view")}
-            onClick={() => focus(!wide)}
-          >
-            {wide ? <Minimize /> : <Maximize />}
-          </button>
-        </div>
-        <div className="layer">
-          <Layers />
-          <strong>{t("Layer")}</strong>
-          <input
-            aria-label={t("Layer")}
-            type="range"
-            min={1}
-            max={count}
-            value={state.layer}
-            style={{
-              backgroundSize:
-                (count === 1 ? 100 : (100 * (state.layer - 1)) / (count - 1)) +
-                "% 100%",
-            }}
-            onChange={(e) => change({ layer: +e.target.value })}
-          />
-          <b>
-            {state.layer} <em>/ {count}</em>
-          </b>
-        </div>
+            {saving && saving === model && <p>{t("Saving preview…")}</p>}
+            {!file && (
+              <details className="credits" key={demo.id}>
+                <summary>{t("Credits")}</summary>
+                <p>{t(demo.credit)}</p>
+              </details>
+            )}
+            {model?.repair && (
+              <p role="status" className="repair">
+                <strong>
+                  {model.repair === "winding"
+                    ? t("Auto-fixed face orientation")
+                    : model.repair === "base"
+                      ? t("Rebuilt the flat base")
+                      : model.repair === "vase"
+                        ? t("Temporarily capped open rims for slicing")
+                        : t("Auto-closed a small mesh gap")}
+                </strong>
+                <br />
+                {t("Preview only. Original file unchanged.")}
+              </p>
+            )}
+            {file ? (
+              <button onClick={() => load()}>{t("Back to demo")}</button>
+            ) : (
+              (previous || canReopen) &&
+              model && (
+                <>
+                  <button
+                    disabled={busy || (!previous && !!saving) || !!exportType}
+                    onClick={previous ? returnToFile : reopen}
+                  >
+                    {t(previous ? "Return to file" : "Reopen last file")}
+                  </button>
+                  {canReopen && (
+                    <button
+                      disabled={busy || !!saving}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            t(
+                              "Delete the saved preview? Your original file will stay unchanged.",
+                            ),
+                          )
+                        )
+                          return;
+                        gpu.current!.discardFile();
+                        setPrevious(undefined);
+                        try {
+                          await savePreview(undefined);
+                          setCanReopen(false);
+                        } catch {
+                          notify(
+                            "Could not clear the saved preview. Check browser storage.",
+                          );
+                        }
+                      }}
+                    >
+                      {t("Delete saved preview")}
+                    </button>
+                  )}
+                </>
+              )
+            )}
+          </div>
+        </PreviewViewport>{" "}
         {fatal ? (
           <div className="status failure" role="alert">
             {fatal.length <= 300 ? (
@@ -2060,405 +1652,26 @@ function App() {
           </div>
         )}
       </section>
-      <aside className={open ? "expanded" : ""}>
-        <nav>
-          <button
-            aria-pressed={!scene}
-            onClick={() => {
-              showScene(false);
-              expand(true);
-            }}
-          >
-            <SlidersHorizontal />
-            {t("Filament")}
-          </button>
-          <button
-            aria-pressed={scene}
-            onClick={() => {
-              showScene(true);
-              expand(true);
-            }}
-          >
-            <Photo />
-            {t("Scene")}
-          </button>
-          <button
-            className="mobile"
-            aria-label={t("Toggle settings")}
-            aria-expanded={open}
-            onClick={() => expand(!open)}
-          >
-            {open ? <ChevronDown /> : <ChevronUp />}
-          </button>
-        </nav>
-        <div
-          ref={settings}
-          className={scene ? "settings" : "settings filament"}
-        >
-          {!scene ? (
-            <>
-              {model && model.tools.length > 1 && (
-                <div
-                  className="filament-slots"
-                  role="group"
-                  aria-label={t("Filament slot")}
-                >
-                  {model.tools.map((n, i) => (
-                    <button
-                      key={n}
-                      aria-pressed={i === slot}
-                      title={state.materials[i].color}
-                      style={{ order: n }}
-                      onClick={() => select(i)}
-                    >
-                      <i
-                        style={{ backgroundColor: state.materials[i].color }}
-                      />
-                      T{n}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="library">
-                <div className="row">
-                  {t("Material presets")}
-                  <button
-                    className="reset"
-                    onClick={() =>
-                      edit(
-                        (!file && model
-                          ? demoDefault(demo.id, model.tools[slot])
-                          : undefined) ??
-                          (model ? importedMaterial(model, slot) : material()),
-                      )
-                    }
-                  >
-                    <RotateCcw /> {t("Reset")}
-                  </button>
-                </div>
-                <div className="presets">
-                  {presetButtons.map(({ id: i, color }) => {
-                    const value = material(i, color ?? current.color);
-                    return (
-                      <button
-                        key={i}
-                        aria-pressed={matches(current, value)}
-                        onClick={() => edit(value)}
-                      >
-                        <i
-                          className={`orb o${i}`}
-                          style={{ backgroundColor: value.color }}
-                        />
-                        {t(names[i])}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="row personal">
-                  {t("My presets")}
-                  <button className="reset" onClick={() => setDraft("")}>
-                    <Plus /> {t("Save preset")}
-                  </button>
-                </div>
-                {draft !== null && (
-                  <form
-                    className="savePreset"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const name = draft.trim();
-                      if (
-                        name &&
-                        storePresets([
-                          { name, settings: current },
-                          ...custom.filter((p) => p.name !== name),
-                        ])
-                      )
-                        setDraft(null);
-                    }}
-                  >
-                    <input
-                      required
-                      autoFocus
-                      maxLength={48}
-                      placeholder={t("Preset name")}
-                      aria-label={t("Preset name")}
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                    />
-                    <button disabled={!draft.trim()}>
-                      {custom.some((p) => p.name === draft.trim())
-                        ? t("Update")
-                        : t("Save")}
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={t("Cancel")}
-                      onClick={() => setDraft(null)}
-                    >
-                      <X />
-                    </button>
-                  </form>
-                )}
-                {custom.map(({ name, settings }) => (
-                  <div key={name} className="customPreset">
-                    <button
-                      aria-pressed={matches(current, settings)}
-                      title={name}
-                      onClick={() => edit(settings)}
-                    >
-                      <i
-                        className={`orb o${settings.preset}`}
-                        style={{ backgroundColor: settings.color }}
-                      />
-                      <span>{name}</span>
-                      <small>{t(names[settings.preset])}</small>
-                    </button>
-                    <button
-                      aria-label={t("Delete") + " " + name}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            t("Delete “{name}”?").replace("{name}", () => name),
-                          )
-                        )
-                          storePresets(custom.filter((p) => p.name !== name));
-                      }}
-                    >
-                      <Trash2 />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <hr />
-              <ColorInput
-                label={t("Color")}
-                color={current.color}
-                onChange={(color) => edit({ color })}
-                favorites={favorite}
-                onFavorite={toggleStar}
-                groupLabel={t("Filament colors")}
-              >
-                {swatches.map((c) => (
-                  <Swatch
-                    key={c}
-                    color={c}
-                    selected={c === current.color.toUpperCase()}
-                    onChange={(color) => edit({ color })}
-                  />
-                ))}
-                {colorMix.map(({ name, settings }) => (
-                  <Swatch
-                    key={settings.color}
-                    name={`${t("Color mixing")} · ${t(name)}`}
-                    color={settings.color}
-                    selected={settings.color === current.color.toUpperCase()}
-                    onChange={(color) => edit({ color })}
-                  />
-                ))}
-              </ColorInput>
-              {(["rough", "clear"] as const).map((k) => (
-                <label key={k}>
-                  <span className="row">
-                    {k === "rough" ? t("Roughness") : t("Transparency")}
-                    <output>{current[k]}%</output>
-                  </span>
-                  <input
-                    type="range"
-                    aria-label={
-                      k === "rough" ? t("Roughness") : t("Transparency")
-                    }
-                    value={current[k]}
-                    style={{ backgroundSize: current[k] + "% 100%" }}
-                    onChange={(e) => edit({ [k]: +e.target.value })}
-                  />
-                </label>
-              ))}
-              <hr />
-              {(["Silk", "Particles", "Glitter"] as const).map((n, i) => {
-                const k = n.toLowerCase() as "silk" | "particles" | "glitter";
-                return (
-                  <button
-                    key={k}
-                    className="row switch"
-                    role="switch"
-                    aria-checked={current[k]}
-                    onClick={() => edit({ [k]: !current[k] })}
-                  >
-                    {[<Sun />, <Grip />, <Star />][i]}
-                    {t(n)}
-                    <i />
-                  </button>
-                );
-              })}
-              <button
-                className="row switch"
-                role="switch"
-                title={t("Blend alternating layers across all filament slots")}
-                aria-checked={state.blend}
-                onClick={() => change({ blend: !state.blend })}
-              >
-                <Layers />
-                {t("Color mixing")}
-                <i />
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="row">
-                {t("Lighting")}
-                <button className="reset" onClick={() => change(neutralLight)}>
-                  <RotateCcw /> {t("Reset")}
-                </button>
-              </div>
-              <div className="lights" role="group" aria-label={t("Lighting")}>
-                {lights.map(({ name }, i) => (
-                  <button
-                    key={name}
-                    aria-pressed={state.light === i}
-                    onClick={() => change({ light: i })}
-                  >
-                    <i />
-                    {t(name)}
-                  </button>
-                ))}
-              </div>
-              <label className="light-control">
-                <span>{t("Temp.")}</span>
-                <input
-                  className="temperature"
-                  type="range"
-                  min={2500}
-                  max={10500}
-                  step={100}
-                  aria-label={t("Color temperature")}
-                  aria-valuetext={state.temperature + " K"}
-                  value={state.temperature}
-                  onChange={(e) =>
-                    change({ temperature: e.target.valueAsNumber })
-                  }
-                />
-                <output>{state.temperature} K</output>
-              </label>
-              <label className="light-control">
-                <span>{t("Intensity")}</span>
-                <input
-                  type="range"
-                  max={200}
-                  aria-label={t("Light intensity")}
-                  aria-valuetext={state.intensity + "%"}
-                  value={state.intensity}
-                  style={{ backgroundSize: state.intensity / 2 + "% 100%" }}
-                  onChange={(e) =>
-                    change({ intensity: e.target.valueAsNumber })
-                  }
-                />
-                <output>{state.intensity}%</output>
-              </label>
-              <ColorInput
-                label={t("Background color")}
-                color={paperColor}
-                active={
-                  background.floor === "paper" || background.floor === "flat"
-                }
-                onChange={setPaperColor}
-                favorites={favorite}
-                onFavorite={toggleStar}
-              >
-                {backgroundColors.map(({ name, color, index: i }) => (
-                  <Swatch
-                    key={name}
-                    name={t(name)}
-                    color={color}
-                    selected={state.bg === i}
-                    onChange={() => change({ bg: i })}
-                  />
-                ))}
-              </ColorInput>
-              <div className="row">{t("Background material")}</div>
-              <div
-                className="surfaces"
-                role="group"
-                aria-label={t("Background material")}
-              >
-                {surfaces.map(({ name, color, floor, index: i }) => (
-                  <button
-                    key={name}
-                    title={t(name)}
-                    aria-pressed={state.bg === i}
-                    onClick={() => change({ bg: i })}
-                  >
-                    <b
-                      className={floor}
-                      style={{
-                        backgroundColor: color,
-                        color: contrast(color),
-                      }}
-                    >
-                      {state.bg === i && <Check />}
-                    </b>
-                    {t(name)}
-                  </button>
-                ))}
-              </div>
-              <SavedScenes
-                capture={() => ({
-                  cam: { ...cam, az: liveAngle.current ?? cam.az },
-                  light: state.light,
-                  temperature: state.temperature,
-                  intensity: state.intensity,
-                  bg: state.bg,
-                  customColor: state.customColor,
-                })}
-                apply={(scene) => {
-                  spin(false);
-                  change(scene);
-                }}
-                notify={notify}
-              />
-              <hr />
-              <div className="row">{t("Visible paths")}</div>
-              {["Support", "Wipe tower", "Skirt & brim"].map((n, i) => (
-                <button
-                  className="row switch"
-                  key={n}
-                  role="switch"
-                  aria-checked={!(state.hidden & (1 << i))}
-                  onClick={() => change({ hidden: state.hidden ^ (1 << i) })}
-                >
-                  {t(n)}
-                  <i />
-                </button>
-              ))}
-              <hr />
-              <button
-                className="row switch"
-                role="switch"
-                aria-checked={state.banana}
-                onClick={() =>
-                  change({ banana: !state.banana, cam: home(!state.banana) })
-                }
-              >
-                {t("Banana for scale")}
-                <i />
-              </button>
-              <p>
-                {t(
-                  "Drag to rotate. Pinch or scroll to zoom. To pan, tap once, then immediately drag with one finger, or Shift-drag with a mouse.",
-                )}
-              </p>
-              <p>
-                {t(
-                  "Open STL, OBJ, STEP, 3MF, G-code or BGCode. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.",
-                )}
-              </p>
-            </>
-          )}
-        </div>
-        <footer>
-          <ShieldCheck />
-          {t("Files stay on your device")}
-        </footer>
-      </aside>
+
+      <PreviewSettings
+        {...{
+          state,
+          change,
+          spin,
+          liveAngle,
+          model,
+          slot,
+          select,
+          open,
+          expand,
+          edit,
+          notify,
+          home,
+        }}
+        demoMaterial={
+          !file && model ? demoDefault(demo.id, model.tools[slot]) : undefined
+        }
+      />
     </main>
   );
 }
