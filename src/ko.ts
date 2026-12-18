@@ -159,6 +159,8 @@ const labels: Record<string, string> = {
   "Auto-fixed face orientation": "뒤집힌 면을 자동으로 수정했습니다",
   "Temporarily capped open rims for slicing":
     "슬라이싱을 위해 열린 단면을 임시로 막았습니다",
+  "Removed a small dangling triangle":
+    "한쪽 모서리에만 붙은 작은 삼각형을 제거했습니다",
   "Auto-closed a small mesh gap": "모델의 작은 틈을 자동으로 메웠습니다",
   "Preview only. Original file unchanged.":
     "미리보기에만 적용되며 원본은 그대로입니다.",

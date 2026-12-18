@@ -2469,24 +2469,42 @@ f 4 1 5 8`);
     assert.ok(thin.layers > model.layers);
     assert.deepEqual(thin.settings, fine.settings);
     assert.ok(model.finite && model.low[0] >= 20 && model.high[0] > 28);
-    // A single missing face at the clipped tip, as in the goldfish export.
-    const clipped = (gap) =>
+    const clipped = (gap, flap) =>
       zipSync({
         "3D/3dmodel.model":
           strToU8(`<model><resources><object id="1"><mesh><vertices>
       <vertex x="0" y="0" z="0"/><vertex x="10" y="0" z="0"/><vertex x="0" y="10" z="0"/>
       <vertex x="0" y="0" z="10"/><vertex x="${gap}" y="0" z="10"/><vertex x="0" y="${gap}" z="10"/>
+      ${
+        flap
+          ? `<vertex x="0" y="0" z="${10 + flap}"/>
+      <vertex x="0" y="-1" z="0"/><vertex x="0" y="-1" z="1"/>`
+          : ""
+      }
     </vertices><triangles>
       <triangle v1="0" v2="2" v3="1"/>
       <triangle v1="0" v2="1" v3="4"/><triangle v1="4" v2="3" v3="0"/>
       <triangle v1="1" v2="2" v3="5"/><triangle v1="5" v2="4" v3="1"/>
       <triangle v1="2" v2="0" v3="3"/><triangle v1="3" v2="5" v3="2"/>
+      ${
+        flap
+          ? `<triangle v1="3" v2="4" v3="5"/><triangle v1="3" v2="4" v3="6"/>
+      <triangle v1="0" v2="1" v3="7"/><triangle v1="0" v2="8" v3="1"/>
+      <triangle v1="0" v2="7" v3="8"/><triangle v1="1" v2="8" v3="7"/>`
+          : ""
+      }
     </triangles></mesh></object></resources><build><item objectid="1"/></build></model>`),
       });
     const patched = await read("sliver.3mf", clipped(0.1));
     assert.ok(patched.finite);
     assert.equal(patched.repair, "gap");
     assert.match((await read("open.3mf", clipped(1))).error, /mesh/);
+    // Goldfish has both a dangling triangle and closed shells sharing an edge.
+    const trimmed = await read("flap.3mf", clipped(0.1, 0.1));
+    assert.equal(trimmed.repair, "flap");
+    assert.ok(trimmed.finite);
+    assert.deepEqual(trimmed.high, patched.high);
+    assert.match((await read("large-flap.3mf", clipped(0.1, 1))).error, /mesh/);
     const paint = tetra.replace(
       'v3="3"',
       'v3="3" slic3rpe:mmu_segmentation="80C1"',

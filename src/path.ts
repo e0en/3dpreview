@@ -27,7 +27,7 @@ export type Model = {
   sublayers?: [number, Sublayer[]][];
   beadProfile?: [number, number];
   sliceSettings?: SliceSettings;
-  repair?: "winding" | "gap" | "vase" | "base";
+  repair?: "winding" | "flap" | "gap" | "vase" | "base";
 };
 
 export async function read(

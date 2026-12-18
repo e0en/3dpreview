@@ -41,6 +41,10 @@ pub(crate) fn repair(
         ensure!(area > 0. && !faces.is_empty(), INVALID);
     }
 
+    if project && trim_flap(&vertices, &mut faces) {
+        return Ok((to_triangles(&vertices, faces), "flap"));
+    }
+
     // Each pair of adjacent triangles must traverse their edge in opposite directions.
     let mut edges = HashMap::new();
     let mut links = vec![[0i32; 3]; faces.len()];
@@ -152,13 +156,43 @@ pub(crate) fn repair(
         }
         if base { "base" } else { "vase" }
     };
-    Ok((
-        faces
-            .into_iter()
-            .map(|f| f.map(|i| vertices[i as usize].to_array()))
-            .collect(),
-        kind,
-    ))
+    Ok((to_triangles(&vertices, faces), kind))
+}
+
+fn to_triangles(vertices: &[DVec3], faces: Vec<Face>) -> Vec<Triangle> {
+    faces
+        .into_iter()
+        .map(|f| f.map(|i| vertices[i as usize].to_array()))
+        .collect()
+}
+
+// A flap has a free tip and shares its opposite edge with the shell.
+// Manifold rechecks the result and can separate shells sharing an edge.
+fn trim_flap(vertices: &[DVec3], faces: &mut Vec<Face>) -> bool {
+    let mut uses = vec![0u8; vertices.len()];
+    for &id in faces.iter().flatten() {
+        let count = &mut uses[id as usize];
+        *count = count.saturating_add(1);
+    }
+    for (i, face) in faces.iter().enumerate() {
+        let Some(tip) = face.iter().position(|&id| uses[id as usize] == 1) else {
+            continue;
+        };
+        let [a, b, c] = face.map(|id| vertices[id as usize]);
+        let x = face[(tip + 1) % 3];
+        let y = face[(tip + 2) % 3];
+        if a.distance(b).max(b.distance(c)).max(c.distance(a)) <= 0.2
+            && faces
+                .iter()
+                .enumerate()
+                .any(|(j, f)| i != j && f.contains(&x) && f.contains(&y))
+        {
+            faces.remove(i);
+            return true;
+        }
+        return false;
+    }
+    false
 }
 
 // Preserve the majority winding separately for each shell, including cavities.
