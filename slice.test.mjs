@@ -2702,6 +2702,15 @@ test("motion warms up before reprojection and recovers without oscillating", () 
   assert.deepEqual(frames(10, 11), full);
 });
 
+test("native previews keep MSAA when readback fits the 30 fps budget", () => {
+  const quality = new MotionQuality(false, 30);
+  for (let i = 0; i < 30; i++) quality.sample(i * 28, 28);
+  assert.equal(quality.settings(true).scale, 1);
+  for (let i = 0; i < 16; i++) quality.sample(840 + i * 48, 48);
+  assert.equal(quality.settings(true).temporal, true);
+  assert.equal(quality.settings(false).temporal, false);
+});
+
 test("very slow motion steps down faster and coarse pointers start light", () => {
   const quality = new MotionQuality();
   for (let i = 0; i <= 8; i++) quality.sample(i * 40, 40);

@@ -1,4 +1,11 @@
 const labels: Record<string, string> = {
+  "Latest slice": "최근 슬라이스",
+  "Exported file": "내보낸 파일",
+  "Slice a plate in OrcaSlicer to start.":
+    "OrcaSlicer에서 플레이트를 슬라이스해 주세요.",
+  "Renderer disconnected. Reopen FDM Preview.":
+    "렌더러와 연결이 끊겼습니다. FDM Preview를 다시 열어 주세요.",
+  "Invalid preview frame": "잘못된 미리보기 이미지입니다.",
   "Demo link copied.": "예제 링크를 복사했습니다.",
   "Could not copy the link.": "링크를 복사하지 못했습니다.",
   "Copy demo link": "예제 링크 복사",

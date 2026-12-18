@@ -1,0 +1,36 @@
+header .theme {
+  margin-top: 0;
+}
+header .outline[aria-pressed="true"] {
+  background: var(--selected);
+  color: #f45908;
+}
+.viewport.transparent {
+  background: repeating-conic-gradient(#eee 0% 25%, white 0% 50%) 0 0/24px 24px;
+}
+@media (max-width: 1050px) {
+  header label.theme {
+    font-size: 0;
+    gap: 0;
+  }
+  header label.theme svg {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  header {
+    gap: 4px;
+    padding: 0 6px;
+  }
+  header h1,
+  header img {
+    display: none;
+  }
+  header .theme select {
+    max-width: 90px;
+  }
+  header button.primary {
+    padding: 0 8px;
+    margin-left: auto;
+  }
+}

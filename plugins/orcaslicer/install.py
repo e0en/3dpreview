@@ -63,13 +63,8 @@ def preview(binary, source, output):
             if not endpoint.startswith("ws://127.0.0.1:"):
                 raise ValueError("Renderer could not start.")
             page = binary.with_name("preview.html")
-            html = page_html().replace("__ENDPOINT__", endpoint)
-            page.write_text(
-                html.replace(
-                    "Follows the latest slice in this session.",
-                    "Follows the selected export.",
-                ).replace("Latest slice", "Exported file")
-            )
+            html = page_html(exported=True).replace("__ENDPOINT__", endpoint)
+            page.write_text(html)
             if not webbrowser.open(page.as_uri()):
                 raise ValueError("Could not open the default browser.")
             print("Preview running. Press Ctrl+C to stop.", flush=True)

@@ -16,7 +16,7 @@ use tungstenite::{
 };
 
 const MAX_FILE: usize = 256 << 20;
-const MAX_SIDE: u32 = 2048;
+const MAX_SIDE: u32 = 4096;
 
 #[derive(PartialEq, Debug)]
 struct Slice {
@@ -80,31 +80,19 @@ fn newest(root: &Path) -> Result<Option<Slice>> {
     Ok(latest)
 }
 
-fn encode(view: &View, pixels: &[u8]) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    if view.moving {
-        // The moving pass has binary coverage. Match the canvas behind the still PNG.
-        let mut rgb = Vec::with_capacity(pixels.len() / 4 * 3);
-        for pixel in pixels.as_chunks::<4>().0 {
-            rgb.extend_from_slice(if pixel[3] == 0 {
-                &[233, 237, 240]
-            } else {
-                &pixel[..3]
-            });
-        }
-        jpeg_encoder::Encoder::new(&mut out, 90).encode(
-            &rgb,
-            view.width as u16,
-            view.height as u16,
-            jpeg_encoder::ColorType::Rgb,
-        )?;
-    } else {
-        let mut encoder = png::Encoder::new(&mut out, view.width, view.height);
+struct Still {
+    width: u32,
+    height: u32,
+    pixels: tungstenite::Bytes,
+}
+
+impl Still {
+    fn encode(&self, writer: impl Write) -> Result<()> {
+        let mut encoder = png::Encoder::new(writer, self.width, self.height);
         encoder.set_color(png::ColorType::Rgba);
-        encoder.set_compression(png::Compression::Fastest);
-        encoder.write_header()?.write_image_data(pixels)?;
+        encoder.write_header()?.write_image_data(&self.pixels)?;
+        Ok(())
     }
-    Ok(out)
 }
 
 #[derive(Default)]
@@ -112,8 +100,7 @@ struct Session {
     model: Option<Model>,
     source: Option<Slice>,
     renderer: Option<Renderer>,
-    pixels: Vec<u8>,
-    still: Option<tungstenite::Bytes>,
+    still: Option<Still>,
 }
 
 impl Session {
@@ -184,7 +171,9 @@ impl Session {
         ensure!(text.len() <= 32768, "View is too large");
         let view: View = serde_json::from_str(text)?;
         ensure!(
-            (1..=MAX_SIDE).contains(&view.width) && (1..=MAX_SIDE).contains(&view.height),
+            (1..=MAX_SIDE).contains(&view.width)
+                && (1..=MAX_SIDE).contains(&view.height)
+                && view.width * view.height <= 4096 * 1024,
             "Invalid render dimensions"
         );
         let model = self.model.as_ref().context("Slice a plate first")?;
@@ -192,20 +181,25 @@ impl Session {
             self.renderer = Some(pollster::block_on(Renderer::new())?);
         }
         let renderer = self.renderer.as_ref().context("GPU unavailable")?;
-        renderer.render_into(model, &view, &mut self.pixels)?;
-        let frame = tungstenite::Bytes::from(encode(&view, &self.pixels)?);
-        self.still = (!view.moving).then(|| frame.clone());
+        // One local frame in flight. Share the RGBA buffer with the save path
+        // and defer PNG compression until the user actually exports.
+        let frame = tungstenite::Bytes::from(renderer.render(model, &view)?);
+        self.still = (!view.moving).then(|| Still {
+            width: view.width,
+            height: view.height,
+            pixels: frame.clone(),
+        });
         Ok(Message::Binary(frame))
     }
 
     fn save(&self, output: &Path) -> Result<Message> {
-        let png = self.still.as_ref().context("Wait for a still frame")?;
+        let still = self.still.as_ref().context("Wait for a still frame")?;
         fs::create_dir_all(output)?;
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_millis();
         let path = output.join(format!("fdm-preview-{stamp}.png"));
-        fs::File::create_new(&path)?.write_all(png)?;
+        still.encode(fs::File::create_new(&path)?)?;
         Ok(Message::text(json!({"saved":path}).to_string()))
     }
 }
@@ -330,26 +324,20 @@ mod tests {
         s.sync(&root)?;
         assert_eq!(s.model.as_ref().unwrap().layers().len(), 2);
         assert!(s.save(&root).is_err());
-        s.still = Some(tungstenite::Bytes::from_static(b"png"));
-        let reply = s.save(&root)?;
-        let info: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
-        assert_eq!(fs::read(info["saved"].as_str().unwrap())?, b"png");
-        assert!(s.render(r#"{"width":8192}"#).is_err());
-        fs::remove_dir_all(&root)?;
-        Ok(())
-    }
-
-    #[test]
-    fn motion_uses_jpeg_and_stills_preserve_alpha() -> Result<()> {
-        let mut v = View {
+        s.still = Some(Still {
             width: 1,
             height: 1,
-            ..Default::default()
-        };
-        let pixels = [0; 4];
-        assert!(encode(&v, &pixels)?.starts_with(b"\x89PNG"));
-        v.moving = true;
-        assert!(encode(&v, &pixels)?.starts_with(&[255, 216]));
+            pixels: tungstenite::Bytes::from_static(&[42, 17, 0, 128]),
+        });
+        let reply = s.save(&root)?;
+        let info: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
+        let file = fs::File::open(info["saved"].as_str().unwrap())?;
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file)).read_info()?;
+        let mut pixel = [0; 4];
+        reader.next_frame(&mut pixel)?;
+        assert_eq!(pixel, [42, 17, 0, 128]);
+        assert!(s.render(r#"{"width":8192}"#).is_err());
+        fs::remove_dir_all(&root)?;
         Ok(())
     }
 }

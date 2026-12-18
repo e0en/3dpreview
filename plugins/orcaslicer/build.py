@@ -13,6 +13,11 @@ from run import BINARY, HERE, RELEASE, ROOT
 def build():
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise SystemExit("Build this package on x86-64 Linux.")
+    subprocess.run(
+        ["node_modules/.bin/tsc", "--noEmit", "-p", HERE], cwd=ROOT, check=True
+    )
+    subprocess.run(["node", HERE / "bundle.mjs"], cwd=ROOT, check=True)
+    subprocess.run(["node", "licenses.mjs"], cwd=ROOT, check=True)
     target = BINARY.parents[1]
     target.mkdir(parents=True, exist_ok=True)
     # Link the final executable against a stable glibc baseline, independently
@@ -56,8 +61,8 @@ def pack(binary, release):
                 binary,
                 HERE / "run.py",
                 HERE / "page.py",
-                HERE / "preview.html",
-                ROOT / "src/presets.json",
+                ROOT / "build/preview.html",
+                ROOT / "public/licenses.txt",
                 ROOT / "LICENSE",
                 HERE / "README.md",
             ]:
@@ -72,6 +77,9 @@ def pack(binary, release):
                         "plugins/orcaslicer",
                         "src",
                         "studio.mjs",
+                        "licenses.mjs",
+                        "tsconfig.json",
+                        "public/icon.svg",
                         "assets",
                         "package.json",
                         "package-lock.json",

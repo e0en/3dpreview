@@ -20,7 +20,10 @@ export class MotionQuality {
   private fast = 0;
   private last = -Infinity;
 
-  constructor(startLight = false) {
+  private readonly frameBudget: number;
+
+  constructor(startLight = false, targetFps = 60) {
+    this.frameBudget = 1000 / targetFps;
     this.level = startLight ? 2 : 0;
   }
 
@@ -31,11 +34,11 @@ export class MotionQuality {
       return;
     }
     this.last = start + duration;
-    // Try a modest resolution reduction when repeatedly missing 60 Hz.
-    this.late = duration > 1000 / 60 ? this.late + 1 : 0;
-    this.slow = duration > 34 ? this.slow + 1 : 0;
+    // Try a modest resolution reduction when repeatedly missing the frame budget.
+    this.late = duration > this.frameBudget ? this.late + 1 : 0;
+    this.slow = duration > 2 * this.frameBudget ? this.slow + 1 : 0;
     // A faster single-sample frame must leave room for restoring 4× MSAA.
-    const recovery = this.level === 2 ? 9 : 12;
+    const recovery = this.frameBudget * (this.level === 2 ? 0.54 : 0.72);
     this.fast = duration < recovery ? this.fast + 1 : 0;
     if (this.level < 2 && (this.late >= 8 || this.slow >= 4)) {
       this.level++;

@@ -6,9 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from build import pack
 from install import install, uninstall
 from run import BINARY, MODULE, PACKAGE, STATE, write_plugin
+
+from build import pack
 
 
 class Installation(unittest.TestCase):
@@ -39,7 +40,8 @@ class Installation(unittest.TestCase):
         self.assertTrue(state["enabled"])
         code = (self.folder / MODULE).read_text()
         self.assertIn(f"COMMAND = {command!r}", code)
-        self.assertNotIn("__PRESETS__", code)
+        self.assertIn('data-exported="no"', code)
+        self.assertIn('data-endpoint="__ENDPOINT__"', code)
         self.assertNotIn("__HTML__", code)
         uninstall(self.profile)
         uninstall(self.profile)

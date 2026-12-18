@@ -24,16 +24,16 @@ STATE = ".install_state.json"
 def asset(name):
     if isinstance(__loader__, zipimporter):
         return __loader__.get_data(name)
-    if name == "presets.json":
-        return (ROOT / "src" / name).read_bytes()
+    if name == "preview.html":
+        return (ROOT / "build" / name).read_bytes()
     return (HERE / name).read_bytes()
 
 
-def page_html():
+def page_html(*, exported=False):
     return (
         asset("preview.html")
         .decode()
-        .replace("__PRESETS__", asset("presets.json").decode())
+        .replace("__EXPORTED__", "yes" if exported else "no")
     )
 
 
@@ -48,7 +48,7 @@ def write_plugin(folder, *, endpoint=None, command=None):
     (folder / MODULE).write_text(code)
     state = {
         "enabled": True,
-        "installed_version": "0.3.0",
+        "installed_version": "0.4.0",
         "capabilities": [{PAGE: True}],
         "permissions": {"process": [repr(command)] if command else []},
     }
