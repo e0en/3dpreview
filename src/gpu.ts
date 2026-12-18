@@ -500,13 +500,29 @@ export async function renderer(
       stencilBack: firstSample,
     },
   };
-  const pathsByEffect = new Map<string, GPURenderPipeline>();
+  const mobile = matchMedia("(pointer: coarse)").matches;
+  function pipelineSlot(descriptor: GPURenderPipelineDescriptor) {
+    let pipeline: GPURenderPipeline | undefined;
+    return {
+      get: () => (pipeline ??= device.createRenderPipeline(descriptor)),
+      prepare: lazy(() =>
+        device.createRenderPipelineAsync(descriptor).then(
+          (ready) => {
+            pipeline ??= ready;
+          },
+          // Fall back to synchronous creation on devices that reject async compilation.
+          () => {},
+        ),
+      ),
+    };
+  }
+  const pathsByEffect = new Map<string, ReturnType<typeof pipelineSlot>>();
   function materialPipeline(view: View, temporal: boolean) {
     const constants = shaderFeatures(view.materials, view.blend);
     const key = Number(temporal) + Object.values(constants).join("");
     let pipeline = pathsByEffect.get(key);
     if (!pipeline) {
-      pipeline = device.createRenderPipeline({
+      pipeline = pipelineSlot({
         ...pathDescriptor,
         label: "Filament " + key,
         multisample: { count: temporal ? 1 : 4 },
@@ -528,20 +544,18 @@ export async function renderer(
     }),
   );
   const floors = [4, 1].map((count) =>
-    lazy(() =>
-      device.createRenderPipeline({
-        layout: surfaceLayout,
-        vertex: { module, entryPoint: "screen" },
-        primitive,
-        depthStencil: { ...depthStencil, depthWriteEnabled: false },
-        fragment: {
-          module,
-          entryPoint: "floorColor",
-          targets: [{ format: "rgba16float" }],
-        },
-        multisample: { count },
-      }),
-    ),
+    pipelineSlot({
+      layout: surfaceLayout,
+      vertex: { module, entryPoint: "screen" },
+      primitive,
+      depthStencil: { ...depthStencil, depthWriteEnabled: false },
+      fragment: {
+        module,
+        entryPoint: "floorColor",
+        targets: [{ format: "rgba16float" }],
+      },
+      multisample: { count },
+    }),
   );
   const displayLayout = device.createBindGroupLayout({
     entries: [{ binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: {} }],
@@ -597,18 +611,20 @@ export async function renderer(
     average = undefined;
     averageGroup = undefined;
   }
-  const orbit = lazy(() =>
-    device.createRenderPipeline({
-      layout: "auto",
-      vertex: { module, entryPoint: "screen" },
-      primitive,
-      fragment: {
-        module,
-        entryPoint: "resolveOrbit",
-        targets: [{ format }, { format: "rgba16float" }],
-      },
-    }),
-  );
+  const orbit = pipelineSlot({
+    layout: "auto",
+    vertex: { module, entryPoint: "screen" },
+    primitive,
+    fragment: {
+      module,
+      entryPoint: "resolveOrbit",
+      targets: [{ format }, { format: "rgba16float" }],
+    },
+  });
+  const motionPipelines = mobile
+    ? Promise.all([orbit.prepare(), floors[1].prepare()])
+    : undefined;
+  let preparing: Promise<void> | undefined;
   const previousCamera = device.createBuffer({
     size: orbitLayout.floats * Float32Array.BYTES_PER_ELEMENT,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -719,7 +735,7 @@ export async function renderer(
     resetSamples();
     model = m;
     volumeKey = "";
-    quality = new MotionQuality();
+    quality = new MotionQuality(mobile);
     lastView = undefined;
     previous = undefined;
     buffers =
@@ -727,7 +743,7 @@ export async function renderer(
     if (!demo) fileBuffers = { model: m, buffers };
     m.chunks = [];
   }
-  let quality = new MotionQuality(),
+  let quality = new MotionQuality(mobile),
     pending: Promise<void> | undefined,
     lastView: View | undefined;
   function exportTarget(
@@ -898,6 +914,16 @@ export async function renderer(
       Math.sqrt(livePixelBudget / (w * h)),
       device.limits.maxTextureDimension2D / Math.max(w, h),
     );
+    // The material variant is known only once the model's first view arrives.
+    if (motionPipelines && !lastView && !moving && !exporting && !sample) {
+      const ready = Promise.all([
+        motionPipelines,
+        materialPipeline(v, true).prepare(),
+      ]).then(() => {
+        if (preparing === ready) preparing = undefined;
+      });
+      preparing = ready;
+    }
     const motion = quality.settings(moving);
     const scale = nativeScale * motion.scale;
     const width =
@@ -906,6 +932,7 @@ export async function renderer(
     if (
       !sample &&
       !exporting &&
+      (moving || previewSamples > 0) &&
       moving === wasMoving &&
       !previous &&
       v === lastView &&
@@ -1098,7 +1125,7 @@ export async function renderer(
         history = frames.map((texture, i) => ({
           texture,
           group: device.createBindGroup({
-            layout: orbit().getBindGroupLayout(0),
+            layout: orbit.get().getBindGroupLayout(0),
             entries: [
               { buffer: uniforms },
               hdr.createView(),
@@ -1300,7 +1327,7 @@ export async function renderer(
         pass.setPipeline(pathDepth);
         paths(pass);
       }
-      pass.setPipeline(materialPipeline(v, temporal));
+      pass.setPipeline(materialPipeline(v, temporal).get());
       paths(pass);
       if (banana) {
         pass.setPipeline(peel());
@@ -1309,7 +1336,7 @@ export async function renderer(
         pass.drawIndexed(banana.indices.size / 2);
       }
       if (!transparent) {
-        pass.setPipeline(floors[Number(temporal)]());
+        pass.setPipeline(floors[Number(temporal)].get());
         pass.draw(3);
       }
       pass.end();
@@ -1354,7 +1381,7 @@ export async function renderer(
       const output = cmd.beginRenderPass({ colorAttachments: attachments });
       output.setPipeline(
         temporal
-          ? orbit()
+          ? orbit.get()
           : transparent
             ? (cutout ??= displayPipeline("cutout"))
             : display,
@@ -1385,12 +1412,11 @@ export async function renderer(
     fitZoom: renderCore.fitZoom,
     stopRefinement() {
       if (!refining) return;
+      // Keep the camera for the first orbit frame. Zero samples let a tap restart refinement.
       resetSamples();
-      // A tap can end without changing the view. Allow it to refine again.
-      lastView = undefined;
     },
     get pending() {
-      return pending;
+      return pending ?? preparing;
     },
     load,
     discardFile,
