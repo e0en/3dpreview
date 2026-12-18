@@ -249,6 +249,14 @@ fn main() -> Result<()> {
             .nth(2)
             .context("Expected output directory")?,
     );
+    // Flatpak can outlive its main window. The page holds the only writer
+    // of this pipe, so even a crashed Orca process releases the renderer.
+    if std::env::args_os().nth(3).as_deref() == Some("--page".as_ref()) {
+        std::thread::spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            std::process::exit(0);
+        });
+    }
     let listener = TcpListener::bind(("127.0.0.1", 0))?;
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("Session token: {e}"))?;
