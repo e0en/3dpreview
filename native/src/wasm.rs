@@ -4,7 +4,7 @@ use super::{
     Model, material,
     slice::{self, Loops, SliceSettings},
 };
-use crate::layout::medium;
+use crate::layout::{medium, scene};
 use crate::mixing::{Alternating, Mixing};
 use crate::slice::output::{self, Lookup, Output};
 use glam::DVec2;
@@ -72,8 +72,7 @@ struct Job {
     batch: Batch,
     metadata: Vec<u8>,
     medium: [f64; medium::FLOATS],
-    stack: [f32; 3],
-    parts: Vec<[f64; 1 + medium::FLOATS]>,
+    scene: Vec<f32>,
     sample: Vec<[f32; 15]>,
     beads: crate::mixing::Beads,
     profile: [f64; 2],
@@ -219,6 +218,12 @@ pub extern "C" fn medium(rgb: u32, clear: f64, reference: f64, scatter: f64) -> 
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", content = "data")]
 enum Operation {
+    Materials {
+        slots: Vec<(crate::Material, String)>,
+        blend: bool,
+        tools: Vec<u8>,
+        stacks: HashMap<u8, Vec<(u8, f64)>>,
+    },
     Begin {
         volumes: Vec<Volume>,
         min_z: f64,
@@ -261,6 +266,24 @@ impl Job {
     fn slice(&mut self) -> anyhow::Result<Vec<u8>> {
         let input: Operation = serde_json::from_slice(&self.input)?;
         Ok(match input {
+            Operation::Materials {
+                slots,
+                blend,
+                tools,
+                stacks,
+            } => {
+                self.scene.resize(scene::FLOATS, 0.);
+                crate::finish::write_materials(
+                    &mut self.scene,
+                    slots
+                        .iter()
+                        .map(|(m, alias)| (m, [0; 3], Some(alias.as_str()))),
+                    blend,
+                    &tools,
+                    &stacks,
+                )?;
+                serde_json::to_vec(&(self.scene.as_ptr() as usize))?
+            }
             Operation::Begin {
                 volumes,
                 min_z,
@@ -504,23 +527,5 @@ pub extern "C" fn profile() -> *const f64 {
     JOB.with_borrow_mut(|j| {
         j.profile = std::mem::take(&mut j.beads).profile();
         j.profile.as_ptr()
-    })
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn parts(n: usize) -> *mut [f64; 1 + medium::FLOATS] {
-    JOB.with_borrow_mut(|j| {
-        j.parts.resize(n, [0.; 1 + medium::FLOATS]);
-        j.parts.as_mut_ptr()
-    })
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn stack() -> *const f32 {
-    JOB.with_borrow_mut(|j| {
-        j.stack = material::stack(
-            j.parts
-                .iter()
-                .map(|p| (p[0], std::array::from_fn(|i| p[i + 1] as f32))),
-        );
-        j.stack.as_ptr()
     })
 }

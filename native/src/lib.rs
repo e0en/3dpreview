@@ -3,14 +3,12 @@ mod bgcode;
 mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
-#[cfg(not(target_arch = "wasm32"))]
 mod finish;
 mod gcode;
 mod material;
 mod mixing;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
-#[cfg(not(target_arch = "wasm32"))]
 pub use finish::{Material, Preset};
 #[cfg(not(target_arch = "wasm32"))]
 mod gpu;

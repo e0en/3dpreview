@@ -151,27 +151,6 @@ export function importedMaterial(
   return preset ? { ...preset, color } : material(presets.pla.id, color);
 }
 
-// BGCode may use display primaries as tool identifiers. Keep the original
-// swatch in the editor and only calibrate an unchanged, recognized alias.
-export function mixingProfile(
-  model: Pick<Model, "tools" | "colors" | "colorMix">,
-  slot: number,
-  m: Material,
-) {
-  if (m.preset !== colorMixPreset) return;
-  const tool = model.tools[slot];
-  const code =
-    model.colorMix === "spectrum" ? undefined : model.colorMix?.[tool];
-  const color = m.color.toUpperCase();
-  return colorMix.find(
-    (p) =>
-      p.settings.color === color ||
-      (m.color === model.colors[tool] &&
-        p.code === code &&
-        p.aliases.includes(color)),
-  )?.optics;
-}
-
 // Prusa INDX 8T tool numbers differ from the order of first extrusion.
 export const benchyMaterials = [
   material(presets.galaxy.id, presets.galaxy.color), // hull

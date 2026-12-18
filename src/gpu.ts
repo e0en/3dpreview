@@ -1068,7 +1068,7 @@ export async function renderer(
     );
     const sides = 8;
     const u = new Float32Array(s.floats);
-    const transmitting = v.materials.some((m) => m.clear > 0);
+
     if (model.beadProfile) u.set(model.beadProfile, s.beadProfile);
     const useColumns = v.blend && model.tools.length > 1;
     if (useColumns) {
@@ -1076,7 +1076,7 @@ export async function renderer(
       u[s.columnStep] = Math.max(0.001, dz / 262142);
     }
     u.set(placement, s.banana);
-    u[s.transmitting] = +transmitting;
+
     u.set([softness, ...lightGain(v)], s.light);
     u.set([dx / 2, dy / 2], s.halfXY);
     u[s.oddSample] = sample % 2;
@@ -1107,7 +1107,7 @@ export async function renderer(
       u.set(directions.slice(3 * i, 3 * i + 3), offset);
       u[offset + 3] = extras[i];
     }
-    writeMaterials(u, model, v, optics);
+    const transmitting = writeMaterials(u, model, v, optics);
     if (temporal) {
       if (!history.length) {
         const frames = [0, 1].map(() =>

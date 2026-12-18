@@ -32,6 +32,7 @@ pub enum Preset {
 
 #[derive(Deserialize)]
 struct Profile {
+    code: String,
     color: String,
     aliases: Vec<String>,
     clear: f64,
@@ -98,13 +99,16 @@ impl Material {
         &self,
         color: [u8; 3],
         blend: bool,
+        alias: Option<&str>,
     ) -> Result<([f32; material::FLOATS], [f32; medium::FLOATS])> {
         use Preset::*;
         let color = self.color.unwrap_or(color);
         let profile = PROFILES.iter().find(|p| {
             blend
                 && self.preset == Mix
-                && (rgb(&p.color) == color || p.aliases.iter().any(|s| rgb(s) == color))
+                && (rgb(&p.color) == color
+                    || (alias.is_none_or(|code| code == p.code)
+                        && p.aliases.iter().any(|s| rgb(s) == color)))
         });
         let defaults = &FINISHES[&self.preset];
         let glitter_profile = profile.is_some_and(|p| p.glitter);
@@ -160,6 +164,59 @@ impl Material {
     }
 }
 
+pub(crate) fn write_materials<'a>(
+    data: &mut [f32],
+    slots: impl Iterator<Item = (&'a Material, [u8; 3], Option<&'a str>)>,
+    blend: bool,
+    tools: &[u8],
+    stacks: &HashMap<u8, Vec<(u8, f64)>>,
+) -> Result<()> {
+    ensure!(tools.len() <= scene::MEDIA_COUNT, "too many scene tools");
+    data[scene::INCLUSIONS..scene::BEAD_PROFILE].fill(0.);
+    data[scene::TRANSMITTING] = 0.;
+    crate::Material::inclusions(
+        &mut data[scene::INCLUSIONS
+            ..scene::INCLUSIONS + scene::INCLUSIONS_COUNT * scene::INCLUSIONS_STRIDE],
+    );
+
+    for (i, (material, color, alias)) in slots.enumerate() {
+        ensure!(i < scene::MATERIALS_COUNT, "too many scene materials");
+        let (finish, medium) = material.uniforms(color, blend, alias)?;
+        let k = scene::MATERIALS + i * scene::MATERIALS_STRIDE;
+        data[k..k + scene::MATERIALS_STRIDE].copy_from_slice(&finish);
+        let k = scene::MEDIA + i * scene::MEDIA_STRIDE;
+        data[k..k + scene::MEDIA_STRIDE].copy_from_slice(&medium);
+        if finish[material::FINISH] > 0. {
+            data[scene::TRANSMITTING] = 1.;
+        }
+    }
+
+    for (&id, parts) in stacks {
+        ensure!(
+            (id as usize) + 1 < scene::STACKS_COUNT,
+            "invalid scene stack"
+        );
+        if parts.iter().any(|(tool, _)| !tools.contains(tool)) {
+            continue;
+        }
+        let color = crate::material::stack(parts.iter().filter_map(|&(tool, ratio)| {
+            let slot = tools.iter().position(|&t| t == tool)?;
+            let offset = scene::MEDIA + slot * scene::MEDIA_STRIDE;
+            Some((
+                ratio,
+                data[offset..offset + scene::MEDIA_STRIDE]
+                    .try_into()
+                    .unwrap(),
+            ))
+        }));
+        let offset = scene::STACKS + (id as usize + 1) * scene::STACKS_STRIDE;
+        data[offset..offset + 3].copy_from_slice(&color);
+    }
+
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn calibrated(color: [u8; 3]) -> bool {
     PROFILES
         .iter()
@@ -171,7 +228,7 @@ fn presets_pack_percentages_and_preserve_explicit_overrides() -> Result<()> {
     let presets: serde_json::Value = serde_json::from_str(include_str!("../../src/presets.json"))?;
     for (key, p) in presets.as_object().unwrap() {
         let material: Material = serde_json::from_value(serde_json::json!({"preset": key}))?;
-        let (finish, _) = material.uniforms([1, 2, 3], false)?;
+        let (finish, _) = material.uniforms([1, 2, 3], false, None)?;
         assert_eq!(finish[3], p["roughness"].as_f64().unwrap() as f32 / 100.);
         assert_eq!(
             finish[4],
@@ -193,12 +250,12 @@ fn presets_pack_percentages_and_preserve_explicit_overrides() -> Result<()> {
         preset: Preset::Mix,
         ..Default::default()
     };
-    let (finish, _) = mix.uniforms(gold, true)?;
+    let (finish, _) = mix.uniforms(gold, true, None)?;
     assert_eq!(finish[3], 0.38);
     mix.roughness = Some(0.5);
     mix.transmission = Some(0.);
     mix.glitter = Some(false);
-    let (finish, _) = mix.uniforms(gold, true)?;
+    let (finish, _) = mix.uniforms(gold, true, None)?;
     assert_eq!(&finish[3..], &[0.5, 0., 0., 0., 12.]);
     Ok(())
 }

@@ -5,7 +5,7 @@ use wgpu::{util::DeviceExt, *};
 
 const SCENE: &str = include_str!("../../src/scene.wgsl");
 const GRID: u32 = 160;
-use crate::layout::{material, scene};
+use crate::layout::scene;
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -295,10 +295,6 @@ impl Renderer {
         m: &Model,
         v: &View,
     ) -> Result<[f32; scene::FLOATS]> {
-        ensure!(
-            m.tools.len() <= scene::MATERIALS_COUNT,
-            "too many scene materials"
-        );
         let [x, y, z] = ((m.high + m.low) * 0.5).as_vec3().to_array();
         let extent = (m.high - m.low).as_vec3().max(glam::Vec3::ONE);
         let span = extent.max_element();
@@ -328,16 +324,16 @@ impl Renderer {
             data[scene::COLUMN_EXTENT] = (extent.x.max(extent.y) + 2.).max(768. * 0.08);
             data[scene::COLUMN_STEP] = (extent.z / 262142.).max(0.001);
         }
-        crate::Material::inclusions(
-            &mut data[scene::INCLUSIONS
-                ..scene::INCLUSIONS + scene::INCLUSIONS_COUNT * scene::INCLUSIONS_STRIDE],
-        );
         let colors = m.colors();
         let fallback = crate::Material {
             roughness: Some(v.roughness),
             ..Default::default()
         };
-        for (i, &tool) in m.tools.iter().enumerate() {
+        let mix = crate::Material {
+            preset: crate::Preset::Mix,
+            ..Default::default()
+        };
+        let slots = m.tools.iter().enumerate().map(|(i, &tool)| {
             let mut color = v.colors[i % v.colors.len()];
             if v.file_colors
                 && let Some(Some(hex)) = colors.get(tool as usize)
@@ -346,46 +342,25 @@ impl Renderer {
             }
             let imported = if m.mixing.active() && v.file_colors && crate::finish::calibrated(color)
             {
-                crate::Material {
-                    preset: crate::Preset::Mix,
-                    ..Default::default()
-                }
+                &mix
             } else {
-                fallback.clone()
+                &fallback
             };
-            let (finish, medium) = v
-                .materials
-                .get(i)
-                .unwrap_or(&imported)
-                .uniforms(color, v.blend || m.mixing.active())?;
-            let k = scene::MATERIALS + i * scene::MATERIALS_STRIDE;
-            data[k..k + scene::MATERIALS_STRIDE].copy_from_slice(&finish);
-            let k = scene::MEDIA + i * scene::MEDIA_STRIDE;
-            data[k..k + scene::MEDIA_STRIDE].copy_from_slice(&medium);
-            if finish[material::FINISH] > 0. {
-                data[scene::TRANSMITTING] = 1.;
-            }
-        }
+            (v.materials.get(i).unwrap_or(imported), color, None)
+        });
+        crate::finish::write_materials(
+            &mut data,
+            slots,
+            v.blend || m.mixing.active(),
+            &m.tools,
+            &m.mixing.stacks,
+        )?;
         if !m.mixing.stacks.is_empty() {
             data[scene::BEAD_PROFILE..scene::BEAD_PROFILE + 2].copy_from_slice(
                 &crate::mixing::Beads::from_segments(&m.segments)
                     .profile()
                     .map(|x| x as f32),
             );
-            for (&id, parts) in &m.mixing.stacks {
-                let color = crate::material::stack(parts.iter().filter_map(|&(tool, ratio)| {
-                    let slot = m.tools.iter().position(|&t| t == tool)?;
-                    let offset = scene::MEDIA + slot * scene::MEDIA_STRIDE;
-                    Some((
-                        ratio,
-                        data[offset..offset + scene::MEDIA_STRIDE]
-                            .try_into()
-                            .unwrap(),
-                    ))
-                }));
-                let offset = scene::STACKS + (id as usize + 1) * scene::STACKS_STRIDE;
-                data[offset..offset + 3].copy_from_slice(&color);
-            }
         }
         Ok(data)
     }
@@ -787,7 +762,7 @@ fn web_scene_material_parity() -> Result<()> {
         import layout from '../src/sceneLayout.json' with {type:'json'};
         const tools = Array.from({length:32}, (_, i) => i);
         const materials = tools.map(i => material(i === 31 ? presets.clear.id : presets.marble.id, '#2080e0'));
-        const sublayers = new Map([[254, [{tool:0, ratio:0.25}, {tool:31, ratio:0.75}]]]);
+        const sublayers = [[254, [{tool:0, ratio:0.25}, {tool:31, ratio:0.75}]]];
         const data = new Float32Array(layout.Scene.floats);
         writeMaterials(data, {tools, sublayers}, {materials, blend:true}, optics(binary));
         process.stdout.write(Buffer.from(data.buffer));

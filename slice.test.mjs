@@ -3,6 +3,7 @@ import { checkpoints } from "./src/convergence.ts";
 import { previewFrames } from "./src/previewFrames.ts";
 import {
   parse,
+  binary,
   projectPalette,
   surfacePaint,
   colorMixMedium,
@@ -20,7 +21,6 @@ import {
   colorMix,
   detectColorMix,
   importedMaterial,
-  mixingProfile,
   material,
   restoreMaterial,
   shaderFeatures,
@@ -337,6 +337,25 @@ test("ColorMix survives saved materials and includes opaque black", () => {
   }
 });
 
+import { optics } from "./src/bridge.ts";
+import { writeMaterials } from "./src/sceneUniforms.ts";
+import layouts from "./src/sceneLayout.json" with { type: "json" };
+const rendererCore = optics(binary);
+function packed(model, slot, material) {
+  const s = layouts.Scene;
+  const u = new Float32Array(s.floats);
+  const materials = model.tools.map((_, i) =>
+    i === slot ? material : importedMaterial(model, i),
+  );
+  writeMaterials(u, model, { materials, blend: true }, rendererCore);
+  const start = s.materials + slot * s.materialsStride;
+  const medium = s.media + slot * s.mediaStride;
+  return {
+    color: Array.from(u.slice(start, start + 3), (v) => Math.round(v * 255)),
+    absorption: u.slice(medium, medium + 3),
+    scattering: u.slice(medium + 4, medium + 7),
+  };
+}
 test("ColorMix calibrates display aliases without replacing edited or ordinary colors", () => {
   const model = {
     tools: [1, 0],
@@ -344,17 +363,24 @@ test("ColorMix calibrates display aliases without replacing edited or ordinary c
     colorMix: { 0: "C", 1: "M" },
   };
   const cyan = importedMaterial(model, 1);
-  assert.equal(mixingProfile(model, 1, cyan).color, "#00BBD6");
+  assert.deepEqual(packed(model, 1, cyan).color, [0, 187, 214]);
   assert.equal(cyan.color, "#00ffff");
-  assert.equal(
-    mixingProfile(model, 0, importedMaterial(model, 0)).color,
-    "#DC00AE",
+  assert.deepEqual(
+    packed(model, 0, importedMaterial(model, 0)).color,
+    [220, 0, 174],
   );
-  assert.equal(
-    mixingProfile(model, 1, { ...cyan, color: "#014578" }),
-    undefined,
+  assert.deepEqual(
+    packed(model, 1, { ...cyan, color: "#014578" }).color,
+    [1, 69, 120],
   );
-  assert.equal(mixingProfile(model, 1, material(0, cyan.color)), undefined);
+  assert.deepEqual(
+    packed(model, 1, material(0, cyan.color)).color,
+    [0, 255, 255],
+  );
+  assert.deepEqual(
+    packed({ ...model, colors: [] }, 1, cyan).color,
+    [0, 255, 255],
+  );
 });
 
 test("ColorMix cyan absorbs red and keeps its dye ratio when transparency changes", () => {
@@ -388,8 +414,7 @@ test("ColorMix uses desktop dye reference and scattering for recognized swatches
     [2, 1, 0.089355, 3.635055],
   ]) {
     const material = importedMaterial(model, slot);
-    const { color, reference, scatter } = mixingProfile(model, slot, material);
-    const medium = colorMixMedium(color, material.clear, reference, scatter);
+    const medium = packed(model, slot, material);
     assert.ok(Math.abs(medium.absorption[channel] - k) < 1e-6);
     assert.ok(Math.abs(medium.scattering[channel] - s) < 1e-6);
   }

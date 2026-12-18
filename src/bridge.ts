@@ -12,8 +12,6 @@ type Core = {
   slice(): number;
   metadata(): number;
 
-  parts(count: number): number;
-  stack(): number;
   sample(count: number): number;
   rings(next: number): void;
   profile(): number;
@@ -156,31 +154,7 @@ export function slicer(
     paint,
     groups,
   );
-  const encode = new TextEncoder(),
-    decode = new TextDecoder();
-  function send<T = void>({
-    op,
-    ...data
-  }: {
-    op: string;
-    [key: string]: unknown;
-  }): T {
-    const bytes = encode.encode(JSON.stringify({ op, data }));
-    const ptr = core.input(bytes.length);
-    new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes);
-    const length = core.slice();
-    return result<T>(length);
-  }
-  function result<T>(length: number): T {
-    if (!length) return undefined as T;
-    const result = JSON.parse(
-      decode.decode(
-        new Uint8Array(core.memory.buffer, core.metadata(), length),
-      ),
-    );
-    if (result.error) throw Error(result.error);
-    return result;
-  }
+  const { encode, send, result } = requests(core);
   return {
     module,
     send,
@@ -238,11 +212,55 @@ export function slicer(
   };
 }
 
+function requests(core: Core) {
+  const encode = new TextEncoder(),
+    decode = new TextDecoder();
+  function send<T = void>({
+    op,
+    ...data
+  }: {
+    op: string;
+    [key: string]: unknown;
+  }): T {
+    const bytes = encode.encode(JSON.stringify({ op, data }));
+    const ptr = core.input(bytes.length);
+    new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes);
+    const length = core.slice();
+    return result<T>(length);
+  }
+  function result<T>(length: number): T {
+    if (!length) return undefined as T;
+    const result = JSON.parse(
+      decode.decode(
+        new Uint8Array(core.memory.buffer, core.metadata(), length),
+      ),
+    );
+    if (result.error) throw Error(result.error);
+    return result;
+  }
+  return { encode, send, result };
+}
 export function optics(module: WebAssembly.Module) {
   const { Scene: scene, Medium: medium } = layouts;
-  const partSize = 1 + medium.floats;
+
   const core = instantiate(module);
+  const { send } = requests(core);
+  let cachedKey: string | undefined;
+  let cached: Float32Array;
   return {
+    materials(data: object) {
+      const key = JSON.stringify(data);
+      if (key !== cachedKey) {
+        const ptr = send<number>({ op: "Materials", ...data });
+        cached = new Float32Array(
+          core.memory.buffer,
+          ptr,
+          scene.floats,
+        ).slice();
+        cachedKey = key;
+      }
+      return cached;
+    },
     colorMixMedium(color: string, clear: number, reference = 0, scatter = 1) {
       const offset = core.medium(
         Number.parseInt(color.slice(1), 16),
@@ -255,28 +273,6 @@ export function optics(module: WebAssembly.Module) {
         absorption: data.slice(medium.absorption, medium.absorption + 3),
         scattering: data.slice(medium.scattering, medium.scattering + 3),
       };
-    },
-    stackColor(
-      data: Float32Array,
-      slots: number[],
-      parts: { ratio: number }[],
-    ) {
-      const ptr = core.parts(parts.length);
-      const values = new Float64Array(
-        core.memory.buffer,
-        ptr,
-        parts.length * partSize,
-      );
-      for (const [i, slot] of slots.entries()) {
-        values[i * partSize] = parts[i].ratio;
-        const offset = scene.media + slot * scene.mediaStride;
-        values.set(
-          data.subarray(offset, offset + medium.floats),
-          i * partSize + 1,
-        );
-      }
-      const result = core.stack();
-      return new Float32Array(core.memory.buffer, result, 3);
     },
   };
 }
