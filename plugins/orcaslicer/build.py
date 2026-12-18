@@ -62,7 +62,7 @@ def pack(binary, release):
                 HERE / "run.py",
                 HERE / "page.py",
                 ROOT / "build/preview.html",
-                ROOT / "public/icon.svg",
+                HERE / "tab.svg",
                 ROOT / "public/licenses.txt",
                 ROOT / "LICENSE",
                 HERE / "README.md",
