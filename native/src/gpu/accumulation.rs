@@ -96,7 +96,9 @@ fn still_samples_refine_coverage_without_contaminating_other_frames() -> Result<
     let refined = gpu.render(&model, &view)?;
     let coverage = |pixels: &[u8]| {
         pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[3])
             .collect::<std::collections::BTreeSet<_>>()
     };

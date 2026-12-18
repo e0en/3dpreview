@@ -1,6 +1,6 @@
 {
   "Scene": {
-    "floats": 1616,
+    "floats": 1620,
     "right": 0,
     "up": 4,
     "eye": 8,
@@ -30,7 +30,8 @@
     "transmitting": 1607,
     "light": 1608,
     "halfXY": 1612,
-    "oddSample": 1614
+    "oddSample": 1614,
+    "tile": 1616
   },
   "Material": { "floats": 8, "tint": 0, "finish": 4 },
   "Medium": {

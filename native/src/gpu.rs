@@ -30,6 +30,8 @@ pub struct View {
     pub moving: bool,
     /// Number of centered and jittered HDR samples for stills, from 1 to 256.
     pub samples: u32,
+    /// Maximum unpadded edge of a still tile. Motion always uses the full viewport.
+    pub tile_size: u32,
     /// Reproject previous frames during motion. Requires two extra HDR targets.
     pub temporal: bool,
     /// Studio (0), softbox (1), or side light (2).
@@ -37,6 +39,8 @@ pub struct View {
     pub temperature: u32,
     pub intensity: u32,
     pub background: Option<Background>,
+    /// Hide the floor while retaining its bounce light and transmitted color.
+    pub transparent: bool,
     /// sRGB colors in Model::tools() order.
     pub colors: Vec<[u8; 3]>,
     pub roughness: f32,
@@ -59,11 +63,13 @@ impl Default for View {
             pan: [0.; 2],
             moving: false,
             samples: 1,
+            tile_size: 2048,
             temporal: false,
             light: 0,
             temperature: 6500,
             intensity: 100,
             background: None,
+            transparent: false,
             colors: vec![
                 [216, 69, 38],
                 [47, 151, 208],
@@ -728,11 +734,14 @@ impl Renderer {
     pub fn render_into(&self, m: &Model, v: &View, pixels: &mut Vec<u8>) -> Result<()> {
         let d = &self.device;
         ensure!((1..=256).contains(&v.samples), "invalid sample count");
-        let samples = if v.moving { 1 } else { v.samples };
         let (width, height) = (v.width, v.height);
         let limit = d.limits().max_texture_dimension_2d;
         ensure!(
-            width > 0 && height > 0 && width.max(height) <= limit,
+            width > 0
+                && height > 0
+                && width.max(height) <= 32768
+                && u64::from(width) * u64::from(height) <= 1 << 28
+                && (!v.moving || width.max(height) <= limit),
             "invalid output size"
         );
         ensure!(
@@ -746,20 +755,58 @@ impl Renderer {
                 && v.zoom.recip().is_finite(),
             "invalid material or camera"
         );
-        let layer = v.layers.unwrap_or(m.layers.len());
-        ensure!((1..=m.layers.len()).contains(&layer), "invalid layer count");
-        let light = self.lights.get(v.light).context("invalid light")?;
+        ensure!((256..=limit).contains(&v.tile_size), "invalid tile size");
+        let edge = if v.moving || width.max(height) <= v.tile_size {
+            limit
+        } else {
+            v.tile_size.min(limit - 2 * crate::tiles::BORDER)
+        };
         let mut cache = self
             .cache
             .lock()
             .map_err(|_| anyhow::anyhow!("renderer needs reset"))?;
+        pixels.clear();
+        pixels.try_reserve((width * height * 4) as usize)?;
+        if width.max(height) > edge {
+            pixels.resize((width * height * 4) as usize, 0);
+        }
+        for tile in crate::tiles::plan(width, height, edge) {
+            self.render_tile(m, v, tile, &mut cache, pixels)?;
+        }
+        // cutout outputs premultiplied coverage for the browser canvas.
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            let a = u32::from(pixel[3]);
+            if a > 0 && a < 255 {
+                for c in &mut pixel[..3] {
+                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn render_tile(
+        &self,
+        m: &Model,
+        v: &View,
+        tile: crate::tiles::Tile,
+        cache: &mut Cache,
+        pixels: &mut Vec<u8>,
+    ) -> Result<()> {
+        let d = &self.device;
+        let limit = d.limits().max_texture_dimension_2d;
+        let [width, height] = tile.extent;
+        let samples = if v.moving { 1 } else { v.samples };
+        let layer = v.layers.unwrap_or(m.layers.len());
+        ensure!((1..=m.layers.len()).contains(&layer), "invalid layer count");
+        let light = self.lights.get(v.light).context("invalid light")?;
         let Cache {
             revision,
             paths: buffers,
             profile,
             volume,
             targets,
-        } = &mut *cache;
+        } = cache;
         if revision
             .as_ref()
             .is_none_or(|id| !Arc::ptr_eq(id, &m.revision))
@@ -774,6 +821,12 @@ impl Renderer {
             *revision = Some(m.revision.clone());
         }
         let mut data = Self::scene_data(light.scene, m, v, *profile)?;
+        if tile.extent != [v.width, v.height] {
+            data[scene::TILE..scene::TILE + 4].copy_from_slice(
+                &[tile.origin[0], tile.origin[1], v.width, v.height].map(|n| n as f32),
+            );
+            data[scene::SIZE..scene::SIZE + 2].copy_from_slice(&tile.extent.map(|n| n as f32));
+        }
         let hidden = data[scene::PAN + 2] as u32;
         let uniforms = &self.uniforms;
 
@@ -859,7 +912,7 @@ impl Renderer {
         };
         let floor = v
             .background
-            .map(|_| self.ground(&mut cmd, &data, v, density, shadow));
+            .and_then(|_| self.ground(&mut cmd, &data, v, density, shadow));
         let draw = |cmd: &mut CommandEncoder,
                     pipeline: &RenderPipeline,
                     color: &TextureView,
@@ -963,7 +1016,7 @@ impl Renderer {
             shade.get_bind_group_layout(2),
             [(
                 0,
-                tex(if floor.is_some() {
+                tex(if v.background.is_some() {
                     &shadow.as_ref().unwrap().map
                 } else {
                     &light.environment
@@ -1085,22 +1138,25 @@ impl Renderer {
         d.poll(PollType::Wait)?;
         rx.recv()??;
         let mapped = buffer.slice(..).get_mapped_range();
-        pixels.clear();
-        pixels.reserve((width * height * 4) as usize);
-        for row in mapped.chunks_exact(pitch as usize) {
-            pixels.extend_from_slice(&row[..width as usize * 4]);
+        let [dx, dy] = tile.crop;
+        let [cols, rows] = tile.size;
+        for (i, row) in mapped
+            .chunks_exact(pitch as usize)
+            .skip(dy as usize)
+            .take(rows as usize)
+            .enumerate()
+        {
+            let src = &row[(dx * 4) as usize..((dx + cols) * 4) as usize];
+            if tile.size == [v.width, v.height] {
+                pixels.extend_from_slice(src);
+            } else {
+                let offset = (((tile.origin[1] + dy + i as u32) * v.width + tile.origin[0] + dx)
+                    * 4) as usize;
+                pixels[offset..offset + src.len()].copy_from_slice(src);
+            }
         }
         drop(mapped);
         buffer.unmap();
-        // cutout outputs premultiplied coverage for the browser canvas.
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            let a = u32::from(pixel[3]);
-            if a > 0 && a < 255 {
-                for c in &mut pixel[..3] {
-                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
-                }
-            }
-        }
         Ok(())
     }
 }
@@ -1254,8 +1310,13 @@ fn interactive_frames_reuse_only_matching_resources() -> Result<()> {
             ..Default::default()
         }];
         let opaque = gpu.render(&model, &view)?;
-        assert!(opaque.chunks_exact(4).all(|p| p[3] == 255));
+        assert!(opaque.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
+    view.transparent = true;
+    let cutout = gpu.render(&model, &view)?;
+    assert_eq!(cutout[3], 0);
+    assert!(cutout.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+    view.transparent = false;
     view.background = None;
     view.materials.clear();
     assert_eq!(gpu.render(&model, &view)?, full);
@@ -1340,5 +1401,44 @@ fn temporal_orbit_preserves_alpha_and_resets_on_view_changes() -> Result<()> {
     assert_ne!(relit, first);
     view.temporal = false;
     assert_eq!(relit, gpu.render(&model, &view)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn tiled_stills_keep_full_frame_camera_and_coverage() -> Result<()> {
+    let gpu = pollster::block_on(Renderer::new())?;
+    let mut m = Model::default();
+    m.push_path(
+        &[[0., 0., 0.2], [10., 4., 0.2], [3., 10., 0.2]],
+        0.45,
+        0.2,
+        0,
+        Feature::Wall,
+        0,
+    )?;
+    for (width, height, background) in [(257, 192, None), (633, 411, Some(Background::Studio))] {
+        let mut view = View {
+            width,
+            height,
+            background,
+            samples: 4,
+            pan: [0.04, -0.07],
+            ..Default::default()
+        };
+        let whole = gpu.render(&m, &view)?;
+        view.tile_size = 256;
+        let tiled = gpu.render(&m, &view)?;
+        assert_eq!(whole.len(), tiled.len());
+        let error: u64 = whole
+            .iter()
+            .zip(&tiled)
+            .map(|(a, b)| u64::from(a.abs_diff(*b)))
+            .sum();
+        assert!(
+            error as f64 / (whole.len() as f64) < 0.05,
+            "tile error {error}"
+        );
+    }
     Ok(())
 }

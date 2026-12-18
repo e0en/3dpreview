@@ -125,13 +125,25 @@ function watermark(ctx: CanvasRenderingContext2D) {
   ctx.restore();
 }
 
-async function exportPng(device: GPUDevice, texture: GPUTexture) {
-  const { width, height } = texture;
+function pngCanvas(width: number, height: number) {
   const image = document.createElement("canvas");
   image.width = width;
   image.height = height;
   const ctx = image.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw Error("Canvas unavailable.");
+  return ctx;
+}
+type Tile = ReturnType<
+  Awaited<ReturnType<typeof loadRenderCore>>["pngTiles"]
+>[number];
+async function readPixels(
+  device: GPUDevice,
+  texture: GPUTexture,
+  ctx: CanvasRenderingContext2D,
+  tile?: Tile,
+) {
+  const width = tile?.cols ?? texture.width,
+    height = tile?.rows ?? texture.height;
   // Some Chromium compositors return transparent black from drawImage(WebGPU).
   // Queue the copy before the browser presents and discards this texture.
   const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
@@ -141,10 +153,11 @@ async function exportPng(device: GPUDevice, texture: GPUTexture) {
   });
   try {
     const cmd = device.createCommandEncoder();
-    cmd.copyTextureToBuffer({ texture }, { buffer, bytesPerRow }, [
-      width,
-      height,
-    ]);
+    cmd.copyTextureToBuffer(
+      { texture, origin: [tile?.left ?? 0, tile?.top ?? 0] },
+      { buffer, bytesPerRow },
+      [width, height],
+    );
     device.queue.submit([cmd.finish()]);
     await buffer.mapAsync(GPUMapMode.READ);
     const pixels = ctx.createImageData(width, height);
@@ -154,10 +167,22 @@ async function exportPng(device: GPUDevice, texture: GPUTexture) {
       texture.format === "bgra8unorm",
       pixels,
     );
-    ctx.putImageData(pixels, 0, 0);
+    ctx.putImageData(
+      pixels,
+      tile ? tile.x + tile.left : 0,
+      tile ? tile.y + tile.top : 0,
+    );
   } finally {
     buffer.destroy();
   }
+}
+async function exportPng(device: GPUDevice, texture: GPUTexture) {
+  const ctx = pngCanvas(texture.width, texture.height);
+  await readPixels(device, texture, ctx);
+  return finishPng(ctx);
+}
+async function finishPng(ctx: CanvasRenderingContext2D) {
+  const image = ctx.canvas;
   await icon.decode();
   watermark(ctx);
   return new Promise<Blob>((resolve, reject) =>
@@ -778,18 +803,73 @@ export async function renderer(
     };
   }
 
+  type Progress = {
+    samples: number;
+    signal: AbortSignal;
+    update: (fraction: number) => void;
+  };
+  async function tiledPng(
+    v: View,
+    size: { width: number; height: number },
+    transparent: boolean,
+    progress: Progress,
+  ) {
+    const { width, height } = size;
+    const tiles = renderCore.pngTiles(width, height);
+    const image = pngCanvas(width, height);
+    const target = exportTarget(
+      { width: tiles[0].w, height: tiles[0].h },
+      transparent,
+    );
+    let total = progress.samples || 64;
+    const start = performance.now();
+    try {
+      for (const [i, tile] of tiles.entries()) {
+        const output = { ...target, size, tile };
+        let id = generation;
+        for (let sample = 0; sample < total; sample++) {
+          if (
+            sample &&
+            (sample % 4 === 0 || (sample === 2 && !i && !progress.samples))
+          ) {
+            await device.queue.onSubmittedWorkDone();
+            if (!i && sample === 2 && !progress.samples)
+              total = autoPngSamples(
+                (performance.now() - start) * tiles.length,
+              );
+          }
+          progress.signal.throwIfAborted();
+          if (id !== generation || !frame(v, false, output, sample, total))
+            throw Error("Export interrupted");
+          id = generation;
+          progress.update((i + (sample + 1) / total) / tiles.length);
+        }
+        await readPixels(
+          device,
+          target.context.getCurrentTexture(),
+          image,
+          tile,
+        );
+        if (id !== generation) throw Error("Export interrupted");
+      }
+      progress.signal.throwIfAborted();
+      return finishPng(image);
+    } finally {
+      target.context.unconfigure();
+      resetSamples();
+    }
+  }
   type Target =
     | boolean
-    | (ReturnType<typeof exportTarget> & { output?: CanvasRenderingContext2D });
+    | (ReturnType<typeof exportTarget> & {
+        output?: CanvasRenderingContext2D;
+        tile?: Tile;
+      });
   function draw(
     v: View,
     moving = false,
     exporting: Target = false,
-    progress?: {
-      samples: number;
-      signal: AbortSignal;
-      update: (fraction: number) => void;
-    },
+    progress?: Progress,
   ) {
     const pngSamples = progress?.samples ?? initialPngSamples;
     const cached = v === lastView ? previewSamples : 0;
@@ -1062,12 +1142,14 @@ export async function renderer(
       !transparent &&
       v.cam.el > 0 &&
       (glass || surface === "paper" || surface === "flat");
+    const fullWidth = offscreen?.size?.width ?? width,
+      fullHeight = offscreen?.size?.height ?? height;
     const divisor = Math.max(
       glass ? 4 : 8,
-      Math.max(width, height) / (glass ? 480 : 240),
+      Math.max(fullWidth, fullHeight) / (glass ? 480 : 240),
     );
-    const rw = reflect ? Math.ceil(width / divisor) : 1,
-      rh = reflect ? Math.ceil(height / divisor) : 1;
+    const rw = reflect ? Math.ceil(fullWidth / divisor) : 1,
+      rh = reflect ? Math.ceil(fullHeight / divisor) : 1;
     if (!reflection || reflection.width !== rw || reflection.height !== rh) {
       reflection?.destroy();
       reflection = imageTarget(rw, rh);
@@ -1122,6 +1204,11 @@ export async function renderer(
       s.background,
     );
     u.set([width, height], s.size);
+    if (offscreen?.tile)
+      u.set(
+        [offscreen.tile.x, offscreen.tile.y, fullWidth, fullHeight],
+        s.tile,
+      );
     const extras = [...floorRGB, rw, rh];
     for (let i = 0; i < s.directionsCount; i++) {
       const offset = s.directions + i * s.directionsStride;
@@ -1173,8 +1260,8 @@ export async function renderer(
     if (sample) {
       const jx = renderCore.jitter(sample, radius, false);
       const jy = renderCore.jitter(sample, radius, true);
-      u[s.pan] += (2 * jx) / width;
-      u[s.pan + 1] -= (2 * jy) / height;
+      u[s.pan] += (2 * jx) / fullWidth;
+      u[s.pan + 1] -= (2 * jy) / fullHeight;
     }
     device.queue.writeBuffer(uniforms, 0, u);
     const cmd = device.createCommandEncoder();
@@ -1441,6 +1528,7 @@ export async function renderer(
     discardFile,
     draw,
     exportTarget,
+    tiledPng,
     prepareWatermark: () => icon.decode(),
     destroy: () => {
       resetSamples();

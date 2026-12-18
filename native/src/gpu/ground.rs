@@ -38,7 +38,7 @@ impl Background {
             .max(if glass { 4. } else { 8. });
         for (i, n) in [v.width, v.height].into_iter().enumerate() {
             data[scene::DIRECTIONS + (3 + i) * scene::DIRECTIONS_STRIDE + 3] =
-                if (glass || kind <= 1.) && v.elevation > 0. {
+                if !v.transparent && (glass || kind <= 1.) && v.elevation > 0. {
                     (n as f32 / divisor).ceil()
                 } else {
                     1.
@@ -157,7 +157,7 @@ impl Renderer {
         v: &View,
         density: &TextureView,
         shadow: &mut Option<Shadow>,
-    ) -> (RenderPipeline, Vec<BindGroup>) {
+    ) -> Option<(RenderPipeline, Vec<BindGroup>)> {
         let d = &self.device;
         let floor = self.floor();
         let light = &self.lights[v.light];
@@ -242,6 +242,9 @@ impl Renderer {
             );
             *shadow = Some(Shadow { key, map });
         }
+        if v.transparent {
+            return None;
+        }
         let [w, h] =
             [3, 4].map(|i| data[scene::DIRECTIONS + i * scene::DIRECTIONS_STRIDE + 3] as u32);
         let mirror = target(w, h);
@@ -280,6 +283,6 @@ impl Renderer {
             p.get_bind_group_layout(2),
             [(0, tex(&shadow.as_ref().unwrap().map)), (1, tex(&mirror))],
         ));
-        (p.clone(), groups)
+        Some((p.clone(), groups))
     }
 }

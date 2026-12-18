@@ -12,6 +12,7 @@ type Core = {
   slice(): number;
   metadata(): number;
   lighting(): number;
+  png_tiles(width: number, height: number): number;
   jitter(sample: number, radius: number, vertical: boolean): number;
   camera_frame(
     w: number,
@@ -307,6 +308,19 @@ export function renderCore(module: WebAssembly.Module) {
   }
 
   return {
+    pngTiles(width: number, height: number) {
+      const ptr = core.png_tiles(width, height);
+      if (!ptr) throw Error("Invalid PNG dimensions");
+      const [count] = new Uint32Array(core.memory.buffer, ptr, 1);
+      const plan = new Uint32Array(core.memory.buffer, ptr + 4, 8 * count);
+      return Array.from({ length: count }, (_, i) => {
+        const [x, y, w, h, left, top, cols, rows] = plan.subarray(
+          i * 8,
+          i * 8 + 8,
+        );
+        return { x, y, w, h, left, top, cols, rows };
+      });
+    },
     cameraFrame,
     jitter: core.jitter,
     fitZoom,

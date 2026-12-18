@@ -298,3 +298,24 @@ test("paint lookup keeps the base at the depth limit and reuses the tree across 
     /paint data/,
   );
 });
+
+test("4K PNG tiles crop the shared halo at each seam", () => {
+  const { pngTiles } = renderCore(binary);
+  assert.throws(() => pngTiles(0, 1), /dimensions/);
+  const tiles = pngTiles(3840, 2160);
+  assert.deepEqual(
+    tiles.map(({ x, y, left, top, cols, rows }) => [
+      x + left,
+      y + top,
+      cols,
+      rows,
+    ]),
+    [
+      [0, 0, 1920, 1080],
+      [1920, 0, 1920, 1080],
+      [0, 1080, 1920, 1080],
+      [1920, 1080, 1920, 1080],
+    ],
+  );
+  assert.ok(tiles.every(({ w, h }) => w > 1920 && h > 1080));
+});

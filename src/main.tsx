@@ -776,7 +776,10 @@ function App() {
     setAspect(c.clientWidth / c.clientHeight);
     setNativeRatio(aspectLabel(c.width, c.height));
   }
-  const standard = standardSizes.find(
+  const exportSizes = png
+    ? [...standardSizes, { width: 3840, height: 2160 }]
+    : standardSizes;
+  const standard = exportSizes.find(
     ({ width, height }) => resolution === width + "x" + height,
   );
 
@@ -1371,16 +1374,17 @@ function App() {
     setExportError("");
     try {
       if (png) {
+        const tiled =
+          standard && Math.max(standard.width, standard.height) > 2048;
         const surface =
-          standard || transparent
+          !tiled && (standard || transparent)
             ? r.exportTarget(standard, transparent)
             : undefined;
         exportContext = surface?.context;
-        const image = r.draw(state, false, surface ?? true, {
-          signal,
-          samples: pngSamples,
-          update: setFraction,
-        });
+        const progress = { signal, samples: pngSamples, update: setFraction };
+        const image = tiled
+          ? r.tiledPng(state, standard, transparent, progress)
+          : r.draw(state, false, surface ?? true, progress);
         if (!image) throw Error("No preview");
         if (action === "copy") {
           await navigator.clipboard.write([
@@ -1648,7 +1652,7 @@ function App() {
                 </optgroup>
               )}
               <optgroup label={t("Standard sizes")}>
-                {standardSizes.map(({ width, height }) => {
+                {exportSizes.map(({ width, height }) => {
                   const id = width + "x" + height;
                   return (
                     <option key={id} value={id}>

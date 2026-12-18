@@ -17,7 +17,7 @@ Preview FDM prints layer by layer in a WebGPU browser. Your files stay on your d
 - Slice constant-ratio Bambu Studio 3MF sublayers into physical filament paths. The viewer estimates absorption and scattering from filament colors, transmission and thickness. Editing a physical tool updates every mix that uses it. The browser generates its own paths at the selected layer height.
 - Slice Prusa Full Spectrum 3MF projects using their virtual mixing ratios. Recognized physical swatches use the corresponding color mixing presets. Other tools retain their project colors. The layer sequence is approximate.
 - Preview Prusa 3MF fuzzy skin on external or all walls using project and object settings for thickness and point distance. The texture is approximate and skips the first layer and spiral vase mode.
-- Export watermarked PNGs with the scene or a transparent background.
+- Export watermarked PNGs up to 3840 × 2160 with the scene or a transparent background.
 - Record watermarked turntable videos and timelapses.
 - Switch between English and Korean.
 - Install as a progressive web app (PWA).

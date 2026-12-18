@@ -45,7 +45,12 @@ fn beadNormal(f:Varying)->vec3f {
 }
 fn project(p:vec3f)->vec4f {
   let q=p-s.center.xyz;
-  return vec4f(dot(q,s.right.xyz)/s.right.w+s.pan.x,dot(q,s.up.xyz)/s.up.w+s.pan.y,.5-dot(q,s.eye.xyz)/s.eye.w,1);
+  var clip=vec2f(dot(q,s.right.xyz)/s.right.w+s.pan.x,dot(q,s.up.xyz)/s.up.w+s.pan.y);
+  if(s.tile.z>0.){
+    let axis=vec2f(1,-1);
+    clip=((clip*axis+1.)*s.tile.zw-2.*s.tile.xy-s.size.xy)/s.size.xy*axis;
+  }
+  return vec4f(clip,.5-dot(q,s.eye.xyz)/s.eye.w,1);
 }
 @vertex fn path(@builtin(vertex_index) index:u32,@location(0) a:vec3f,@location(1) b:vec3f,
     @location(2) startDim:vec2f,@location(3) packed:f32,@location(4) direction:vec2f,@location(5) strand:vec2f,@location(6) endDim:vec2f)->Varying {
@@ -91,7 +96,7 @@ fn project(p:vec3f)->vec4f {
   return o;
 }
 
-fn pixelMM()->f32 { return 2.*s.up.w/s.size.y; }
+fn pixelMM()->f32 { return 2.*s.up.w/max(s.size.y,s.tile.w); }
 fn panorama(d:vec3f)->vec2f {
   return vec2f(atan2(d.y,d.x+1e-8)/(2.*PI)+.5,.5-asin(clamp(d.z,-1.,1.))/PI);
 }
@@ -793,7 +798,7 @@ fn tabletop(plane:vec3f,q:vec3f,uv:vec2f,base:vec3f)->vec3f {
   return mix(ambient,surface,visibility);
 }
 @fragment fn floorColor(@builtin(position) pos:vec4f)->@location(0) vec4f {
-  let uv=pos.xy/s.size.xy;
+  let uv=(pos.xy+s.tile.xy)/max(s.size.xy,s.tile.zw);
   let p=(uv*2.-1.-s.pan.xy*vec2f(1,-1))*vec2f(s.right.w,s.up.w);
   let plane=s.right.xyz*p.x-s.up.xyz*p.y;
   let q=plane-s.eye.xyz*((s.size.z+plane.z)/max(.001,s.eye.z));
