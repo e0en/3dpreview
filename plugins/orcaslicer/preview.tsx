@@ -86,6 +86,10 @@ function Preview() {
     </main>
   );
 }
+// Orca injects generic form styles before the page loads. Keep its theme
+// variables, but let the shared stylesheet own control sizing and colors.
+document.querySelector("style#orca-plugin-defaults")?.remove();
+
 createRoot(document.getElementById("root")!).render(
   <LanguageProvider
     locale={

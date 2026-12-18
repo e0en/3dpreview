@@ -133,8 +133,8 @@ test(
   },
 );
 
-test("Automatic follows the slicer, falls back to English and respects a saved choice", async (t) => {
-  const dir = await mkdtemp(resolve("build/orca-language-"));
+async function emptyPreview(t) {
+  const dir = await mkdtemp(resolve("build/orca-page-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
@@ -148,10 +148,25 @@ test("Automatic follows the slicer, falls back to English and respects a saved c
   const html = (await readFile("build/preview.html", "utf8"))
     .replace("__ENDPOINT__", "ws://127.0.0.1:1234/test")
     .replace("__EXPORTED__", "no");
+  return {
+    page,
+    async load(locale, defaults = "") {
+      await writeFile(
+        file,
+        html
+          .replace("__LOCALE__", locale)
+          .replace("<title>", defaults + "<title>"),
+      );
+      await page.goto(pathToFileURL(file).href);
+      await page.locator("header").waitFor();
+    },
+  };
+}
+
+test("Automatic follows the slicer, falls back to English and respects a saved choice", async (t) => {
+  const { page, load } = await emptyPreview(t);
   async function open(locale, expected) {
-    await writeFile(file, html.replace("__LOCALE__", locale));
-    await page.goto(pathToFileURL(file).href);
-    await page.locator("header").waitFor();
+    await load(locale);
     assert.equal(await page.locator("html").getAttribute("lang"), expected);
   }
   await open("ja_JP", "en");
@@ -165,4 +180,46 @@ test("Automatic follows the slicer, falls back to English and respects a saved c
   await page.locator(".settings-button").click();
   await picker.selectOption("auto");
   assert.equal(await page.locator("html").getAttribute("lang"), "ko");
+});
+
+test("Orca form defaults leave the shared swatches and slider tracks unchanged", async (t) => {
+  const { page, load } = await emptyPreview(t);
+  async function controls(defaults) {
+    await load("en", defaults);
+    const swatch = await page
+      .locator(".colors > button")
+      .first()
+      .evaluate((el) => getComputedStyle(el).borderRadius);
+    const track = (el) => {
+      const s = getComputedStyle(el);
+      return {
+        padding: s.padding,
+        border: s.borderLeftWidth,
+        height:
+          el.clientHeight -
+          parseFloat(s.paddingTop) -
+          parseFloat(s.paddingBottom),
+        background: s.backgroundImage,
+        fill: s.backgroundSize,
+      };
+    };
+    const zero = await page
+      .getByLabel("Transparency", { exact: true })
+      .evaluate(track);
+    await page.getByRole("button", { name: "Scene", exact: true }).click();
+    const temperature = await page
+      .getByLabel("Color temperature")
+      .evaluate(track);
+    return { swatch, zero, temperature };
+  }
+  const reference = await controls("");
+  assert.equal(reference.swatch, "0px");
+  assert.equal(reference.zero.fill, "0% 100%");
+  assert.equal(reference.temperature.height, 5);
+  assert.match(reference.temperature.background, /linear-gradient/);
+  const embedded = await controls(`<style id="orca-plugin-defaults">
+    button,input{border-radius:4px}
+    input{padding:4px 8px;border:1px solid gray}
+  </style>`);
+  assert.deepEqual(embedded, reference);
 });
