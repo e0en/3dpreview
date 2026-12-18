@@ -183,7 +183,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<(Model, Vec<Group>)> {
     let mut entries = vec![];
     for i in 0..zip.len() {
         let entry = zip.by_index_raw(i)?;
-        let file = entry.name().to_ascii_lowercase();
+        let file = entry.name()?.to_ascii_lowercase();
         if !file.ends_with(".model")
             && !matches!(
                 file.as_str(),

@@ -11,7 +11,7 @@ impl Model {
         if bytes.starts_with(b"PK\x03\x04") {
             ensure!(bytes.len() <= 200 << 20, "3MF exceeds 200 MiB");
             let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
-            let names = plates(&zip);
+            let names = plates(&zip)?;
 
             let name = match (plate, names.as_slice()) {
                 (None, []) => return Self::slice_file(bytes, "3mf", Default::default()),
@@ -35,14 +35,16 @@ fn load(bytes: &[u8], palette: Palette) -> Result<Model> {
     crate::gcode::parse(bytes, palette)
 }
 
-pub(crate) fn plates<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Vec<String> {
-    zip.file_names()
-        .filter(|name| {
-            let s = name.to_ascii_lowercase();
-            s.ends_with(".gcode") || s.ends_with(".bgcode")
-        })
-        .map(str::to_owned)
-        .collect()
+pub(crate) fn plates<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Result<Vec<String>> {
+    let mut names = Vec::new();
+    for name in zip.file_names() {
+        let name = name?;
+        let lower = name.to_ascii_lowercase();
+        if lower.ends_with(".gcode") || lower.ends_with(".bgcode") {
+            names.push(name.into_owned());
+        }
+    }
+    Ok(names)
 }
 
 pub(crate) fn plate_model<R: Read + Seek>(

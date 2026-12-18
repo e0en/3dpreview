@@ -11,7 +11,8 @@ crate-type = ["rlib", "cdylib"]
 [dependencies]
 earcutr = "0.5"
 roxmltree = "0.21"
-zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# 9.1+ pulls wasm-bindgen into the raw WebAssembly host interface.
+zip = { version = "~9.0.5", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 crc32fast = "1"
 flate2 = "1"
 anyhow = "1"

@@ -152,7 +152,7 @@ impl Job {
     fn archive(&mut self, reader: impl std::io::Read + std::io::Seek) -> usize {
         let result = (|| -> anyhow::Result<_> {
             let mut zip = zip::ZipArchive::new(reader)?;
-            let names = crate::container::plates(&zip);
+            let names = crate::container::plates(&zip)?;
             let selected = std::str::from_utf8(&self.input)?;
             let name = if selected.is_empty() && names.len() == 1 {
                 &names[0]
