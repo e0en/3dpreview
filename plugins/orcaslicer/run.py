@@ -13,38 +13,29 @@ HERE = Path(__file__).resolve().parent
 PROFILE = Path.home() / ".var/app" / APP / "config/OrcaSlicer"
 BINARY = HERE.parent.parent / "native/target/release/fdm-orca"
 PAGE = "FDM Preview"
+PACKAGE = "fdm-preview"
+MODULE = "orca_fdm_preview_plugin_any.py"
+STATE = ".install_state.json"
 
 
-def plugin(endpoint):
+def write_plugin(folder, *, endpoint=None, command=None):
     html = (HERE / "preview.html").read_text()
     presets = (HERE / "../../src/presets.json").read_text()
-    html = html.replace("__ENDPOINT__", json.dumps(endpoint)).replace(
-        "__PRESETS__", presets
+    html = html.replace("__PRESETS__", presets)
+    code = (HERE / "page.py").read_text()
+    code = code.replace('"__SESSION__"', repr(endpoint)).replace(
+        '"__COMMAND__"', repr(command)
     )
-    return f'''# /// script
-# requires-python = ">=3.12"
-# [tool.orcaslicer.plugin]
-# name = "FDM Preview for OrcaSlicer"
-# description = "Render the latest sliced plate locally"
-# author = "FDM Preview"
-# version = "0.1.0"
-# ///
-import orca
-
-
-class Preview(orca.pages.PagesPluginCapabilityBase):
-    def get_name(self):
-        return "{PAGE}"
-
-    def get_ui(self):
-        return {html!r}
-
-
-@orca.plugin
-class Package(orca.base):
-    def register_capabilities(self):
-        orca.register_capability(Preview)
-'''
+    code = code.replace('"__HTML__"', repr(html))
+    compile(code, MODULE, "exec")
+    (folder / MODULE).write_text(code)
+    state = {
+        "enabled": True,
+        "installed_version": "0.2.0",
+        "capabilities": [{PAGE: True}],
+        "permissions": {"process": [repr(command)] if command else []},
+    }
+    (folder / STATE).write_text(json.dumps(state))
 
 
 def main():
@@ -65,6 +56,8 @@ def main():
         parser.error("Build fdm-orca first. See plugins/orcaslicer/README.md.")
     profile = args.datadir.resolve()
     packages = profile / "orca_plugins"
+    if (packages / PACKAGE / MODULE).exists():
+        parser.error("FDM Preview is installed. Start OrcaSlicer normally.")
     packages.mkdir(parents=True, exist_ok=True)
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "fdm-orca"
     cache.mkdir(parents=True, exist_ok=True)
@@ -80,14 +73,7 @@ def main():
             endpoint = server.stdout.readline().strip()
             if not endpoint.startswith("ws://127.0.0.1:"):
                 raise RuntimeError("Renderer failed to start")
-            folder = Path(package)
-            (folder / "orca_fdm_preview_plugin_any.py").write_text(plugin(endpoint))
-            state = {
-                "enabled": True,
-                "installed_version": "0.1.0",
-                "capabilities": [{PAGE: True}],
-            }
-            (folder / ".install_state.json").write_text(json.dumps(state))
+            write_plugin(Path(package), endpoint=endpoint)
             result = subprocess.run(
                 [
                     "flatpak",

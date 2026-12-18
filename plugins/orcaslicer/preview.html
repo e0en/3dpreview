@@ -222,7 +222,7 @@
   <small>Drag to orbit · Scroll to zoom<br />Right-drag to pan</small>
 </aside>
 <script>
-  const endpoint = __ENDPOINT__,
+  const endpoint = "__ENDPOINT__",
     presets = __PRESETS__;
   const el = (id) => document.getElementById(id),
     canvas = document.querySelector("canvas"),
@@ -349,7 +349,7 @@
     };
     socket.onclose = () => {
       busy = false;
-      status("Disconnected · Restart with the FDM Preview launcher", true);
+      status("Disconnected · Restart OrcaSlicer", true);
     };
     socket.onmessage = async ({ data }) => {
       try {
