@@ -505,3 +505,24 @@ fn virtual_filaments_render_distinct_colors() -> Result<()> {
     assert!(a.iter().zip(b).filter(|(x, y)| x.abs_diff(*y) > 5).count() > 100);
     Ok(())
 }
+
+#[test]
+fn project_volumes_and_object_texture() -> Result<()> {
+    let config = "Metadata/model_settings.config";
+    let reference = project("", &[])?;
+    let textured = project(
+        "",
+        &[(
+            config,
+            r#"<config><object id="2"><metadata type="object" key="fuzzy_skin" value="external"/></object></config>"#,
+        )],
+    )?;
+    assert_eq!(reference.layers()[0], textured.layers()[0]);
+    assert!(textured.segments().len() > reference.segments().len());
+    let range = r#"<config><object id="1"><volume firstid="0" lastid="7"><metadata key="extruder" value="2"/></volume></object></config>"#;
+    let combined = project("", &[(config, range)])?;
+    assert_eq!(combined.tools(), [1]);
+    assert_eq!(combined.layers().len(), 10);
+    assert!(project("", &[(config, &range.replace('7', "8"))]).is_err());
+    Ok(())
+}

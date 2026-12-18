@@ -162,7 +162,8 @@ fn reserve(points: &mut Vec<DVec2>, width: f64) {
 }
 
 pub(super) struct Volume<'a> {
-    pub mesh: &'a [Triangle],
+    pub meshes: Vec<&'a [Triangle]>,
+    pub fuzzy: Option<super::FuzzySkin>,
     pub tool: u8,
     pub paint: Option<super::paint::Paint>,
 }
@@ -172,7 +173,8 @@ impl Model {
     pub fn slice_mesh(mesh: &[Triangle], settings: SliceSettings) -> Result<Self> {
         Self::default().slice_volumes(
             &[Volume {
-                mesh,
+                meshes: vec![mesh],
+                fuzzy: None,
                 tool: 0,
                 paint: None,
             }],
@@ -184,7 +186,11 @@ impl Model {
         volumes: &[Volume<'_>],
         settings: SliceSettings,
     ) -> Result<Self> {
-        let total: usize = volumes.iter().map(|v| v.mesh.len()).sum();
+        let total: usize = volumes
+            .iter()
+            .flat_map(|v| &v.meshes)
+            .map(|m| m.len())
+            .sum();
         ensure!(
             !settings.spiral_vase
                 || (volumes.len() == 1 && volumes[0].paint.is_none() && !self.mixing.active()),
@@ -196,7 +202,12 @@ impl Model {
         );
         let mut min = DVec3::splat(f64::INFINITY);
         let mut max = -min;
-        for &xyz in volumes.iter().flat_map(|v| v.mesh).flatten() {
+        for &xyz in volumes
+            .iter()
+            .flat_map(|v| v.meshes.iter().copied())
+            .flatten()
+            .flatten()
+        {
             let p = DVec3::from_array(xyz);
             ensure!(
                 p.is_finite() && p.abs().max_element() <= 1e7,
@@ -213,7 +224,18 @@ impl Model {
         let count = settings.layer_count(extent.z)?;
         let mut stacks: Vec<_> = volumes
             .iter()
-            .map(|v| (Planes::new(v.mesh), Window::default(), v.tool, &v.paint))
+            .map(|v| {
+                (
+                    v.meshes
+                        .iter()
+                        .map(|mesh| Planes::new(mesh))
+                        .collect::<Vec<_>>(),
+                    Window::default(),
+                    v.tool,
+                    &v.paint,
+                    settings.fuzzy.or(v.fuzzy),
+                )
+            })
             .collect();
         let mut model = self;
         let mut previous = vec![];
@@ -221,11 +243,20 @@ impl Model {
         let mut seed = 1;
         for i in 0..count {
             let mut first = true;
-            for (planes, window, tool, paint) in &mut stacks {
+            for (planes, window, tool, paint, fuzzy) in &mut stacks {
                 let layer = window.layer(settings, i, extent.z, |j| {
                     let lower = j as f64 * settings.layer_height;
                     let upper = extent.z.min((j + 1) as f64 * settings.layer_height);
-                    planes.at(min.z + (lower + upper) / 2.)
+                    let z = min.z + (lower + upper) / 2.;
+                    let mut paths = planes[0].at(z)?;
+                    if planes.len() > 1 {
+                        for other in &mut planes[1..] {
+                            paths.extend(other.at(z)?);
+                        }
+                        // Each component already has oriented outer and hole rings.
+                        paths = union_subjects_d(&paths, FillRule::NonZero, super::PRECISION);
+                    }
+                    Ok(paths)
                 })?;
 
                 for road in layer.roads {
@@ -261,7 +292,7 @@ impl Model {
                         previous = points.clone();
                     } else if i > 0
                         && wall
-                        && let Some(fuzzy) = settings.fuzzy
+                        && let Some(fuzzy) = fuzzy
                         && (road.role == Role::Outer || fuzzy.all)
                     {
                         points = texture(&points, fuzzy.spacing, fuzzy.thickness, &mut seed)?;

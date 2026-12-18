@@ -198,7 +198,8 @@ impl Model {
         });
         let mut model = Self::default().slice_volumes(
             &[Volume {
-                mesh: &faces,
+                meshes: vec![&faces],
+                fuzzy: None,
                 tool: 0,
                 paint,
             }],

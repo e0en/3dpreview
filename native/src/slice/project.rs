@@ -17,6 +17,38 @@ enum Color {
     Tool(u8),
 }
 type Materials = HashMap<(u32, u32), u8>;
+type Options = HashMap<String, String>;
+fn fuzzy(defaults: &Options, object: Option<&Options>) -> Option<super::FuzzySkin> {
+    let get = |key: &str| {
+        object
+            .and_then(|o| o.get(key))
+            .or_else(|| defaults.get(key))
+            .map(String::as_str)
+    };
+    let all = match get("fuzzy_skin")? {
+        "all" => true,
+        "external" => false,
+        _ => return None,
+    };
+    let spacing = get("fuzzy_skin_point_dist").unwrap_or("0.8").parse().ok()?;
+    let thickness = get("fuzzy_skin_thickness").unwrap_or("0.3").parse().ok()?;
+    ((0.01..=10.).contains(&spacing) && (0.01..=10.).contains(&thickness)).then_some(
+        super::FuzzySkin {
+            all,
+            spacing,
+            thickness,
+        },
+    )
+}
+
+#[derive(Default)]
+struct Group {
+    tool: u8,
+    fuzzy: Option<super::FuzzySkin>,
+    meshes: Vec<Vec<Triangle>>,
+    paint: Vec<Face>,
+}
+
 type Key = (String, u32);
 struct Instance {
     key: Key,
@@ -126,6 +158,9 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
     let mut bambu = false;
     let mut spectrum = None;
     let mut mixing = crate::mixing::Mixing::default();
+    let mut defaults = Options::new();
+    let mut overrides = HashMap::<u32, Options>::new();
+    let mut ranges = HashMap::<u32, Vec<(usize, usize, u8)>>::new();
     let mut tools = HashMap::<(Option<u32>, u32), u8>::new();
     let mut faces = 0;
     for i in 0..zip.len() {
@@ -159,7 +194,13 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
         match file.as_str() {
             "metadata/slic3r_pe.config" => {
                 for line in text.lines() {
-                    palette.comment(line.trim_start_matches(';'));
+                    let line = line.trim_start_matches(';').trim();
+                    palette.comment(line);
+                    if let Some((k, v)) = line.split_once('=')
+                        && k.starts_with("fuzzy_skin")
+                    {
+                        defaults.insert(k.trim().into(), v.trim().into());
+                    }
                 }
             }
             "metadata/prusa_slicer_full_spectrum.json" => spectrum = Some(text),
@@ -176,16 +217,7 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
 
             "metadata/model_settings.config" | "metadata/slic3r_pe_model.config" => {
                 let doc = Document::parse(&text)?;
-                for n in doc.descendants().filter(|n| {
-                    n.has_tag_name("metadata") && n.attribute("key") == Some("extruder")
-                }) {
-                    let Some(tool) = n
-                        .attribute("value")
-                        .and_then(|t| t.parse::<u8>().ok())
-                        .and_then(|t| t.checked_sub(1))
-                    else {
-                        continue;
-                    };
+                for n in doc.descendants().filter(|n| n.has_tag_name("metadata")) {
                     let id = |tag: &str| {
                         n.ancestors()
                             .find(|a| a.has_tag_name(tag))?
@@ -194,6 +226,35 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                             .ok()
                     };
                     if let Some(obj) = id("object") {
+                        let key = n.attribute("key").unwrap_or("");
+                        let value = n.attribute("value").unwrap_or("");
+                        if key.starts_with("fuzzy_skin") && n.attribute("type") == Some("object") {
+                            overrides
+                                .entry(obj)
+                                .or_default()
+                                .insert(key.into(), value.into());
+                        }
+                        if key != "extruder" {
+                            continue;
+                        }
+                        let Some(tool) = value.parse::<u8>().ok().and_then(|t| t.checked_sub(1))
+                        else {
+                            continue;
+                        };
+                        if let Some(volume) = n.ancestors().find(|a| a.has_tag_name("volume")) {
+                            let first = volume
+                                .attribute("firstid")
+                                .context("Missing volume start.")?
+                                .parse()?;
+                            let end = volume
+                                .attribute("lastid")
+                                .context("Missing volume end.")?
+                                .parse::<usize>()?
+                                .checked_add(1)
+                                .context("Invalid volume end.")?;
+                            ranges.entry(obj).or_default().push((first, end, tool));
+                            continue;
+                        }
                         let key = id("part").map_or((None, obj), |part| (Some(obj), part));
                         tools.insert(key, tool);
                     }
@@ -272,7 +333,16 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
     let mut pending: Vec<_> = build
         .iter()
         .rev()
-        .map(|(item, root)| (item, *root, None, 0u8, 0))
+        .map(|(item, root)| {
+            (
+                item,
+                *root,
+                None,
+                0u8,
+                0,
+                fuzzy(&defaults, overrides.get(&item.key.1)),
+            )
+        })
         .collect();
     if let Some(text) = spectrum {
         mixing.spectrum(&text, &mut palette)?;
@@ -283,11 +353,12 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
             Palette::set(&mut palette.filament, i, c);
         }
     }
-    let mut volumes = vec![];
+    let mut groups = Vec::<Group>::new();
+    let mut indices = HashMap::new();
     let mut painted = 0;
     let mut total = 0;
     let mut visits = 0;
-    while let Some((item, parent, parent_id, inherited, depth)) = pending.pop() {
+    while let Some((item, parent, parent_id, inherited, depth, fuzzy)) = pending.pop() {
         visits += 1;
         ensure!(
             visits <= 10_000 && depth <= 64,
@@ -305,52 +376,88 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
             "Too many 3MF instances."
         );
         for child in part.children.iter().rev() {
-            pending.push((child, matrix, Some(item.key.1), tool, depth + 1));
+            pending.push((child, matrix, Some(item.key.1), tool, depth + 1, fuzzy));
         }
         if !part.faces.is_empty() {
             total += part.faces.len();
             ensure!(total <= MAX_FACES, "Too many expanded 3MF triangles.");
-            let triangles: Vec<Triangle> = part
-                .faces
-                .iter()
-                .map(|t| t.map(|p| matrix.transform_point3(DVec3::from_array(p)).to_array()))
-                .collect();
-            let paint = if part.paint.is_empty() {
-                None
-            } else {
-                let encoding = if part.prusa2 {
-                    Encoding::Prusa2
-                } else if extended {
-                    Encoding::Bambu
-                } else {
-                    Encoding::Standard
-                };
-                let mut faces = vec![];
-                for (i, &t) in triangles.iter().enumerate() {
-                    match part.paint.get(&i) {
-                        Some(Color::Code(code)) => {
-                            paint::decode(code, t, encoding, tool, &mut faces)?
-                        }
-                        Some(Color::Tool(id)) => faces.push(Face::new(t, *id)),
-                        None => faces.push(Face::new(t, tool)),
-                    }
-                    ensure!(
-                        painted + faces.len() <= MAX_FACES,
-                        "Too many painted faces."
-                    );
+            let mut add = |start: usize, end: usize, tool: u8| -> Result<()> {
+                if start == end {
+                    return Ok(());
                 }
-                painted += faces.len();
-                Some(Paint::new(faces))
+                let triangles: Vec<Triangle> = part.faces[start..end]
+                    .iter()
+                    .map(|t| t.map(|p| matrix.transform_point3(DVec3::from_array(p)).to_array()))
+                    .collect();
+                let key = (
+                    tool,
+                    fuzzy.map(|f| (f.spacing.to_bits(), f.thickness.to_bits(), f.all)),
+                );
+                let index = *indices.entry(key).or_insert_with(|| {
+                    groups.push(Group {
+                        tool,
+                        fuzzy,
+                        ..Default::default()
+                    });
+                    groups.len() - 1
+                });
+                let group = &mut groups[index];
+                if !part.paint.is_empty() || !group.paint.is_empty() {
+                    if group.paint.is_empty() {
+                        for &t in group.meshes.iter().flatten() {
+                            group.paint.push(Face::new(t, tool));
+                        }
+                        painted += group.paint.len();
+                    }
+                    let encoding = if part.prusa2 {
+                        Encoding::Prusa2
+                    } else if extended {
+                        Encoding::Bambu
+                    } else {
+                        Encoding::Standard
+                    };
+                    let mut faces = vec![];
+                    for (i, &t) in triangles.iter().enumerate() {
+                        match part.paint.get(&(start + i)) {
+                            Some(Color::Code(code)) => {
+                                paint::decode(code, t, encoding, tool, &mut faces)?
+                            }
+                            Some(Color::Tool(id)) => faces.push(Face::new(t, *id)),
+                            None => faces.push(Face::new(t, tool)),
+                        }
+                        ensure!(
+                            painted + faces.len() <= MAX_FACES,
+                            "Too many painted faces."
+                        );
+                    }
+                    painted += faces.len();
+                    group.paint.extend(faces);
+                }
+                group.meshes.push(triangles);
+                Ok(())
             };
-            volumes.push((triangles, tool, paint));
+            let mut cursor = 0;
+            if let Some(parts) = ranges.get(&item.key.1) {
+                for &(start, end, slot) in parts {
+                    ensure!(
+                        cursor <= start && start < end && end <= part.faces.len(),
+                        "Invalid 3MF volume."
+                    );
+                    add(cursor, start, tool)?;
+                    add(start, end, slot)?;
+                    cursor = end;
+                }
+            }
+            add(cursor, part.faces.len(), tool)?;
         }
     }
-    let refs: Vec<_> = volumes
+    let refs: Vec<_> = groups
         .iter_mut()
-        .map(|(mesh, tool, paint)| Volume {
-            mesh,
-            tool: *tool,
-            paint: paint.take(),
+        .map(|g| Volume {
+            meshes: g.meshes.iter().map(Vec::as_slice).collect(),
+            tool: g.tool,
+            fuzzy: g.fuzzy,
+            paint: (!g.paint.is_empty()).then(|| Paint::new(std::mem::take(&mut g.paint))),
         })
         .collect();
     let mut model = Model {
