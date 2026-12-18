@@ -1,6 +1,8 @@
 //! Native FDM preview. Distances are in millimetres.
 #[path = "shared/beads.rs"]
 mod beads;
+#[path = "shared/bend.rs"]
+mod bend;
 mod bgcode;
 mod camera;
 #[path = "shared/color.rs"]

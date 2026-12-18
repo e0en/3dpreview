@@ -1,4 +1,5 @@
 use super::{Feature, Model};
+use crate::bend::{self, CAP_ANGLES, STEP};
 use anyhow::{Result, ensure};
 use glam::DVec3;
 use std::f64::consts::PI;
@@ -30,7 +31,7 @@ impl Station {
         }
     }
     fn collar(self, b: Self) -> Self {
-        self.mix(b, 0.25f64.min(0.5 * self.w / self.distance(b.p)))
+        self.mix(b, bend::collar_fraction(self.w, self.distance(b.p)))
     }
 }
 
@@ -92,8 +93,9 @@ fn rounded(path: &[Station], feature: Feature, mut emit: impl FnMut(Station)) {
     let b = path[last];
     let open = a.distance(b.p) > 0.;
     if open {
-        emit(a.cap(path[1], 7. * PI / 16.));
-        emit(a.cap(path[1], PI / 4.));
+        for angle in CAP_ANGLES.into_iter().rev() {
+            emit(a.cap(path[1], angle));
+        }
     }
     emit(a);
     if open {
@@ -105,21 +107,21 @@ fn rounded(path: &[Station], feature: Feature, mut emit: impl FnMut(Station)) {
         let next = path[i + 1];
         let u = (prev.p - p.p).truncate();
         let v = (next.p - p.p).truncate();
-        let radius = (1.25 * p.w).min(0.45 * u.length()).min(0.45 * v.length());
-        let turn = u.perp_dot(v).abs().atan2(-u.dot(v));
+        let corner = bend::Corner::new(-u, v, p.w);
+        let radius = corner.trim;
         let steps = match feature {
-            Feature::Skin
-                if turn < PI && (turn > PI / 12. || 0.5 * radius * (turn / 2.).sin() > 0.005) =>
+            Feature::Skin if corner.angle < PI => corner.surface_steps(),
+            Feature::Wall
+                if (STEP..=2. * PI / 3.).contains(&corner.angle) && radius >= 0.5 * p.w =>
             {
-                2
+                Some(corner.steps(1))
             }
-            Feature::Wall if (PI / 12.0..=2. * PI / 3.).contains(&turn) && radius >= 0.5 * p.w => 1,
-            _ => {
-                emit(p);
-                continue;
-            }
-        }
-        .max((turn / (PI / 12.)).ceil() as usize);
+            _ => None,
+        };
+        let Some(steps) = steps else {
+            emit(p);
+            continue;
+        };
         for j in 0..=steps {
             let t = j as f64 / steps as f64;
             let q = if t < 0.5 { prev } else { next };
@@ -135,8 +137,9 @@ fn rounded(path: &[Station], feature: Feature, mut emit: impl FnMut(Station)) {
     }
     emit(b);
     if open {
-        emit(b.cap(path[last - 1], PI / 4.));
-        emit(b.cap(path[last - 1], 7. * PI / 16.));
+        for angle in CAP_ANGLES {
+            emit(b.cap(path[last - 1], angle));
+        }
     }
 }
 
