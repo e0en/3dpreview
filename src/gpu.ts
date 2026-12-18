@@ -12,7 +12,6 @@ import {
   livePixelBudget,
   wallPrepassHeight,
   autoPngSamples,
-  jitter,
   refinementDelay,
 } from "./quality";
 import studioURL from "./studio.bin?url";
@@ -1172,7 +1171,8 @@ export async function renderer(
     }
 
     if (sample) {
-      const [jx, jy] = jitter(sample, radius);
+      const jx = renderCore.jitter(sample, radius, false);
+      const jy = renderCore.jitter(sample, radius, true);
       u[s.pan] += (2 * jx) / width;
       u[s.pan + 1] -= (2 * jy) / height;
     }

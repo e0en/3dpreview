@@ -12,6 +12,7 @@ type Core = {
   slice(): number;
   metadata(): number;
   lighting(): number;
+  jitter(sample: number, radius: number, vertical: boolean): number;
   camera_frame(
     w: number,
     h: number,
@@ -307,6 +308,7 @@ export function renderCore(module: WebAssembly.Module) {
 
   return {
     cameraFrame,
+    jitter: core.jitter,
     fitZoom,
     writeCamera(
       u: Float32Array,
