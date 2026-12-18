@@ -134,20 +134,35 @@ fn inset(p: &PathsD, distance: f64) -> PathsD {
         0.,
     )
 }
+pub(crate) fn max_height(nozzle: f64) -> f64 {
+    let steps = CONFIG.height_steps_per_mm;
+    (nozzle * (CONFIG.max_layer_height_ratio * steps)).floor() / steps
+}
+
+pub(crate) fn validate(nozzle: f64, height: f64, density: f64) -> Result<()> {
+    ensure!(CONFIG.nozzles.contains(&nozzle), "Invalid nozzle diameter.");
+    let steps = CONFIG.height_steps_per_mm;
+    ensure!(
+        (CONFIG.min_layer_height..=max_height(nozzle)).contains(&height)
+            && (height * steps).round() / steps == height,
+        "Invalid layer height."
+    );
+    ensure!(
+        (0.0..=100.).contains(&density) && density.fract() == 0.,
+        "Enter a whole infill percentage from 0 to 100."
+    );
+    Ok(())
+}
 impl SliceSettings {
+    pub(crate) fn check_volumes(&self, count: usize, painted: bool) -> Result<()> {
+        ensure!(
+            !self.spiral_vase || (count == 1 && !painted),
+            "Spiral vase requires one unpainted solid taller than three layers."
+        );
+        Ok(())
+    }
     pub fn layer_count(&self, height: f64) -> Result<usize> {
-        ensure!(
-            CONFIG.nozzles.contains(&self.nozzle),
-            "Invalid nozzle diameter."
-        );
-        let steps = CONFIG.height_steps_per_mm;
-        let max = (self.nozzle * (CONFIG.max_layer_height_ratio * steps)).floor() / steps;
-        ensure!(
-            (CONFIG.min_layer_height..=max).contains(&self.layer_height)
-                && (self.layer_height * steps).round() / steps == self.layer_height,
-            "Invalid layer height."
-        );
-        ensure!(self.infill_density <= 100, "Invalid infill density.");
+        validate(self.nozzle, self.layer_height, self.infill_density as f64)?;
         ensure!(
             height > 0. && height <= 2000.,
             "Expected a solid up to 2 m per axis."

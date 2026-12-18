@@ -1,8 +1,4 @@
-import {
-  defaults,
-  settingsError,
-  type SliceSettings,
-} from "./sliceSettings.ts";
+import { defaults, type SliceSettings } from "./sliceSettings.ts";
 import type { Sublayer } from "./palette.ts";
 
 const limit = 200 * 1024 ** 2;
@@ -47,8 +43,7 @@ export async function read(
   async function slice() {
     const options =
       typeof settings === "function" ? await settings() : settings;
-    const error = settingsError(options);
-    if (error) throw Error(error);
+
     progress?.("Preparing model…");
     const { sliceModel } = await import("./slice.ts");
     return {

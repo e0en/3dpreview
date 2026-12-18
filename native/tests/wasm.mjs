@@ -3,15 +3,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { openBgcode } from "@chestnutlabs/gcode-bgcode";
 import { binary, parse } from "./bridge.mjs";
-import { instantiate } from "../../src/bridge.ts";
+import { instantiate, requests } from "../../src/bridge.ts";
 import {
   defaults,
   infillPatterns,
   layerStep,
-  maxLayerHeight,
   minLayerHeight,
   nozzles,
-  settingsError,
+  sliceRules,
   skinLayers,
 } from "../../src/sliceSettings.ts";
 import { createHash } from "node:crypto";
@@ -61,6 +60,20 @@ test("saved preset IDs retain their finishes independently of button order", () 
 });
 
 const core = instantiate(binary);
+const { maxLayerHeight, settingsError } = sliceRules(requests(core));
+test("Rust counts layers at near-integral heights and checks vase limits", () => {
+  const { send } = requests(core);
+  const count = (height, settings = defaults) =>
+    send({ op: "Count", volumes: 1, painted: false, height, settings });
+  assert.equal(count(1.000001), 5);
+  assert.equal(count(1.001), 6);
+  assert.throws(
+    () => count(0.6, { ...defaults, spiralVase: true }),
+    /Spiral vase/,
+  );
+  for (const infillDensity of [-1, 0.5, 101, NaN])
+    assert.match(settingsError({ ...defaults, infillDensity }), /infill/);
+});
 test("streamed BGCode and independently decoded G-code match the original Benchy segments", async () => {
   const bytes = readFileSync(
     new URL("../../public/benchy-indx-8t.bgcode", import.meta.url),

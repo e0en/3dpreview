@@ -218,6 +218,17 @@ pub extern "C" fn medium(rgb: u32, clear: f64, reference: f64, scatter: f64) -> 
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", content = "data")]
 enum Operation {
+    Limits {
+        nozzle: Option<f64>,
+        height: Option<f64>,
+        density: Option<f64>,
+    },
+    Count {
+        volumes: usize,
+        painted: bool,
+        settings: SliceSettings,
+        height: f64,
+    },
     Materials {
         slots: Vec<(crate::Material, String)>,
         blend: bool,
@@ -266,6 +277,32 @@ impl Job {
     fn slice(&mut self) -> anyhow::Result<Vec<u8>> {
         let input: Operation = serde_json::from_slice(&self.input)?;
         Ok(match input {
+            Operation::Limits {
+                nozzle,
+                height,
+                density,
+            } => {
+                let nozzle = nozzle.unwrap_or_default();
+                let error = slice::validate(
+                    nozzle,
+                    height.unwrap_or_default(),
+                    density.unwrap_or(f64::NAN),
+                )
+                .err()
+                .map(|e| e.to_string());
+                serde_json::to_vec(
+                    &serde_json::json!({"max":slice::max_height(nozzle),"message":error}),
+                )?
+            }
+            Operation::Count {
+                settings,
+                height,
+                volumes,
+                painted,
+            } => {
+                settings.check_volumes(volumes, painted)?;
+                serde_json::to_vec(&settings.layer_count(height)?)?
+            }
             Operation::Materials {
                 slots,
                 blend,

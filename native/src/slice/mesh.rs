@@ -169,11 +169,10 @@ impl Model {
             .flat_map(|v| &v.meshes)
             .map(|m| m.len())
             .sum();
-        ensure!(
-            !settings.spiral_vase
-                || (volumes.len() == 1 && volumes[0].paint.is_none() && !self.mixing.active()),
-            "Spiral vase requires a single unpainted solid."
-        );
+        settings.check_volumes(
+            volumes.len(),
+            volumes.iter().any(|v| v.paint.is_some()) || self.mixing.active(),
+        )?;
         ensure!(
             (1..=MAX_FACES).contains(&total),
             "Expected between 1 and 4,000,000 triangles."

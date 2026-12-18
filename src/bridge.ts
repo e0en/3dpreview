@@ -212,7 +212,7 @@ export function slicer(
   };
 }
 
-function requests(core: Core) {
+export function requests(core: Core) {
   const encode = new TextEncoder(),
     decode = new TextDecoder();
   function send<T = void>({

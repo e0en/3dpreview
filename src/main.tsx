@@ -59,6 +59,7 @@ import {
   videoSize,
   standardSizes,
 } from "./turntable";
+import { requests, instantiate } from "./bridge";
 import { compileCore } from "./core";
 import { initialPngSamples, renderer, samplingEnabled } from "./gpu";
 import type { Model } from "./path";
@@ -94,10 +95,9 @@ import {
   defaults,
   nozzles,
   infillPatterns,
-  maxLayerHeight,
   minLayerHeight,
   layerStep,
-  settingsError,
+  sliceRules,
   type SliceSettings,
 } from "./sliceSettings";
 import lights from "./studio.json";
@@ -527,11 +527,13 @@ function AppSettings({
 }
 
 function SliceDialog({
+  rules,
   initial,
   filename,
   apply,
   close,
 }: {
+  rules: ReturnType<typeof sliceRules>;
   initial: SliceSettings;
   filename: string;
   apply: (settings: SliceSettings) => void;
@@ -544,6 +546,7 @@ function SliceDialog({
   const [spiralVase, setSpiralVase] = useState(initial.spiralVase);
   const [pattern, setPattern] = useState(initial.infillPattern);
   const [density, setDensity] = useState(String(initial.infillDensity));
+  const { maxLayerHeight, settingsError } = rules;
   const max = maxLayerHeight(nozzle);
   const settings = {
     nozzle,
@@ -782,7 +785,10 @@ function App() {
   );
   const demoMaterials = useRef(new Map<number, Material>());
   const [options, setOptions] = useState(defaults);
-  const [sliceFile, setSliceFile] = useState<string>();
+  const [sliceFile, setSliceFile] = useState<{
+    filename: string;
+    rules: ReturnType<typeof sliceRules>;
+  }>();
   const canvas = useRef<HTMLCanvasElement>(null),
     input = useRef<HTMLInputElement>(null);
   const gpu = useRef<Awaited<ReturnType<typeof renderer>> | null>(null);
@@ -1070,7 +1076,15 @@ function App() {
     }) => {
       if (job !== worker.current) return;
       if (data.warning) return setHighMemory(true);
-      if (data.needsSettings && source) return setSliceFile(source.name);
+      if (data.needsSettings && source) {
+        const module = await compileCore();
+        if (job === worker.current)
+          setSliceFile({
+            filename: source.name,
+            rules: sliceRules(requests(instantiate(module))),
+          });
+        return;
+      }
       if (data.progress) return setProgress(data.progress);
       if (ready) await ready;
       if (job !== worker.current || !gpu.current) return;
@@ -1754,7 +1768,7 @@ function App() {
       {sliceFile && (
         <SliceDialog
           initial={options}
-          filename={sliceFile}
+          {...sliceFile}
           close={() => {
             stopLoad();
             if (!model) load();

@@ -4,7 +4,11 @@ import { stride, type Model, type ReportMemory } from "./path.ts";
 import { restorePaint, type PaintData, type Paint } from "./paint.ts";
 import { Palette, type Spectrum } from "./palette.ts";
 import { solid, type Volume } from "./solid.ts";
-import { skinLayers as skins, type SliceSettings } from "./sliceSettings.ts";
+import {
+  sliceRules,
+  skinLayers as skins,
+  type SliceSettings,
+} from "./sliceSettings.ts";
 import { begin, finish } from "./batch.ts";
 import { loadSlicer } from "./core.ts";
 
@@ -68,13 +72,7 @@ function plan(
 ) {
   const planned: Planned[] = [];
   const { spiralVase, infillDensity } = settings;
-  if (
-    spiralVase &&
-    (volumes.length !== 1 || volumes[0].paint || count <= skins)
-  )
-    throw Error(
-      "Spiral vase requires one unpainted solid taller than three layers.",
-    );
+
   const reach = spiralVase || infillDensity === 100 ? 0 : skins;
   let first = Math.max(0, start - reach);
   for (let i = start; i < end; i++) {
@@ -320,6 +318,8 @@ export async function sliceModel(
   mtl = "",
   report?: ReportMemory,
 ) {
+  const error = sliceRules(core).settingsError(settings);
+  if (error) throw Error(error);
   // Account for the input, mesh data and working copies in WASM.
   const meshBytes = bytes.byteLength * 8;
   report?.(meshBytes);
@@ -342,7 +342,13 @@ export async function sliceModel(
     max.some((v, i) => !(v > min[i] && v - min[i] <= 2000))
   )
     throw Error("Expected a solid up to 2 m per axis.");
-  const count = Math.ceil((max[2] - min[2]) / settings.layerHeight - 1e-5) || 1;
+  const count = core.send<number>({
+    op: "Count",
+    volumes: volumes.length,
+    painted: volumes.some((v: Volume) => !!v.paint),
+    height: max[2] - min[2],
+    settings,
+  });
   const layers = { min, max, count, settings };
   const stacks = volumes.map((v) => sections(v, layers));
   const update = (layer: number) =>
