@@ -173,6 +173,10 @@ fn sliced_3mf_uses_selected_plate_and_color() -> Result<()> {
             r##"{"filament_colour":["#123456"]}"##,
         ),
         (
+            "Metadata/Slic3r_PE.config",
+            "  ; filament_colour = ;#C0FFEE\nextruder_colour = #000000",
+        ),
+        (
             "Metadata/slice_info.config",
             r##"<config><plate><metadata key="index" value="2"/><filament id="1" color="#ABCDEF"/></plate></config>"##,
         ),
@@ -187,9 +191,34 @@ fn sliced_3mf_uses_selected_plate_and_color() -> Result<()> {
     assert!(Model::from_bytes(&bytes, Some("Metadata/plate_3.gcode")).is_err());
     let first = Model::from_bytes(&bytes, Some("Metadata/plate_1.gcode"))?;
     assert_eq!(first.colors()[0].as_deref(), Some("#123456"));
+    assert_eq!(first.colors()[1].as_deref(), Some("#C0FFEE"));
     let second = Model::from_bytes(&bytes, Some("Metadata/plate_2.gcode"))?;
     assert_eq!(second.colors()[0].as_deref(), Some("#ABCDEF"));
     assert_eq!(second.layers().len(), 2);
+    Ok(())
+}
+
+#[test]
+fn sliced_3mf_only_prioritizes_project_colors_for_mixed_filaments() -> Result<()> {
+    use std::io::{Cursor, Write};
+    for (mixed, expected) in [("0", "#AbCdEf"), ("1", "#123456")] {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("Metadata/project_settings.config", options)?;
+        write!(
+            zip,
+            r##"{{"filament_colour":["#123456"],"filament_is_mixed":["{mixed}"]}}"##
+        )?;
+        zip.start_file("Metadata/plate_1.gcode", options)?;
+        zip.write_all(
+            b"; filament_color: \"#AbCdEfFF\";#8899AA\n; extruder_colour = #111111\nG1 X5 E1",
+        )?;
+        let model = Model::from_bytes(&zip.finish()?.into_inner(), None)?;
+        assert_eq!(
+            model.colors(),
+            [Some(expected.into()), Some("#8899AA".into())]
+        );
+    }
     Ok(())
 }
 

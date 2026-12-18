@@ -60,16 +60,16 @@ impl Path {
     }
 }
 
-pub(super) fn parse(input: impl BufRead, palette: Palette) -> Result<Model> {
-    parse_stream(input, palette, |_| {})
+pub(super) fn parse(input: impl BufRead) -> Result<Model> {
+    parse_stream(input, |_| {})
 }
 
 pub(super) fn parse_stream(
     input: impl BufRead,
-    mut palette: Palette,
     mut drain: impl FnMut(&mut Model),
 ) -> Result<Model> {
     let mut model = Model::default();
+    let mut palette = Palette::default();
     let mut path = Path::default();
     parser::decode(
         input,

@@ -4,6 +4,9 @@ mod camera;
 mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
+#[path = "shared/filament.rs"]
+mod filament;
+use filament::Palette;
 mod finish;
 mod gcode;
 mod material;
@@ -75,7 +78,7 @@ pub struct Model {
 
 impl Model {
     pub fn from_gcode(input: impl std::io::BufRead) -> Result<Self> {
-        gcode::parse(input, Palette::default())
+        gcode::parse(input)
     }
     pub fn segments(&self) -> &[[f32; 15]] {
         &self.segments
@@ -128,48 +131,6 @@ impl Model {
     }
 }
 
-#[derive(Default)]
-struct Palette {
-    filament: Vec<Option<String>>,
-    extruder: Vec<Option<String>>,
-}
-impl Palette {
-    fn comment(&mut self, comment: &str) {
-        let Some((key, value)) = comment.split_once([':', '=']) else {
-            return;
-        };
-        let dest = match key.trim().to_ascii_lowercase().as_str() {
-            "filament_colour" | "filament_color" => &mut self.filament,
-            "extruder_colour" | "extruder_color" => &mut self.extruder,
-            _ => return,
-        };
-        for (i, s) in value.split([';', ',']).take(255).enumerate() {
-            Self::set(dest, i, s);
-        }
-    }
-    fn set(dest: &mut Vec<Option<String>>, i: usize, s: &str) {
-        let s = s.trim();
-        let s = s.strip_prefix('#').unwrap_or(s);
-        if matches!(s.len(), 6 | 8) && s.bytes().all(|c| c.is_ascii_hexdigit()) {
-            if i >= dest.len() {
-                dest.resize(i + 1, None);
-            }
-            dest[i] = Some(format!("#{}", &s[..6]));
-        }
-    }
-    fn resolve(&self) -> Vec<Option<String>> {
-        let mut colors = self.filament.clone();
-        if self.extruder.len() >= colors.len() || self.extruder.len() > 1 {
-            colors.resize(colors.len().max(self.extruder.len()), None);
-            for (i, c) in self.extruder.iter().enumerate() {
-                if c.is_some() {
-                    colors[i] = c.clone();
-                }
-            }
-        }
-        colors
-    }
-}
 impl Model {
     /// File colors indexed by physical tool number.
     pub fn colors(&self) -> Vec<Option<String>> {

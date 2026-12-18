@@ -126,12 +126,12 @@ pub extern "C" fn stream(binary: bool, len: usize, archive: bool) -> usize {
         }
         let mut settings = HashMap::new();
         let result = if binary {
-            crate::bgcode::parse(reader, Default::default(), drain).map(|(m, meta)| {
+            crate::bgcode::parse(reader, drain).map(|(m, meta)| {
                 settings = meta;
                 m
             })
         } else {
-            crate::gcode::parse_stream(reader, Default::default(), drain)
+            crate::gcode::parse_stream(reader, drain)
         };
         job.finish(result, settings)
     })

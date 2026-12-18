@@ -23,16 +23,12 @@ impl Model {
             return Ok(plate_model(&mut zip, name, |_| {})?.0);
         }
         ensure!(plate.is_none(), "plate selection requires a 3MF");
-        load(bytes, Palette::default())
+        ensure!(bytes.len() <= LIMIT, "file exceeds 1 GiB");
+        if bytes.starts_with(b"GCDE") {
+            return Ok(crate::bgcode::parse(bytes, |_| {})?.0);
+        }
+        crate::gcode::parse(bytes)
     }
-}
-
-fn load(bytes: &[u8], palette: Palette) -> Result<Model> {
-    ensure!(bytes.len() <= LIMIT, "file exceeds 1 GiB");
-    if bytes.starts_with(b"GCDE") {
-        return Ok(crate::bgcode::parse(bytes, palette, |_| {})?.0);
-    }
-    crate::gcode::parse(bytes, palette)
 }
 
 pub(crate) fn plates<R: Read + Seek>(zip: &zip::ZipArchive<R>) -> Result<Vec<String>> {
@@ -53,6 +49,7 @@ pub(crate) fn plate_model<R: Read + Seek>(
     drain: impl FnMut(&mut Model),
 ) -> Result<(Model, std::collections::HashMap<String, String>)> {
     let mut palette = Palette::default();
+    let mut mixed = false;
     for settings in [
         "Metadata/project_settings.config",
         "Metadata/Slic3r_PE.config",
@@ -68,6 +65,9 @@ pub(crate) fn plate_model<R: Read + Seek>(
         ensure!(data.len() <= 4 << 20, "3MF settings exceed 4 MiB");
         if settings.ends_with("project_settings.config") {
             let json: serde_json::Value = serde_json::from_str(&data)?;
+            mixed = json["filament_is_mixed"]
+                .as_array()
+                .is_some_and(|flags| flags.iter().any(|flag| flag == 1 || flag == "1"));
             if let Some(colors) = json["filament_colour"].as_array() {
                 for (i, c) in colors.iter().take(255).enumerate() {
                     Palette::set(&mut palette.filament, i, c.as_str().unwrap_or(""));
@@ -100,7 +100,7 @@ pub(crate) fn plate_model<R: Read + Seek>(
             }
         } else {
             for line in data.lines() {
-                palette.comment(line.trim_start_matches(';'));
+                palette.comment(line.trim_start().trim_start_matches(';'));
             }
         }
     }
@@ -108,14 +108,15 @@ pub(crate) fn plate_model<R: Read + Seek>(
     let entry = zip.by_name(name)?;
     ensure!(entry.size() <= LIMIT as u64, "Plate is too large.");
     let mut data = BufReader::new(entry.take(LIMIT as u64 + 1));
-    let result = if data.fill_buf()?.starts_with(b"GCDE") {
-        crate::bgcode::parse(&mut data, palette, drain)?
+    let (mut model, settings) = if data.fill_buf()?.starts_with(b"GCDE") {
+        crate::bgcode::parse(&mut data, drain)?
     } else {
         (
-            crate::gcode::parse_stream(&mut data, palette, drain)?,
+            crate::gcode::parse_stream(&mut data, drain)?,
             Default::default(),
         )
     };
     ensure!(data.get_ref().limit() > 0, "Plate is too large.");
-    Ok(result)
+    model.palette.merge_project(palette, mixed);
+    Ok((model, settings))
 }

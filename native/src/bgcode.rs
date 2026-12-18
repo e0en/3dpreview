@@ -11,35 +11,26 @@ type Settings = std::collections::HashMap<String, String>;
 // keep a single buffered parser for the entire stream.
 pub(crate) fn parse(
     input: impl BufRead,
-    mut palette: Palette,
     drain: impl FnMut(&mut Model),
 ) -> Result<(Model, Settings)> {
     let mut blocks = codec::Decoder::new(input)?;
     let reader = BufReader::new(&mut blocks);
-    let mut model = crate::gcode::parse_stream(reader, Palette::default(), drain)?;
-    let mut settings: Settings = blocks.into_settings().into_iter().collect();
-    settings.remove("filament_type");
+    let mut model = crate::gcode::parse_stream(reader, drain)?;
+    let mut palette = Palette::default();
+    let mut settings = blocks.into_settings();
     for (key, value) in &settings {
         palette.comment(&format!("{key}={value}"));
     }
-    for (dest, source) in [
-        (&mut palette.filament, model.palette.filament),
-        (&mut palette.extruder, model.palette.extruder),
-    ] {
-        dest.resize(dest.len().max(source.len()), None);
-        for (i, color) in source.into_iter().enumerate() {
-            if color.is_some() {
-                dest[i] = color;
-            }
-        }
-    }
+    settings.remove("filament_type");
+    palette.overlay(model.palette);
     model.palette = palette;
-    Ok((model, settings))
+    Ok((model, settings.into_iter().collect()))
 }
 
 #[test]
 fn inline_palette_overrides_block_color_without_changing_import_settings() -> Result<()> {
-    let (model, settings) = parse(codec::sample().as_slice(), Palette::default(), |_| {})?;
+    let (model, settings) = parse(codec::sample().as_slice(), |_| {})?;
+    assert_eq!(model.palette.types[0].as_deref(), Some("PLA"));
     assert_eq!(model.colors()[0].as_deref(), Some("#ABCDEF"));
     assert_eq!(
         settings,
