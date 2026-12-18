@@ -20,7 +20,12 @@ pub fn encode(
     let mut encoder = Encoder::new(output, width, height);
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(BitDepth::Eight);
-    encoder.set_compression(Compression::Balanced);
+    // Keep browser export latency close to canvas.toBlob without a native deflater.
+    encoder.set_compression(if cfg!(target_arch = "wasm32") {
+        Compression::Fastest
+    } else {
+        Compression::Balanced
+    });
     encoder.set_pixel_dims(pixels_per_meter.map(|(xppu, yppu)| PixelDimensions {
         xppu,
         yppu,
