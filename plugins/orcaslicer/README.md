@@ -4,23 +4,31 @@ Open a native Rust and wgpu rendering of the last sliced plate inside OrcaSlicer
 
 ## Install for the current Linux user
 
-Use the `com.orcaslicer.OrcaSlicer` Flatpak, Python 3.10 or newer, and a graphics driver supported by wgpu. For the initial build, install stable Rust, Node.js 24 and npm. From the web repository root, run the following commands. Skip the first two if you already generated the [native lighting assets](../../native/README.md#build-and-run).
+Use the single file `fdm-preview-linux-x86_64.pyz` on Linux x86-64 with Python 3.10 or newer. The archive contains the renderer, page, material presets, installer, source and license. Installation works offline with the `com.orcaslicer.OrcaSlicer` Flatpak already installed. Close OrcaSlicer first. From the download directory, run the following command.
 
 ```sh
-npm ci
-node studio.mjs
-python3 plugins/orcaslicer/install.py
+python3 fdm-preview-linux-x86_64.pyz
 ```
 
-Close OrcaSlicer before installing or updating. The installer builds the renderer against the installed Flatpak runtime's math library. It copies the executable, embedded page and enabled plugin state into `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/fdm-preview`. The installed copy works independently of this checkout.
+Launch the usual OrcaSlicer icon. **FDM Preview** starts one renderer inside the Flatpak on first use. The installed copy works independently of the archive and source checkout. The installer grants the plugin permission for the specific renderer command, including its input directory and PNG destination. Closing OrcaSlicer releases the control pipe and stops the renderer.
 
-Start OrcaSlicer from its usual icon. Opening **FDM Preview** starts one renderer inside the Flatpak. The plugin grants permission for that exact command, including the slice directory and PNG destination. It needs no full-access permission, host service or Flatpak override. Closing OrcaSlicer closes the renderer's control pipe and stops the process.
+The installer checks for the Python Pages class name in the standard Orca executable when present and runs the bundled binary inside the Flatpak before replacing the plugin. These checks do not guarantee that every host API or slice format is compatible. The renderer needs glibc 2.28 or newer in its execution environment and a wgpu-compatible graphics driver.
 
-Run the installer again to update the installed copy, including after a runtime change if the renderer stops loading. Pass `--output PATH` to set a PNG directory writable inside the Flatpak. Use `--datadir PATH` to select another profile for installation or removal. To remove the plugin, close OrcaSlicer and run the following command. Saved images are kept.
+Run the same command to update the plugin. Pass `--output PATH` for a PNG directory writable inside the Flatpak or `--datadir PATH` for a different Orca profile. The default install directory is `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/fdm-preview`. To remove the plugin, close OrcaSlicer and run the following command. Saved images are kept.
 
 ```sh
-python3 plugins/orcaslicer/install.py --uninstall
+python3 fdm-preview-linux-x86_64.pyz --uninstall
 ```
+
+## Preview an export without a plugin
+
+For slicers without Python Pages, other packaging formats or releases with a different temporary file layout, export G-code and open it with the same archive.
+
+```sh
+python3 fdm-preview-linux-x86_64.pyz --preview part.gcode
+```
+
+The host renderer follows the selected file and opens a local page in the default browser. No OrcaSlicer installation is required. Keep the command running while using the preview. Close the tab or press Ctrl+C to stop.
 
 ## Preview a plate
 
@@ -32,9 +40,20 @@ python3 plugins/orcaslicer/install.py --uninstall
 
 ## Integration limits
 
-- Tested on the Linux x86-64 Flatpak of OrcaSlicer 2.5.4. The installed version reads the current Flatpak instance's private `/tmp/orcaslicer_<uid>/orcaslicer_model` directory. It leaves Orca's temporary directory and recovery settings unchanged.
+- The same renderer binary produced identical 240-layer Benchy previews in the Linux x86-64 Flatpaks of OrcaSlicer 2.5.1, 2.5.2, 2.5.3 and 2.5.4. The installed version reads the current Flatpak instance's private `/tmp/orcaslicer_<uid>/orcaslicer_model` directory. It leaves Orca's temporary directory and recovery settings unchanged.
 - The renderer checks the latest hidden G-code in the session's project Metadata directories about every 1.5 seconds. Orca's file layout and filament usage footer are version dependent. Reslice after edits or a failed slice. Switching plates alone can leave the previous result on screen. A new slice resets the camera, layer and filament overrides.
 - The page uses a session-specific loopback WebSocket. The renderer reads up to 256 MiB of G-code. The longest frame side is capped at 1000 pixels during motion and 2048 pixels at rest. The public website does not need this process.
+
+## Build a release
+
+Only maintainers need Rust, Node.js 24, npm, Git and Zig (tested with 0.14.1). Run from the web repository root on Linux x86-64. The last command links against Zig's glibc 2.28 target and writes the executable archive and its SHA-256 checksum under `build/`. It uses the tracked source file list from Git. No local OrcaSlicer is required for packaging.
+
+```sh
+npm ci
+node studio.mjs
+python3 plugins/orcaslicer/build.py
+(cd build && sha256sum -c fdm-preview-linux-x86_64.pyz.sha256)
+```
 
 ## Temporary development sessions
 
