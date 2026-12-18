@@ -192,6 +192,7 @@ struct Targets {
     output: Texture,
     readback: Buffer,
     history: Option<History>,
+    average: Option<accumulation::Accumulation>,
 }
 
 impl Targets {
@@ -237,6 +238,7 @@ impl Targets {
             output,
             readback,
             history: None,
+            average: None,
             multisample: (!moving)
                 .then(|| target(TextureFormat::Rgba16Float, 4).create_view(&Default::default())),
             shade_depth: target(TextureFormat::Depth32Float, if moving { 1 } else { 4 })
@@ -845,6 +847,7 @@ impl Renderer {
         {
             if let Some(t) = targets {
                 t.history = None;
+                t.average = None;
             }
             let (density, mass) = self.volume(&mut cmd, uniforms, &paths);
             *volume = Some(Volume {
@@ -1014,11 +1017,23 @@ impl Renderer {
                 }),
             )],
         );
-        let average = (samples > 1).then(|| accumulation::Accumulation::new(self, targets));
+        // A preview can request a few more samples at a time, leaving room
+        // for camera changes between batches. Never resume across tiles.
+        let previous = targets.average.take();
+        let average = (samples > 1).then(|| {
+            previous
+                .filter(|a| {
+                    a.scene == data && a.completed < samples && a.transparent == v.transparent
+                })
+                .unwrap_or_else(|| {
+                    accumulation::Accumulation::new(self, targets, data, v.transparent)
+                })
+        });
         let normals = [scene(&self.normal)];
         let bindings = [scene(shade), lighting, ground];
         let pan = [data[scene::PAN], data[scene::PAN + 1]];
-        for sample in 0..samples {
+        let start = average.as_ref().map_or(0, |a| a.completed);
+        for sample in start..samples {
             if sample > 0 {
                 // Submit before changing the shared camera uniform for the next sample.
                 self.queue.submit([cmd.finish()]);
@@ -1151,6 +1166,13 @@ impl Renderer {
         }
         drop(mapped);
         buffer.unmap();
+        if tile.size == [v.width, v.height]
+            && width * height <= 4_194_304
+            && let Some(mut acc) = average
+        {
+            acc.completed = samples;
+            targets.average = Some(acc);
+        }
         Ok(())
     }
 }

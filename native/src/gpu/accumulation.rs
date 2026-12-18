@@ -1,14 +1,22 @@
 use super::*;
 
 /// Match the browser's copyFrame pass. Keep RGB and coverage linear until display.
-pub(super) struct Accumulation<'a> {
-    pipeline: &'a RenderPipeline,
+pub(super) struct Accumulation {
+    pub(super) completed: u32,
+    pub(super) scene: [f32; scene::FLOATS],
+    pub(super) transparent: bool,
+    pipeline: RenderPipeline,
     bindings: BindGroup,
     pub(super) average: TextureView,
 }
 
-impl<'a> Accumulation<'a> {
-    pub(super) fn new(renderer: &'a Renderer, targets: &Targets) -> Self {
+impl Accumulation {
+    pub(super) fn new(
+        renderer: &Renderer,
+        targets: &Targets,
+        scene: [f32; scene::FLOATS],
+        transparent: bool,
+    ) -> Self {
         let d = &renderer.device;
         let pipeline = renderer.accumulate.get_or_init(|| {
             print_pipeline(
@@ -37,7 +45,10 @@ impl<'a> Accumulation<'a> {
             })
             .create_view(&Default::default());
         Self {
-            pipeline,
+            pipeline: pipeline.clone(),
+            scene,
+            transparent,
+            completed: 0,
             bindings,
             average,
         }
@@ -61,7 +72,7 @@ impl<'a> Accumulation<'a> {
             ..Default::default()
         });
         let w = 1. / f64::from(sample + 1);
-        pass.set_pipeline(self.pipeline);
+        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
         pass.set_blend_constant(Color {
             r: w,
@@ -104,6 +115,22 @@ fn still_samples_refine_coverage_without_contaminating_other_frames() -> Result<
     };
     assert!(coverage(&refined).len() > coverage(&first).len());
     assert_eq!(refined, gpu.render(&model, &view)?);
+    for background in [None, Some(Background::Studio)] {
+        view.background = background;
+        view.samples = 3;
+        gpu.render(&model, &view)?;
+        view.samples = 8;
+        let resumed = gpu.render(&model, &view)?;
+        gpu.clear_cache();
+        assert_eq!(resumed, gpu.render(&model, &view)?);
+        view.azimuth += 15.;
+        view.samples = 10;
+        let rotated = gpu.render(&model, &view)?;
+        gpu.clear_cache();
+        assert_eq!(rotated, gpu.render(&model, &view)?);
+    }
+    view.azimuth -= 30.;
+    view.background = None;
     view.samples = 1;
     assert_eq!(first, gpu.render(&model, &view)?);
     for samples in [0, 257] {
