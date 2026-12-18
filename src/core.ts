@@ -7,7 +7,7 @@ let cached: Promise<WebAssembly.Module> | undefined;
 export function reuseModule(module: WebAssembly.Module) {
   cached = Promise.resolve(module);
 }
-function compile() {
+export function compileCore() {
   return (cached ??= loadModule());
 }
 async function loadModule() {
@@ -18,7 +18,7 @@ async function loadModule() {
     : WebAssembly.compile(await response.arrayBuffer());
 }
 export async function loadMedium() {
-  return optics(await compile());
+  return optics(await compileCore());
 }
 
 export async function parseCore(
@@ -27,8 +27,8 @@ export async function parseCore(
   plate?: string,
   report?: ReportMemory,
 ) {
-  return parseStream(await compile(), bytes, name, plate, report);
+  return parseStream(await compileCore(), bytes, name, plate, report);
 }
 export async function loadSlicer(paint: Parameters<typeof slicer>[1]) {
-  return slicer(await compile(), paint);
+  return slicer(await compileCore(), paint);
 }

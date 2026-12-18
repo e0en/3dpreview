@@ -1,3 +1,4 @@
+import { checkpoints } from "./src/convergence.ts";
 import {
   parse,
   projectPalette,
@@ -734,7 +735,20 @@ test(
           hasTouch: true,
         });
         t.after(() => page.close());
+        const coreRequests = [];
+        page.on("request", (request) => {
+          if (/\/fdm_preview-.*\.wasm$/.test(request.url()))
+            coreRequests.push(request.url());
+        });
         await page.addInitScript(() => {
+          window.Worker = class extends Worker {
+            constructor(...args) {
+              super(...args);
+              this.addEventListener("message", ({ data }) => {
+                if (data.model) window.demoParsed = true;
+              });
+            }
+          };
           const adapter = new Promise((resolve) => {
             window.finishAdapter = () => resolve(null);
           });
@@ -749,6 +763,8 @@ test(
           page.goto(server.resolvedUrls.local[0] + "?demo=benchy-indx-8t"),
         ]);
         await page.getByText("Starting WebGPU…").waitFor();
+        await page.waitForFunction(() => window.demoParsed);
+        assert.equal(coreRequests.length, 1);
         await page.evaluate(() => window.finishAdapter());
         await page
           .getByText(/WebGPU found no compatible graphics adapter/)
@@ -2572,6 +2588,71 @@ test("ColorMix supersamples height within the texture and pixel budgets", () => 
   assert.equal(wallPrepassHeight(800, 3000, 8192), 8192);
   assert.equal(wallPrepassHeight(4000, 2000, 8192), 3500);
   assert.equal(wallPrepassHeight(5000, 4000, 8192), 4000);
+});
+
+test("still refinement detects local changes and compares successive averages", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
+    args: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.route("http://localhost/", (route) =>
+    route.fulfill({ body: "", contentType: "text/html" }),
+  );
+  await page.goto("http://localhost/");
+  await page.addScriptTag({ content: checkpoints.toString() });
+  const decisions = await page.evaluate(
+    async (code) => {
+      const device = await (
+        await navigator.gpu.requestAdapter()
+      ).requestDevice();
+      const pipeline = await device.createComputePipelineAsync({
+        layout: "auto",
+        compute: {
+          module: device.createShaderModule({ code }),
+          entryPoint: "compare",
+        },
+      });
+      const width = 271,
+        height = 261;
+      const frame = device.createTexture({
+        size: [width, height],
+        format: "rgba8unorm",
+        usage:
+          GPUTextureUsage.COPY_DST |
+          GPUTextureUsage.COPY_SRC |
+          GPUTextureUsage.TEXTURE_BINDING,
+      });
+      const check = window.checkpoints(device, pipeline, frame);
+      async function patch(count, delta, save = false) {
+        const pixels = new Uint8Array(width * height * 4);
+        for (let i = 0; i < count; i++) {
+          const index = (192 + Math.floor(i / 16)) * width + 128 + (i % 16);
+          pixels[index * 4 + 2] = delta;
+        }
+        device.queue.writeTexture(
+          { texture: frame },
+          pixels,
+          { bytesPerRow: width * 4 },
+          [width, height],
+        );
+        return check.needsMore(frame, save);
+      }
+      const result = [
+        await patch(1, 255),
+        await patch(256, 3),
+        await patch(192, 4),
+        await patch(40, 8, true),
+        await patch(40, 9),
+      ];
+      check.destroy();
+      device.destroy();
+      return result;
+    },
+    readFileSync("src/convergence.wgsl", "utf8"),
+  );
+  assert.deepEqual(decisions, [false, false, true, true, false]);
 });
 
 test("ColorMix respects layer thickness, wall resolution and opaque filaments", async (t) => {

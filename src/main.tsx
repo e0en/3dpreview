@@ -58,6 +58,7 @@ import {
   videoSize,
   standardSizes,
 } from "./turntable";
+import { compileCore } from "./core";
 import { initialPngSamples, renderer, samplingEnabled } from "./gpu";
 import type { Model } from "./path";
 import {
@@ -988,8 +989,12 @@ function App() {
       gpu.current?.destroy();
     };
   }, []);
+  const renderedModel = useRef<Model | undefined>(undefined);
   useEffect(() => {
-    if (model && !spinning) render(true);
+    if (model && !spinning) {
+      render(renderedModel.current === model);
+      renderedModel.current = model;
+    }
   }, [state, model, spinning]);
   useEffect(() => {
     if (message) {
@@ -1093,12 +1098,22 @@ function App() {
       showModel(data.model, source?.name, path, example);
     };
     job.postMessage({
+      sharedCore: true,
       file: source,
       mtl,
       demo: source ? undefined : example.id,
       plate: path,
       settings: source ? null : defaults,
     });
+    // Let the worker read the model while the renderer compiles the shared core.
+    compileCore().then(
+      (module) => {
+        if (job === worker.current) job.postMessage({ module });
+      },
+      () => {
+        // Renderer initialization reports the failure and stops the worker.
+      },
+    );
   }
   function displaySaved(preview: Preview) {
     loading(false);

@@ -18,6 +18,7 @@ self.onmessage = async ({
   data:
     | import("./slice.ts").LayerTask
     | {
+        sharedCore?: boolean;
         file?: File;
         mtl?: File;
         demo?: Demo["id"];
@@ -40,20 +41,26 @@ self.onmessage = async ({
       );
       return;
     }
-    let { file, plate, settings, demo, mtl } = data;
+    const core = data.sharedCore
+      ? new Promise<WebAssembly.Module>((resolve) => {
+          self.onmessage = ({ data }) => resolve(data.module);
+        })
+      : undefined;
+    const { file, plate, settings, demo, mtl } = data;
     const path = demos.find((d) => d.id === demo)?.path;
-    if (!file && path) {
+    let bytes: Uint8Array;
+    if (file) {
+      checkFileSize(file.name, file.size + (mtl?.size ?? 0));
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } else if (path) {
       const response = await fetch(path);
       if (!response.ok) throw Error("Cannot open the demo model.");
-      file = new File([await response.blob()], path.slice(1));
-    }
-    if (file) checkFileSize(file.name, file.size + (mtl?.size ?? 0));
-    const bytes = file
-      ? new Uint8Array(await file.arrayBuffer())
-      : new TextEncoder().encode(vase());
+      bytes = new Uint8Array(await response.arrayBuffer());
+    } else bytes = new TextEncoder().encode(vase());
+    if (core) reuseModule(await core);
     const result = await read(
       bytes,
-      file?.name ?? "demo.gcode",
+      file?.name ?? path?.slice(1) ?? "demo.gcode",
       plate,
       (progress) => self.postMessage({ progress }),
       settings === null ? requestSettings : settings,
