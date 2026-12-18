@@ -45,7 +45,14 @@ use sweep::Station;
 impl Model {
     /// Render a single frame to a new PNG file. Existing files are preserved.
     pub fn render_png(&self, view: &View, output: impl AsRef<std::path::Path>) -> Result<()> {
-        let renderer = pollster::block_on(Renderer::new())?;
+        // A one-shot desktop export cannot reuse the driver's large upload
+        // allocations after drawing its section buffers.
+        let hints = if self.sections.is_empty() {
+            wgpu::MemoryHints::default()
+        } else {
+            wgpu::MemoryHints::MemoryUsage
+        };
+        let renderer = pollster::block_on(Renderer::with_memory_hints(hints))?;
         let pixels = renderer.render(self, view)?;
         let file = std::fs::File::create_new(output)?;
         let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), view.width, view.height);

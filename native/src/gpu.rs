@@ -381,10 +381,19 @@ fn print_pipeline(
 
 impl Renderer {
     pub async fn new() -> Result<Self> {
+        Self::with_memory_hints(MemoryHints::default()).await
+    }
+
+    pub(super) async fn with_memory_hints(memory_hints: MemoryHints) -> Result<Self> {
         let adapter = Instance::default()
             .request_adapter(&RequestAdapterOptions::default())
             .await?;
-        let (device, queue) = adapter.request_device(&DeviceDescriptor::default()).await?;
+        let (device, queue) = adapter
+            .request_device(&DeviceDescriptor {
+                memory_hints,
+                ..Default::default()
+            })
+            .await?;
         device.push_error_scope(ErrorFilter::Validation);
         let shader = |code: String| {
             device.create_shader_module(ShaderModuleDescriptor {
