@@ -107,6 +107,8 @@ fn orbit(renderer: &fdm_preview::Renderer, model: &fdm_preview::Model) -> anyhow
 
 The CLI and C API accept the same options in the view JSON. For example, `{"moving":true,"zoom":1.2,"pan":[0.1,0],"light":1}` selects a single sample for motion. Set `moving` to false when input stops to restore 4× MSAA. Zoom must be positive and defaults to 1. Pan defaults to zero. Each unit moves the image by half the viewport width or height, positive right and up. Light indices are 0 for Studio (default), 1 for Softbox and 2 for Side light.
 
+Set `temporal` to true alongside `moving` to smooth highlights during rotation. Reuse the same renderer and model or C handle across frames. The renderer reprojects the previous view while keeping the current silhouette and transparent background. Two HDR textures cost 16 bytes per pixel in total. The default is off. A still frame drops the history.
+
 Replacing the model or appending a path invalidates cached geometry on the next render. Call `renderer.clear_cache()` to free cached buffers when closing a preview. The device, pipelines and lights remain available. In C, `fdm_clear` also discards the model. After updating the crate, Rust callers that enumerate every `View` field can add `..View::default()` to use the new defaults.
 
 ## Materials

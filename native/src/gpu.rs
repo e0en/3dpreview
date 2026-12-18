@@ -1,12 +1,12 @@
 use super::{Feature, Model};
 use anyhow::{Context, Result, ensure};
 use std::io::Read;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use wgpu::{util::DeviceExt, *};
 
 const SCENE: &str = include_str!("../../src/scene.wgsl");
 const GRID: u32 = 160;
-use crate::layout::scene;
+use crate::layout::{orbitcamera, scene};
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -25,6 +25,8 @@ pub struct View {
     pub pan: [f32; 2],
     /// Use a single sample during interaction instead of 4× MSAA.
     pub moving: bool,
+    /// Reproject previous frames during motion. Requires two extra HDR targets.
+    pub temporal: bool,
     /// Studio (0), softbox (1), or side light (2).
     pub light: usize,
     /// sRGB colors in Model::tools() order.
@@ -48,6 +50,7 @@ impl Default for View {
             zoom: 1.,
             pan: [0.; 2],
             moving: false,
+            temporal: false,
             light: 0,
             colors: vec![
                 [216, 69, 38],
@@ -74,6 +77,8 @@ pub struct Renderer {
     shade: RenderPipeline,
     motion: RenderPipeline,
     cutout: RenderPipeline,
+    print: ShaderModule,
+    orbit: OnceLock<RenderPipeline>,
     lights: Vec<Light>,
     cache: Mutex<Cache>,
     panorama: Sampler,
@@ -103,6 +108,57 @@ struct Volume {
     columns_ready: bool,
 }
 
+struct History {
+    camera: Buffer,
+    frames: [TextureView; 2],
+    previous: [f32; scene::FLOATS],
+}
+impl History {
+    fn new(device: &Device, size: Extent3d) -> Self {
+        let frames = std::array::from_fn(|_| {
+            device
+                .create_texture(&TextureDescriptor {
+                    label: Some("Orbit history"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: TextureDimension::D2,
+                    format: TextureFormat::Rgba16Float,
+                    usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        });
+        Self {
+            camera: device.create_buffer(&BufferDescriptor {
+                label: Some("Previous orbit camera"),
+                size: (orbitcamera::FLOATS * size_of::<f32>()) as u64,
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            frames,
+            previous: [0.; scene::FLOATS],
+        }
+    }
+
+    fn advance(&mut self, queue: &Queue, data: &[f32; scene::FLOATS]) {
+        let mut camera = [0.; orbitcamera::FLOATS];
+        let prior = &self.previous;
+        // Reject changes to zoom, visibility, lighting or any material uniform.
+        if prior[scene::RIGHT + 3] == data[scene::RIGHT + 3]
+            && prior[scene::PAN + 2..] == data[scene::PAN + 2..]
+        {
+            camera[..orbitcamera::PANS].copy_from_slice(&prior[..scene::CENTER]);
+            camera[orbitcamera::PANS..orbitcamera::PANS + 2]
+                .copy_from_slice(&prior[scene::PAN..scene::PAN + 2]);
+        }
+        camera[orbitcamera::PANS + 2..].copy_from_slice(&data[scene::PAN..scene::PAN + 2]);
+        self.previous = *data;
+        self.frames.swap(0, 1);
+        queue.write_buffer(&self.camera, 0, bytemuck::cast_slice(&camera));
+    }
+}
+
 struct Targets {
     size: Extent3d,
     prepass: Extent3d,
@@ -113,6 +169,7 @@ struct Targets {
     shade_depth: TextureView,
     output: Texture,
     readback: Buffer,
+    history: Option<History>,
 }
 
 impl Targets {
@@ -157,6 +214,7 @@ impl Targets {
             hdr,
             output,
             readback,
+            history: None,
             multisample: (!moving)
                 .then(|| target(TextureFormat::Rgba16Float, 4).create_view(&Default::default())),
             shade_depth: target(TextureFormat::Depth32Float, if moving { 1 } else { 4 })
@@ -182,6 +240,70 @@ fn group<'a>(
 }
 fn tex(v: &TextureView) -> BindingResource<'_> {
     BindingResource::TextureView(v)
+}
+
+fn print_pipeline(
+    device: &Device,
+    print: &ShaderModule,
+    name: &str,
+    format: TextureFormat,
+    count: u32,
+) -> RenderPipeline {
+    let buffers = [VertexBufferLayout {
+        array_stride: 60,
+        step_mode: VertexStepMode::Instance,
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32,4=>Float32x2,5=>Float32x2,6=>Float32x2],
+    }];
+
+    let orbit = name == "resolveOrbit";
+    let screen = name == "cutout" || orbit;
+    let mut targets = vec![Some(format.into())];
+    if orbit {
+        targets.push(Some(TextureFormat::Rgba16Float.into()));
+    }
+    let roof = name == "storeLayer";
+    device.create_render_pipeline(&RenderPipelineDescriptor {
+        label: Some(name),
+        layout: None,
+        vertex: VertexState {
+            module: print,
+            entry_point: Some(if screen {
+                "screen"
+            } else if roof {
+                "footprint"
+            } else {
+                "path"
+            }),
+            buffers: if screen { &[] } else { &buffers },
+            compilation_options: Default::default(),
+        },
+        primitive: PrimitiveState {
+            topology: PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: (!screen && !roof).then_some(DepthStencilState {
+            format: TextureFormat::Depth32Float,
+            depth_write_enabled: true,
+            depth_compare: CompareFunction::Less,
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: MultisampleState {
+            count,
+            ..Default::default()
+        },
+        fragment: Some(FragmentState {
+            module: print,
+            entry_point: Some(name),
+            targets: &targets,
+            compilation_options: PipelineCompilationOptions {
+                constants: if orbit { &[("orbitCutout", 1.)] } else { &[] },
+                ..Default::default()
+            },
+        }),
+        multiview: None,
+        cache: None,
+    })
 }
 
 impl Renderer {
@@ -219,54 +341,7 @@ impl Renderer {
         let deposit = compute("deposit");
         let fill = compute("fill");
         let reduce = compute("reduce");
-        let buffers = [VertexBufferLayout {
-            array_stride: 60,
-            step_mode: VertexStepMode::Instance,
-            attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32,4=>Float32x2,5=>Float32x2,6=>Float32x2],
-        }];
-        let pipeline = |name, format: TextureFormat, count| {
-            let screen = name == "cutout";
-            let roof = name == "storeLayer";
-            device.create_render_pipeline(&RenderPipelineDescriptor {
-                label: Some(name),
-                layout: None,
-                vertex: VertexState {
-                    module: &print,
-                    entry_point: Some(if screen {
-                        "screen"
-                    } else if roof {
-                        "footprint"
-                    } else {
-                        "path"
-                    }),
-                    buffers: if screen { &[] } else { &buffers },
-                    compilation_options: Default::default(),
-                },
-                primitive: PrimitiveState {
-                    topology: PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: (!screen && !roof).then_some(DepthStencilState {
-                    format: TextureFormat::Depth32Float,
-                    depth_write_enabled: true,
-                    depth_compare: CompareFunction::Less,
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: MultisampleState {
-                    count,
-                    ..Default::default()
-                },
-                fragment: Some(FragmentState {
-                    module: &print,
-                    entry_point: Some(name),
-                    targets: &[Some(format.into())],
-                    compilation_options: Default::default(),
-                }),
-                multiview: None,
-                cache: None,
-            })
-        };
+        let pipeline = |name, format, count| print_pipeline(&device, &print, name, format, count);
         let roof = pipeline("storeLayer", TextureFormat::R8Unorm, 1);
         let normal = pipeline("surfaceNormal", TextureFormat::Rgba8Unorm, 1);
         let shade = pipeline("shade", TextureFormat::Rgba16Float, 4);
@@ -379,6 +454,8 @@ impl Renderer {
             normal,
             shade,
             cutout,
+            print,
+            orbit: OnceLock::new(),
             deposit,
             fill,
             reduce,
@@ -602,8 +679,7 @@ impl Renderer {
         let data = Self::scene_data(light.scene, m, v, *profile)?;
         let hidden = data[scene::PAN + 2] as u32;
         let uniforms = &self.uniforms;
-        self.queue
-            .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
+
         let count = m.layers[layer - 1];
         const CHUNK: usize = 1 << 20;
         // Upload complete chunks on demand, even when the layer ends inside one.
@@ -626,6 +702,9 @@ impl Renderer {
             .as_ref()
             .is_none_or(|grid| grid.count != count || grid.hidden != hidden)
         {
+            if let Some(t) = targets {
+                t.history = None;
+            }
             let (density, mass) = self.volume(&mut cmd, uniforms, &paths);
             *volume = Some(Volume {
                 count,
@@ -660,7 +739,17 @@ impl Renderer {
         }) {
             *targets = Some(Targets::new(d, size, prepass, v.moving));
         }
-        let targets = targets.as_ref().unwrap();
+        let targets = targets.as_mut().unwrap();
+        if v.moving && v.temporal {
+            targets
+                .history
+                .get_or_insert_with(|| History::new(d, size))
+                .advance(&self.queue, &data);
+        } else {
+            targets.history = None;
+        }
+        self.queue
+            .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
         let shade = if v.moving { &self.motion } else { &self.shade };
         let scene = |p: &RenderPipeline| {
             group(
@@ -781,19 +870,56 @@ impl Renderer {
             Some(&targets.shade_depth),
             &[scene(shade), lighting, ground],
         );
-        let display = group(
-            d,
-            self.cutout.get_bind_group_layout(0),
-            [(1, tex(&targets.hdr))],
-        );
-        draw(
-            &mut cmd,
-            &self.cutout,
-            &targets.output.create_view(&Default::default()),
-            None,
-            None,
-            &[display],
-        );
+        if let Some(history) = &targets.history {
+            let orbit = self.orbit.get_or_init(|| {
+                print_pipeline(d, &self.print, "resolveOrbit", TextureFormat::Rgba8Unorm, 1)
+            });
+            let bindings = group(
+                d,
+                orbit.get_bind_group_layout(0),
+                [
+                    (0, uniforms.as_entire_binding()),
+                    (1, tex(&targets.hdr)),
+                    (2, tex(&history.frames[0])),
+                    (3, tex(&targets.shade_depth)),
+                    (4, BindingResource::Sampler(&self.linear)),
+                    (5, history.camera.as_entire_binding()),
+                ],
+            );
+            let output = targets.output.create_view(&Default::default());
+            let attachments = [&output, &history.frames[1]].map(|view| {
+                Some(RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::TRANSPARENT),
+                        store: StoreOp::Store,
+                    },
+                })
+            });
+            let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
+                color_attachments: &attachments,
+                ..Default::default()
+            });
+            pass.set_pipeline(orbit);
+            pass.set_bind_group(0, &bindings, &[]);
+            pass.draw(0..3, 0..1);
+        } else {
+            let display = group(
+                d,
+                self.cutout.get_bind_group_layout(0),
+                [(1, tex(&targets.hdr))],
+            );
+            draw(
+                &mut cmd,
+                &self.cutout,
+                &targets.output.create_view(&Default::default()),
+                None,
+                None,
+                &[display],
+            );
+        }
         let pitch = (width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = &targets.readback;
         cmd.copy_texture_to_buffer(
@@ -1014,5 +1140,43 @@ fn interactive_frames_reuse_only_matching_resources() -> Result<()> {
     assert_ne!(appended, changed);
     gpu.clear_cache();
     assert_eq!(appended, gpu.render(&other, &view)?);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn temporal_orbit_preserves_alpha_and_resets_on_view_changes() -> Result<()> {
+    let gpu = pollster::block_on(Renderer::new())?;
+    let model = Model::from_bytes(&std::fs::read("../public/benchy.bgcode")?, None)?;
+    let mut view = View {
+        width: 257,
+        height: 192,
+        moving: true,
+        temporal: true,
+        ..Default::default()
+    };
+    assert!(gpu.orbit.get().is_none());
+    let first = gpu.render(&model, &view)?;
+    assert!(gpu.orbit.get().is_some());
+    view.azimuth += 2.;
+    let next = gpu.render(&model, &view)?;
+    view.temporal = false;
+    let plain = gpu.render(&model, &view)?;
+    assert_ne!(next, plain);
+    assert!(
+        next.iter()
+            .skip(3)
+            .step_by(4)
+            .eq(plain.iter().skip(3).step_by(4))
+    );
+    assert_eq!(&next[..4], &[0; 4]);
+    view.temporal = true;
+    assert_eq!(gpu.render(&model, &view)?, plain);
+    view.light = 1;
+    view.azimuth -= 2.;
+    let relit = gpu.render(&model, &view)?;
+    assert_ne!(relit, first);
+    view.temporal = false;
+    assert_eq!(relit, gpu.render(&model, &view)?);
     Ok(())
 }

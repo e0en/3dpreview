@@ -974,12 +974,16 @@ fn reflection(uv:vec2f,base:vec3f,glass:bool)->vec3f {
 
 // Without the floor, resolved alpha is the fraction of covered MSAA samples.
 // Tone map the strand color before premultiplying for the canvas.
-@fragment fn cutout(@builtin(position) pos:vec4f)->@location(0) vec4f {
-  let c=textureLoad(hdr,vec2i(pos.xy),0);
+fn toneCutout(c:vec4f)->vec4f {
   if(c.a==0.){return vec4f(0);}
   return vec4f(displayColor(max(c.rgb/c.a,vec3f(0)))*c.a,c.a);
 }
 
+@fragment fn cutout(@builtin(position) pos:vec4f)->@location(0) vec4f {
+  return toneCutout(textureLoad(hdr,vec2i(pos.xy),0));
+}
+
+override orbitCutout:bool = false;
 // Project the current surface back onto the previous unjittered camera.
 @group(0) @binding(2) var history:texture_2d<f32>;
 @group(0) @binding(3) var orbitDepth:texture_depth_2d;
@@ -990,10 +994,12 @@ struct OrbitResult { @location(0) color:vec4f, @location(1) sampleColor:vec4f }
 @fragment fn resolveOrbit(@builtin(position) pos:vec4f)->OrbitResult {
   let pixel=vec2i(pos.xy);
   let jitter=(s.pan.xy-previous.pans.zw)*vec2f(.5,-.5);
-  let current=textureSampleLevel(hdr,historySampler,pos.xy/s.size.xy+jitter,0.);
+  var current:vec4f;
+  if(orbitCutout){current=textureLoad(hdr,pixel,0);}
+  else{current=textureSampleLevel(hdr,historySampler,pos.xy/s.size.xy+jitter,0.);}
   let depth=textureLoad(orbitDepth,pixel,0);
   var color=current.rgb;
-  if(dot(s.eye.xyz,previous.eye.xyz)>.99 && (depth<1. || s.eye.z>.001)){
+  if((!orbitCutout || current.a==1.) && dot(s.eye.xyz,previous.eye.xyz)>.99 && (depth<1. || s.eye.z>.001)){
     let clip=(2.*pos.xy/s.size.xy-1.)*vec2f(1,-1)-previous.pans.zw;
     let plane=s.right.xyz*(clip.x*s.right.w)+s.up.xyz*(clip.y*s.up.w);
     var distance=(.5-depth)*s.eye.w;
@@ -1019,5 +1025,9 @@ struct OrbitResult { @location(0) color:vec4f, @location(1) sampleColor:vec4f }
     }
   }
   let rgb=max(color,vec3f(0));
+  // History alpha stores depth. Preserve current coverage at cutout edges.
+  if(orbitCutout){
+    return OrbitResult(toneCutout(vec4f(rgb,current.a)),vec4f(color,depth));
+  }
   return OrbitResult(vec4f(select(displayColor(rgb),srgb(rgb),current.a==0.),1.),vec4f(color,depth));
 }
