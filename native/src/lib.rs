@@ -163,3 +163,26 @@ impl Model {
         self.palette.resolve()
     }
 }
+
+#[cfg(test)]
+#[path = "shared/compatibility.rs"]
+mod compatibility;
+
+#[test]
+fn gcode_compatibility() -> Result<()> {
+    compatibility::check(|input| {
+        let model = Model::from_gcode(input)?;
+        Ok((model.tools().to_vec(), model.layers().len()))
+    })?;
+    assert_eq!(
+        Model::from_gcode(compatibility::ABSOLUTE)?.segments(),
+        Model::from_gcode(compatibility::MIXED)?.segments()
+    );
+    // The web parser currently skips G01 and unsupported plane/unit changes
+    // and clamps an impossible radius to half the chord length.
+    assert!(Model::from_gcode(compatibility::PADDED).is_err());
+    for input in compatibility::UNSUPPORTED {
+        Model::from_gcode(input)?;
+    }
+    Ok(())
+}
