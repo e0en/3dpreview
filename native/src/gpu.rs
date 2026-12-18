@@ -773,15 +773,6 @@ impl Renderer {
         for tile in crate::tiles::plan(width, height, edge) {
             self.render_tile(m, v, tile, &mut cache, pixels)?;
         }
-        // cutout outputs premultiplied coverage for the browser canvas.
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            let a = u32::from(pixel[3]);
-            if a > 0 && a < 255 {
-                for c in &mut pixel[..3] {
-                    *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
-                }
-            }
-        }
         Ok(())
     }
 
@@ -1147,17 +1138,32 @@ impl Renderer {
             .enumerate()
         {
             let src = &row[(dx * 4) as usize..((dx + cols) * 4) as usize];
+            let offset =
+                (((tile.origin[1] + dy + i as u32) * v.width + tile.origin[0] + dx) * 4) as usize;
             if tile.size == [v.width, v.height] {
                 pixels.extend_from_slice(src);
             } else {
-                let offset = (((tile.origin[1] + dy + i as u32) * v.width + tile.origin[0] + dx)
-                    * 4) as usize;
                 pixels[offset..offset + src.len()].copy_from_slice(src);
+            }
+            if v.background.is_none() || v.transparent {
+                straighten_alpha(&mut pixels[offset..offset + src.len()]);
             }
         }
         drop(mapped);
         buffer.unmap();
         Ok(())
+    }
+}
+
+// Convert browser-style premultiplied coverage while the copied row is hot.
+fn straighten_alpha(row: &mut [u8]) {
+    for pixel in row.as_chunks_mut::<4>().0 {
+        let a = u32::from(pixel[3]);
+        if a > 0 && a < 255 {
+            for c in &mut pixel[..3] {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
     }
 }
 
