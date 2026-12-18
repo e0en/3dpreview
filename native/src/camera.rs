@@ -1,22 +1,16 @@
+#[path = "shared/camera.rs"]
+mod orbit;
+
 use crate::layout::scene;
 use glam::DVec3;
 
 // Preserve world-space pan and the shorter side when exporting another aspect ratio.
-pub(crate) fn frame(
-    [w, h]: [f64; 2],
-    [width, height]: [f64; 2],
-    [x, y]: [f64; 2],
-    zoom: f64,
-) -> [f64; 4] {
-    let half = if h < 380. { 0.91 } else { 0.772 } / zoom;
-    let horizontal = (width / height).max(1.);
-    let vertical = (height / width).max(1.);
-    [
-        half * horizontal,
-        half * vertical,
-        x * (w / h).max(1.) / horizontal,
-        y * (h / w).max(1.) / vertical,
-    ]
+pub(crate) fn frame(viewport: [f64; 2], output: [f64; 2], [x, y]: [f64; 2], zoom: f64) -> [f64; 4] {
+    let half = if viewport[1] < 380. { 0.91 } else { 0.772 };
+    let [w, h] = orbit::extent(output, half, zoom);
+    let [source_x, source_y] = orbit::extent(viewport, 1., 1.);
+    let [target_x, target_y] = orbit::extent(output, 1., 1.);
+    [w, h, x * source_x / target_x, y * source_y / target_y]
 }
 
 pub(crate) fn write(
@@ -31,14 +25,14 @@ pub(crate) fn write(
     let [cx, cy, cz] = ((high + low) * 0.5).to_array();
     let extent = (high - low).max(DVec3::ONE);
     let span = extent.max_element();
-    let (sa, ca) = az.to_radians().sin_cos();
-    let (se, ce) = el.to_radians().sin_cos();
+    let [right, up, eye] = orbit::axes(az, el);
     let mut vector = |offset: usize, value: [f64; 4]| {
         data[offset..offset + 4].copy_from_slice(&value.map(|v| v as f32))
     };
-    vector(scene::RIGHT, [-sa, ca, 0., span * half_width]);
-    vector(scene::UP, [-ca * se, -sa * se, ce, span * half_height]);
-    vector(scene::EYE, [ca * ce, sa * ce, se, span * 5.]);
+    let axis = |[x, y, z]: [f64; 3], scale| [x, y, z, span * scale];
+    vector(scene::RIGHT, axis(right, half_width));
+    vector(scene::UP, axis(up, half_height));
+    vector(scene::EYE, axis(eye, 5.));
     vector(scene::CENTER, [cx, cy, cz, (span + 4.) / (grid - 6) as f64]);
     data[scene::PAN..scene::PAN + 2].copy_from_slice(&[x as f32, y as f32]);
     data[scene::HALF_XY..scene::HALF_XY + 2]
