@@ -42,9 +42,8 @@ export class MotionQuality {
       this.fast = 0;
     }
   }
-  settings(moving: boolean, now = this.last) {
-    if (now - this.last > 1000) this.level = 0;
-    // Keep MSAA through the first slowdown and avoid a second canvas resize.
+  settings(moving: boolean) {
+    // Still frames use full quality without resetting the model's motion level.
     return {
       scale: moving && this.level > 0 ? 0.9 : 1,
       temporal: moving && this.level === 2,
