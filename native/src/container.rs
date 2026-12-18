@@ -65,14 +65,7 @@ pub(crate) fn plate_model<R: Read + Seek>(
         ensure!(data.len() <= 4 << 20, "3MF settings exceed 4 MiB");
         if settings.ends_with("project_settings.config") {
             let json: serde_json::Value = serde_json::from_str(&data)?;
-            mixed = json["filament_is_mixed"]
-                .as_array()
-                .is_some_and(|flags| flags.iter().any(|flag| flag == 1 || flag == "1"));
-            if let Some(colors) = json["filament_colour"].as_array() {
-                for (i, c) in colors.iter().take(255).enumerate() {
-                    Palette::set(&mut palette.filament, i, c.as_str().unwrap_or(""));
-                }
-            }
+            mixed = palette.project_settings(&json);
         } else if settings.ends_with("slice_info.config") {
             let Some((_, tail)) = name.rsplit_once("plate_") else {
                 continue;
@@ -88,13 +81,18 @@ pub(crate) fn plate_model<R: Read + Seek>(
                     continue;
                 }
                 for node in plate.descendants().filter(|n| n.has_tag_name("filament")) {
-                    if let (Some(tool), Some(color)) = (
-                        node.attribute("id")
-                            .and_then(|v| v.parse::<u8>().ok())
-                            .filter(|n| *n > 0),
-                        node.attribute("color"),
-                    ) {
-                        Palette::set(&mut palette.filament, tool as usize - 1, color);
+                    let Some(tool) = node
+                        .attribute("id")
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .and_then(|n| n.checked_sub(1))
+                    else {
+                        continue;
+                    };
+                    if let Some(color) = node.attribute("color") {
+                        Palette::set(&mut palette.filament, tool as usize, color);
+                    }
+                    if let Some(kind) = node.attribute("type") {
+                        palette.set_type(tool as usize, kind);
                     }
                 }
             }

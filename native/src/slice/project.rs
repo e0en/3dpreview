@@ -233,11 +233,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<(Model, Vec<Group>)> {
             "metadata/project_settings.config" => {
                 bambu = true;
                 let json: serde_json::Value = serde_json::from_str(&text)?;
-                if let Some(colors) = json["filament_colour"].as_array() {
-                    for (i, c) in colors.iter().take(255).enumerate() {
-                        Palette::set(&mut palette.filament, i, c.as_str().unwrap_or(""));
-                    }
-                }
+                palette.project_settings(&json);
                 mixing.bambu(&json, &palette)?;
             }
 

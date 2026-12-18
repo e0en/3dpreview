@@ -35,6 +35,33 @@ impl Palette {
         }
     }
 
+    pub fn set_type(&mut self, i: usize, kind: &str) {
+        let kind = kind.trim().trim_matches('"');
+        if i < MAX_TOOLS && !kind.is_empty() {
+            put(&mut self.types, i, kind.to_owned());
+        }
+    }
+
+    pub fn project_settings(&mut self, settings: &serde_json::Value) -> bool {
+        if let Some(colors) = settings["filament_colour"].as_array() {
+            for (i, color) in colors.iter().take(MAX_TOOLS).enumerate() {
+                if let Some(color) = color.as_str() {
+                    Self::set(&mut self.filament, i, color);
+                }
+            }
+        }
+        if let Some(types) = settings["filament_type"].as_array() {
+            for (i, kind) in types.iter().take(MAX_TOOLS).enumerate() {
+                if let Some(kind) = kind.as_str() {
+                    self.set_type(i, kind);
+                }
+            }
+        }
+        settings["filament_is_mixed"]
+            .as_array()
+            .is_some_and(|flags| flags.iter().any(|flag| flag == 1 || flag == "1"))
+    }
+
     pub fn comment(&mut self, comment: &str) {
         let Some((key, value)) = comment.split_once([':', '=']) else {
             return;
@@ -54,10 +81,7 @@ impl Palette {
             &mut self.extruder
         } else if key.eq_ignore_ascii_case("filament_type") {
             for (i, kind) in value.split([';', ',']).take(MAX_TOOLS).enumerate() {
-                let kind = kind.trim().trim_matches('"');
-                if !kind.is_empty() {
-                    put(&mut self.types, i, kind.to_owned());
-                }
+                self.set_type(i, kind);
             }
             return;
         } else {
@@ -85,8 +109,7 @@ impl Palette {
 
     pub fn merge_project(&mut self, mut project: Self, mixed: bool) {
         // Mixed projects describe physical spools, while the path may name virtual tools.
-        let project_colors = project.resolve();
-        project.filament = project_colors;
+        project.filament = project.resolve();
         project.extruder.clear();
         if mixed {
             self.filament = self.resolve();
@@ -119,6 +142,20 @@ mod tests {
         assert_eq!(p.types, [Some("PLA".into()), None, Some("PETG".into())]);
         p.comment("extruder_color = 123456;invalid");
         assert_eq!(p.resolve()[0].as_deref(), Some("#123456"));
+    }
+
+    #[test]
+    fn project_settings_keep_sparse_physical_tools() {
+        for flag in [serde_json::json!(1), serde_json::json!("1")] {
+            let mut p = Palette::default();
+            assert!(p.project_settings(&serde_json::json!({
+                "filament_colour": [null, "#ABCDEF80"],
+                "filament_type": ["", "PLA"],
+                "filament_is_mixed": [0, flag]
+            })));
+            assert_eq!(p.resolve(), [None, Some("#ABCDEF".into())]);
+            assert_eq!(p.types, [None, Some("PLA".into())]);
+        }
     }
 
     #[test]
