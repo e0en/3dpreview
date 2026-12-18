@@ -11,6 +11,7 @@ use std::{
 pub struct FdmPreview {
     model: Model,
     renderer: Option<Renderer>,
+    pixels: Vec<u8>,
 }
 thread_local! {static ERROR:RefCell<CString>=RefCell::default();}
 
@@ -33,6 +34,7 @@ pub extern "C" fn fdm_create() -> *mut FdmPreview {
         Ok(Box::into_raw(Box::new(FdmPreview {
             model: Model::default(),
             renderer: None,
+            pixels: Vec::new(),
         })))
     })
 }
@@ -48,7 +50,12 @@ pub unsafe extern "C" fn fdm_destroy(ctx: *mut FdmPreview) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn fdm_clear(ctx: *mut FdmPreview) -> i32 {
     guard(|| {
-        unsafe { ctx.as_mut() }.context("null handle")?.model = Model::default();
+        let ctx = unsafe { ctx.as_mut() }.context("null handle")?;
+        ctx.model = Model::default();
+        ctx.pixels = Vec::new();
+        if let Some(renderer) = &ctx.renderer {
+            renderer.clear_cache();
+        }
         Ok(1)
     })
 }
@@ -165,8 +172,11 @@ pub unsafe extern "C" fn fdm_render(
         if ctx.renderer.is_none() {
             ctx.renderer = Some(pollster::block_on(Renderer::new())?);
         }
-        let pixels = ctx.renderer.as_ref().unwrap().render(&ctx.model, &view)?;
-        unsafe { ptr::copy_nonoverlapping(pixels.as_ptr(), rgba, len) };
+        ctx.renderer
+            .as_ref()
+            .unwrap()
+            .render_into(&ctx.model, &view, &mut ctx.pixels)?;
+        unsafe { ptr::copy_nonoverlapping(ctx.pixels.as_ptr(), rgba, len) };
         Ok(1)
     })
 }

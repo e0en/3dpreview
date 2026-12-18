@@ -72,6 +72,9 @@ impl Feature {
 
 #[derive(Default)]
 pub struct Model {
+    // A renderer keeps a clone while its GPU buffers describe this revision.
+    #[cfg(not(target_arch = "wasm32"))]
+    revision: std::sync::Arc<()>,
     // path() in print.wgsl and deposit() in density.wgsl share this layout.
     segments: Vec<[f32; 15]>,
     emitted: usize,
@@ -135,6 +138,8 @@ impl Model {
             }
         }
         ensure!(wall.len() > 1, "path requires XY movement");
+        #[cfg(not(target_arch = "wasm32"))]
+        std::sync::Arc::make_mut(&mut self.revision);
         self.append(&wall, tool, feature, layer == self.layers.len())
     }
 }

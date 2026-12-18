@@ -1,6 +1,7 @@
 use super::{Feature, Model};
 use anyhow::{Context, Result, ensure};
 use std::io::Read;
+use std::sync::{Arc, Mutex};
 use wgpu::{util::DeviceExt, *};
 
 const SCENE: &str = include_str!("../../src/scene.wgsl");
@@ -18,6 +19,14 @@ pub struct View {
     /// Camera angles in degrees.
     pub azimuth: f32,
     pub elevation: f32,
+    /// Magnification relative to the fitted camera.
+    pub zoom: f32,
+    /// Clip-space offset, positive right and up.
+    pub pan: [f32; 2],
+    /// Use a single sample during interaction instead of 4× MSAA.
+    pub moving: bool,
+    /// Studio (0), softbox (1), or side light (2).
+    pub light: usize,
     /// sRGB colors in Model::tools() order.
     pub colors: Vec<[u8; 3]>,
     pub roughness: f32,
@@ -36,6 +45,10 @@ impl Default for View {
             height: 768,
             azimuth: -60.,
             elevation: 22.,
+            zoom: 1.,
+            pan: [0.; 2],
+            moving: false,
+            light: 0,
             colors: vec![
                 [216, 69, 38],
                 [47, 151, 208],
@@ -52,18 +65,104 @@ impl Default for View {
 pub struct Renderer {
     device: Device,
     queue: Queue,
+    uniforms: Buffer,
     deposit: ComputePipeline,
     fill: ComputePipeline,
     reduce: ComputePipeline,
     roof: RenderPipeline,
     normal: RenderPipeline,
     shade: RenderPipeline,
+    motion: RenderPipeline,
     cutout: RenderPipeline,
-    irradiance: TextureView,
-    environment: TextureView,
+    lights: Vec<Light>,
+    cache: Mutex<Cache>,
     panorama: Sampler,
     linear: Sampler,
+}
+
+struct Light {
+    irradiance: TextureView,
+    environment: TextureView,
     scene: [f32; scene::FLOATS],
+}
+
+#[derive(Default)]
+struct Cache {
+    revision: Option<Arc<()>>,
+    paths: Vec<Buffer>,
+    profile: Option<[f32; 2]>,
+    volume: Option<Volume>,
+    targets: Option<Targets>,
+}
+
+struct Volume {
+    count: usize,
+    hidden: u32,
+    density: TextureView,
+    mass: Buffer,
+    columns_ready: bool,
+}
+
+struct Targets {
+    size: Extent3d,
+    prepass: Extent3d,
+    normals: TextureView,
+    depth: TextureView,
+    hdr: TextureView,
+    multisample: Option<TextureView>,
+    shade_depth: TextureView,
+    output: Texture,
+    readback: Buffer,
+}
+
+impl Targets {
+    fn new(d: &Device, size: Extent3d, prepass: Extent3d, moving: bool) -> Self {
+        let texture = |format, sample_count, size| {
+            d.create_texture(&TextureDescriptor {
+                label: None,
+                size,
+                format,
+                dimension: TextureDimension::D2,
+                mip_level_count: 1,
+                sample_count,
+                usage: if sample_count == 4 {
+                    TextureUsages::RENDER_ATTACHMENT
+                } else {
+                    TextureUsages::RENDER_ATTACHMENT
+                        | TextureUsages::TEXTURE_BINDING
+                        | TextureUsages::COPY_SRC
+                },
+                view_formats: &[],
+            })
+        };
+        let target = |format, samples| texture(format, samples, size);
+        let normals =
+            texture(TextureFormat::Rgba8Unorm, 1, prepass).create_view(&Default::default());
+        let depth =
+            texture(TextureFormat::Depth32Float, 1, prepass).create_view(&Default::default());
+        let hdr = target(TextureFormat::Rgba16Float, 1).create_view(&Default::default());
+        let output = target(TextureFormat::Rgba8Unorm, 1);
+        let pitch = (size.width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
+        let readback = d.create_buffer(&BufferDescriptor {
+            label: None,
+            size: u64::from(pitch) * u64::from(size.height),
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            size,
+            prepass,
+            normals,
+            depth,
+            hdr,
+            output,
+            readback,
+            multisample: (!moving)
+                .then(|| target(TextureFormat::Rgba16Float, 4).create_view(&Default::default())),
+            shade_depth: target(TextureFormat::Depth32Float, if moving { 1 } else { 4 })
+                .create_view(&Default::default()),
+        }
+    }
 }
 
 fn group<'a>(
@@ -125,7 +224,7 @@ impl Renderer {
             step_mode: VertexStepMode::Instance,
             attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32,4=>Float32x2,5=>Float32x2,6=>Float32x2],
         }];
-        let pipeline = |name, format: TextureFormat| {
+        let pipeline = |name, format: TextureFormat, count| {
             let screen = name == "cutout";
             let roof = name == "storeLayer";
             device.create_render_pipeline(&RenderPipelineDescriptor {
@@ -155,7 +254,7 @@ impl Renderer {
                     bias: Default::default(),
                 }),
                 multisample: MultisampleState {
-                    count: if name == "shade" { 4 } else { 1 },
+                    count,
                     ..Default::default()
                 },
                 fragment: Some(FragmentState {
@@ -168,37 +267,14 @@ impl Renderer {
                 cache: None,
             })
         };
-        let roof = pipeline("storeLayer", TextureFormat::R8Unorm);
-        let normal = pipeline("surfaceNormal", TextureFormat::Rgba8Unorm);
-        let shade = pipeline("shade", TextureFormat::Rgba16Float);
-        let cutout = pipeline("cutout", TextureFormat::Rgba8Unorm);
+        let roof = pipeline("storeLayer", TextureFormat::R8Unorm, 1);
+        let normal = pipeline("surfaceNormal", TextureFormat::Rgba8Unorm, 1);
+        let shade = pipeline("shade", TextureFormat::Rgba16Float, 4);
+        let motion = pipeline("shade", TextureFormat::Rgba16Float, 1);
+        let cutout = pipeline("cutout", TextureFormat::Rgba8Unorm, 1);
         if let Some(error) = device.pop_error_scope().await {
             anyhow::bail!("{error}")
         }
-        let mut scene = [0.; scene::FLOATS];
-        let lights: serde_json::Value =
-            serde_json::from_str(include_str!("../../src/studio.json"))?;
-        let light = &lights[0];
-        for i in 0..scene::DIRECTIONS_COUNT {
-            let offset = scene::DIRECTIONS + i * scene::DIRECTIONS_STRIDE;
-            for j in 0..3 {
-                scene[offset + j] = light["directions"][3 * i + j]
-                    .as_f64()
-                    .context("missing studio direction")?
-                    as f32;
-            }
-            if i < 3 {
-                scene[offset + 3] = light["floorRGB"][i]
-                    .as_f64()
-                    .context("missing floor color")? as f32;
-            }
-        }
-        scene[scene::LIGHT..scene::LIGHT + 4].copy_from_slice(&[
-            light["softness"].as_f64().context("missing softness")? as f32,
-            1.,
-            1.,
-            1.,
-        ]);
         let mut packed = Vec::new();
         flate2::read::GzDecoder::new(&include_bytes!("../../src/studio.bin")[..])
             .read_to_end(&mut packed)?;
@@ -245,8 +321,39 @@ impl Renderer {
             }
             Ok(t.create_view(&Default::default()))
         };
-        let irradiance = upload(64, 32, 5, 1)?;
-        let environment = upload(512, 256, 1, 7)?;
+        let presets: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../src/studio.json"))?;
+        let mut lights = Vec::new();
+        for light in presets {
+            let mut scene = [0.; scene::FLOATS];
+
+            for i in 0..scene::DIRECTIONS_COUNT {
+                let offset = scene::DIRECTIONS + i * scene::DIRECTIONS_STRIDE;
+                for j in 0..3 {
+                    scene[offset + j] = light["directions"][3 * i + j]
+                        .as_f64()
+                        .context("missing studio direction")?
+                        as f32;
+                }
+                if i < 3 {
+                    scene[offset + 3] = light["floorRGB"][i]
+                        .as_f64()
+                        .context("missing floor color")?
+                        as f32;
+                }
+            }
+            scene[scene::LIGHT..scene::LIGHT + 4].copy_from_slice(&[
+                light["softness"].as_f64().context("missing softness")? as f32,
+                1.,
+                1.,
+                1.,
+            ]);
+            lights.push(Light {
+                scene,
+                irradiance: upload(64, 32, 5, 1)?,
+                environment: upload(512, 256, 1, 7)?,
+            });
+        }
         let sampler = |address_mode_u| {
             device.create_sampler(&SamplerDescriptor {
                 address_mode_u,
@@ -258,7 +365,14 @@ impl Renderer {
         };
         let panorama = sampler(AddressMode::Repeat);
         let linear = sampler(AddressMode::ClampToEdge);
+        let uniforms = device.create_buffer(&BufferDescriptor {
+            label: Some("Scene"),
+            size: (scene::FLOATS * size_of::<f32>()) as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Ok(Self {
+            uniforms,
             device,
             queue,
             roof,
@@ -268,30 +382,22 @@ impl Renderer {
             deposit,
             fill,
             reduce,
-            irradiance,
-            environment,
+            lights,
+            motion,
             panorama,
             linear,
-            scene,
+            cache: Mutex::default(),
         })
-    }
-
-    fn uniforms(&self, m: &Model, v: &View) -> Result<Buffer> {
-        let data = Self::scene_data(self.scene, m, v)?;
-        Ok(self.device.create_buffer_init(&util::BufferInitDescriptor {
-            label: Some("Scene"),
-            contents: bytemuck::cast_slice(&data),
-            usage: BufferUsages::UNIFORM,
-        }))
     }
 
     fn scene_data(
         mut data: [f32; scene::FLOATS],
         m: &Model,
         v: &View,
+        profile: Option<[f32; 2]>,
     ) -> Result<[f32; scene::FLOATS]> {
         let size = [v.width as f64, v.height as f64];
-        let frame = crate::camera::frame(size, size, [0., 0.], 1.);
+        let frame = crate::camera::frame(size, size, v.pan.map(f64::from), v.zoom.into());
         let columns = (v.blend || m.mixing.active()) && m.tools.len() > 1;
         crate::camera::write(
             &mut data,
@@ -337,12 +443,8 @@ impl Renderer {
             &m.tools,
             &m.mixing.stacks,
         )?;
-        if !m.mixing.stacks.is_empty() {
-            data[scene::BEAD_PROFILE..scene::BEAD_PROFILE + 2].copy_from_slice(
-                &crate::mixing::Beads::from_segments(&m.segments)
-                    .profile()
-                    .map(|x| x as f32),
-            );
+        if let Some(profile) = profile {
+            data[scene::BEAD_PROFILE..scene::BEAD_PROFILE + 2].copy_from_slice(&profile);
         }
         Ok(data)
     }
@@ -351,7 +453,7 @@ impl Renderer {
         &self,
         cmd: &mut CommandEncoder,
         uniforms: &Buffer,
-        paths: &[(Buffer, u32)],
+        paths: &[(&Buffer, u32)],
     ) -> (TextureView, Buffer) {
         let d = &self.device;
         let mass = d.create_buffer(&BufferDescriptor {
@@ -382,7 +484,15 @@ impl Renderer {
                 self.deposit.get_bind_group_layout(0),
                 [
                     (0, mass.as_entire_binding()),
-                    (1, buf.as_entire_binding()),
+                    // The last workgroup uses arrayLength to stop at the visible layer.
+                    (
+                        1,
+                        BindingResource::Buffer(BufferBinding {
+                            buffer: buf,
+                            offset: 0,
+                            size: BufferSize::new(u64::from(*count) * 60),
+                        }),
+                    ),
                     (2, uniforms.as_entire_binding()),
                 ],
             );
@@ -428,8 +538,22 @@ impl Renderer {
         }
         (grid.create_view(&Default::default()), mass)
     }
+    /// Release the last model and frame buffers while keeping pipelines and lighting.
+    pub fn clear_cache(&self) {
+        let mut cache = self.cache.lock().unwrap_or_else(|err| err.into_inner());
+        *cache = Cache::default();
+        self.cache.clear_poison();
+    }
+
     /// Render straight-alpha RGBA8 pixels, row-major, with a transparent background.
     pub fn render(&self, m: &Model, v: &View) -> Result<Vec<u8>> {
+        let mut pixels = Vec::new();
+        self.render_into(m, v, &mut pixels)?;
+        Ok(pixels)
+    }
+
+    /// Reuse the caller's RGBA storage across frames. Calls on one renderer are serialized.
+    pub fn render_into(&self, m: &Model, v: &View, pixels: &mut Vec<u8>) -> Result<()> {
         let d = &self.device;
         let (width, height) = (v.width, v.height);
         let limit = d.limits().max_texture_dimension_2d;
@@ -441,51 +565,87 @@ impl Renderer {
             !v.colors.is_empty()
                 && (0.0..=1.).contains(&v.roughness)
                 && v.azimuth.is_finite()
-                && v.elevation.is_finite(),
+                && v.elevation.is_finite()
+                && v.pan.iter().all(|x| x.is_finite())
+                && v.zoom.is_finite()
+                && v.zoom > 0.
+                && v.zoom.recip().is_finite(),
             "invalid material or camera"
         );
         let layer = v.layers.unwrap_or(m.layers.len());
         ensure!((1..=m.layers.len()).contains(&layer), "invalid layer count");
-        let paths: Vec<_> = m.segments[..m.layers[layer - 1]]
-            .chunks(1 << 20)
-            .map(|chunk| {
-                (
-                    d.create_buffer_init(&util::BufferInitDescriptor {
-                        label: Some("paths"),
-                        contents: bytemuck::cast_slice(chunk),
-                        usage: BufferUsages::VERTEX | BufferUsages::STORAGE,
-                    }),
-                    chunk.len() as u32,
-                )
-            })
+        let light = self.lights.get(v.light).context("invalid light")?;
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("renderer needs reset"))?;
+        let Cache {
+            revision,
+            paths: buffers,
+            profile,
+            volume,
+            targets,
+        } = &mut *cache;
+        if revision
+            .as_ref()
+            .is_none_or(|id| !Arc::ptr_eq(id, &m.revision))
+        {
+            buffers.clear();
+            *volume = None;
+            *profile = (!m.mixing.stacks.is_empty()).then(|| {
+                crate::mixing::Beads::from_segments(&m.segments)
+                    .profile()
+                    .map(|x| x as f32)
+            });
+            *revision = Some(m.revision.clone());
+        }
+        let data = Self::scene_data(light.scene, m, v, *profile)?;
+        let hidden = data[scene::PAN + 2] as u32;
+        let uniforms = &self.uniforms;
+        self.queue
+            .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
+        let count = m.layers[layer - 1];
+        const CHUNK: usize = 1 << 20;
+        // Upload complete chunks on demand, even when the layer ends inside one.
+        let chunks = count.div_ceil(CHUNK);
+        for chunk in m.segments.chunks(CHUNK).take(chunks).skip(buffers.len()) {
+            buffers.push(d.create_buffer_init(&util::BufferInitDescriptor {
+                label: Some("paths"),
+                contents: bytemuck::cast_slice(chunk),
+                usage: BufferUsages::VERTEX | BufferUsages::STORAGE,
+            }));
+        }
+        let paths: Vec<_> = buffers
+            .iter()
+            .take(chunks)
+            .enumerate()
+            .map(|(i, buffer)| (buffer, (count - i * CHUNK).min(CHUNK) as u32))
             .collect();
-        let uniforms = self.uniforms(m, v)?;
         let mut cmd = d.create_command_encoder(&Default::default());
-        let (density, mass) = self.volume(&mut cmd, &uniforms, &paths);
+        if volume
+            .as_ref()
+            .is_none_or(|grid| grid.count != count || grid.hidden != hidden)
+        {
+            let (density, mass) = self.volume(&mut cmd, uniforms, &paths);
+            *volume = Some(Volume {
+                count,
+                hidden,
+                density,
+                mass,
+                columns_ready: false,
+            });
+        }
+        let Volume {
+            density,
+            mass,
+            columns_ready,
+            ..
+        } = volume.as_mut().unwrap();
         let size = Extent3d {
             width,
             height,
             depth_or_array_layers: 1,
         };
-        let texture = |format, sample_count, size| {
-            d.create_texture(&TextureDescriptor {
-                label: None,
-                size,
-                format,
-                dimension: TextureDimension::D2,
-                mip_level_count: 1,
-                sample_count,
-                usage: if sample_count == 4 {
-                    TextureUsages::RENDER_ATTACHMENT
-                } else {
-                    TextureUsages::RENDER_ATTACHMENT
-                        | TextureUsages::TEXTURE_BINDING
-                        | TextureUsages::COPY_SRC
-                },
-                view_formats: &[],
-            })
-        };
-        let target = |format, samples| texture(format, samples, size);
         // Match the web wall prepass for thin alternating color layers.
         let mut prepass = size;
         if (v.blend || m.mixing.active())
@@ -495,12 +655,13 @@ impl Renderer {
         {
             prepass.height = height.max((4 * height).min(limit).min(14_000_000 / width));
         }
-        let normals =
-            texture(TextureFormat::Rgba8Unorm, 1, prepass).create_view(&Default::default());
-        let depth =
-            texture(TextureFormat::Depth32Float, 1, prepass).create_view(&Default::default());
-        let hdr = target(TextureFormat::Rgba16Float, 1).create_view(&Default::default());
-        let output = target(TextureFormat::Rgba8Unorm, 1);
+        if targets.as_ref().is_none_or(|t| {
+            t.size != size || t.prepass != prepass || t.multisample.is_none() != v.moving
+        }) {
+            *targets = Some(Targets::new(d, size, prepass, v.moving));
+        }
+        let targets = targets.as_ref().unwrap();
+        let shade = if v.moving { &self.motion } else { &self.shade };
         let scene = |p: &RenderPipeline| {
             group(
                 d,
@@ -548,8 +709,8 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
         };
-        if (v.blend || m.mixing.active()) && m.tools.len() > 1 {
-            cmd.clear_buffer(&mass, 0, None);
+        if !*columns_ready && (v.blend || m.mixing.active()) && m.tools.len() > 1 {
+            cmd.clear_buffer(mass, 0, None);
             let columns = d.create_texture(&TextureDescriptor {
                 label: Some("Layer columns"),
                 size: Extent3d {
@@ -580,65 +741,65 @@ impl Renderer {
                 None,
                 &[bindings],
             );
+            *columns_ready = true;
         }
         draw(
             &mut cmd,
             &self.normal,
-            &normals,
+            &targets.normals,
             None,
-            Some(&depth),
+            Some(&targets.depth),
             &[scene(&self.normal)],
         );
         // The shared shader requires bindings for wood, columns and lighting even when
         // color mixing and the floor are disabled.
-        let light = group(
+        let lighting = group(
             d,
-            self.shade.get_bind_group_layout(1),
+            shade.get_bind_group_layout(1),
             [
-                (0, tex(&self.irradiance)),
-                (1, tex(&self.environment)),
+                (0, tex(&light.irradiance)),
+                (1, tex(&light.environment)),
                 (2, BindingResource::Sampler(&self.panorama)),
-                (3, tex(&density)),
+                (3, tex(density)),
                 (4, BindingResource::Sampler(&self.linear)),
-                (5, tex(&depth)),
-                (6, tex(&self.environment)),
-                (7, tex(&normals)),
+                (5, tex(&targets.depth)),
+                (6, tex(&light.environment)),
+                (7, tex(&targets.normals)),
                 (9, mass.as_entire_binding()),
             ],
         );
         let ground = group(
             d,
-            self.shade.get_bind_group_layout(2),
-            [(0, tex(&self.environment))],
+            shade.get_bind_group_layout(2),
+            [(0, tex(&light.environment))],
         );
         draw(
             &mut cmd,
-            &self.shade,
-            &target(TextureFormat::Rgba16Float, 4).create_view(&Default::default()),
-            Some(&hdr),
-            Some(&target(TextureFormat::Depth32Float, 4).create_view(&Default::default())),
-            &[scene(&self.shade), light, ground],
+            shade,
+            targets.multisample.as_ref().unwrap_or(&targets.hdr),
+            targets.multisample.as_ref().map(|_| &targets.hdr),
+            Some(&targets.shade_depth),
+            &[scene(shade), lighting, ground],
         );
-        let display = group(d, self.cutout.get_bind_group_layout(0), [(1, tex(&hdr))]);
+        let display = group(
+            d,
+            self.cutout.get_bind_group_layout(0),
+            [(1, tex(&targets.hdr))],
+        );
         draw(
             &mut cmd,
             &self.cutout,
-            &output.create_view(&Default::default()),
+            &targets.output.create_view(&Default::default()),
             None,
             None,
             &[display],
         );
         let pitch = (width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = d.create_buffer(&BufferDescriptor {
-            label: None,
-            size: u64::from(pitch) * u64::from(height),
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let buffer = &targets.readback;
         cmd.copy_texture_to_buffer(
-            output.as_image_copy(),
+            targets.output.as_image_copy(),
             TexelCopyBufferInfo {
-                buffer: &buffer,
+                buffer,
                 layout: TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(pitch),
@@ -655,10 +816,13 @@ impl Renderer {
         d.poll(PollType::Wait)?;
         rx.recv()??;
         let mapped = buffer.slice(..).get_mapped_range();
-        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        pixels.clear();
+        pixels.reserve((width * height * 4) as usize);
         for row in mapped.chunks_exact(pitch as usize) {
             pixels.extend_from_slice(&row[..width as usize * 4]);
         }
+        drop(mapped);
+        buffer.unmap();
         // cutout outputs premultiplied coverage for the browser canvas.
         for pixel in pixels.as_chunks_mut::<4>().0 {
             let a = u32::from(pixel[3]);
@@ -668,7 +832,7 @@ impl Renderer {
                 }
             }
         }
-        Ok(pixels)
+        Ok(())
     }
 }
 
@@ -737,7 +901,7 @@ fn web_scene_camera_and_material_parity() -> Result<()> {
         ..Default::default()
     };
     view.materials[31].preset = crate::Preset::Clear;
-    let native = Renderer::scene_data([0.; scene::FLOATS], &model, &view)?;
+    let native = Renderer::scene_data([0.; scene::FLOATS], &model, &view, None)?;
     let output = std::process::Command::new("node").args(["--input-type=module","-e",r#"
         import { binary } from './tests/bridge.mjs';
         import { renderCore } from '../src/bridge.ts';
@@ -782,5 +946,73 @@ fn web_scene_camera_and_material_parity() -> Result<()> {
             native[i]
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn interactive_frames_reuse_only_matching_resources() -> Result<()> {
+    let gpu = pollster::block_on(Renderer::new())?;
+    let mut model = Model::default();
+    let row = |y| [[0., y, 0.2], [10., y, 0.2]];
+    model.push_path(&row(0.), 0.45, 0.2, 0, Feature::Wall, 0)?;
+    model.push_path(&row(0.5), 0.45, 0.2, 1, Feature::Support, 1)?;
+    let mut view = View {
+        width: 151,
+        height: 105,
+        ..Default::default()
+    };
+    let resources = || {
+        let cache = gpu.cache.lock().unwrap();
+        (
+            cache.paths[0].clone(),
+            cache.volume.as_ref().unwrap().density.clone(),
+            cache.targets.as_ref().unwrap().readback.clone(),
+        )
+    };
+    let full = gpu.render(&model, &view)?;
+    let (path, grid, readback) = resources();
+    let mut frame = Vec::new();
+    view.azimuth += 20.;
+    view.zoom = 1.3;
+    view.pan = [0.1, -0.2];
+    gpu.render_into(&model, &view, &mut frame)?;
+    assert_ne!(frame, full);
+    let camera = frame.clone();
+    view.light = 1;
+    gpu.render_into(&model, &view, &mut frame)?;
+    assert_ne!(frame, camera);
+    assert_eq!(resources(), (path.clone(), grid.clone(), readback));
+
+    view.moving = true;
+    view.width += 1;
+    view.blend = true;
+    let mixed = gpu.render(&model, &view)?;
+    assert_eq!(mixed.len(), 152 * 105 * 4);
+    assert_eq!(resources().1, grid);
+    assert_eq!(mixed, gpu.render(&model, &view)?);
+    view.hidden = vec![Feature::Support];
+    let hidden = gpu.render(&model, &view)?;
+    assert_ne!(mixed, hidden);
+    assert_ne!(resources().1, grid);
+    view.hidden.clear();
+    view.layers = Some(1);
+    assert_eq!(hidden, gpu.render(&model, &view)?);
+    assert_eq!(resources().0, path);
+    view.layers = None;
+    assert_eq!(mixed, gpu.render(&model, &view)?);
+
+    // Same shape of input buffers, different geometry and identical bounds.
+    let mut other = Model::default();
+    other.push_path(&row(0.5), 0.45, 0.2, 0, Feature::Wall, 0)?;
+    other.push_path(&row(0.), 0.45, 0.2, 1, Feature::Support, 1)?;
+    let changed = gpu.render(&other, &view)?;
+    assert_ne!(changed, mixed);
+    assert_ne!(resources().0, path);
+    other.push_path(&row(2.), 0.45, 0.2, 0, Feature::Wall, 1)?;
+    let appended = gpu.render(&other, &view)?;
+    assert_ne!(appended, changed);
+    gpu.clear_cache();
+    assert_eq!(appended, gpu.render(&other, &view)?);
     Ok(())
 }

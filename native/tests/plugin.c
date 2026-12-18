@@ -35,6 +35,17 @@ int main(void) {
     for (size_t i = 3; i < sizeof image; i += 4)
         covered += image[i] != 0;
     assert(covered > 0 && covered < sizeof image / 4);
+    uint8_t frame[sizeof image];
+    assert(fdm_render(ctx, 129, 96, "{\"zoom\":1.4,\"pan\":[0.1,0],\"moving\":true,\"light\":2}",
+                      frame, sizeof frame));
+    assert(memcmp(image, frame, sizeof image) != 0);
+    assert(!fdm_render(ctx, 129, 96, "{\"zoom\":0}", frame, sizeof frame));
+    assert(!fdm_render(ctx, 129, 96, "{\"light\":3}", frame, sizeof frame));
+    assert(fdm_render(ctx, 129, 96, "{\"materials\":[{\"preset\":\"silk\"}]}",
+                      frame, sizeof frame));
+    assert(memcmp(image, frame, sizeof image) == 0);
+    assert(fdm_clear(ctx));
+    assert(!fdm_render(ctx, 129, 96, NULL, frame, sizeof frame));
     fdm_destroy(ctx);
     return 0;
 }

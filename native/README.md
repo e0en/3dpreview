@@ -26,7 +26,7 @@ The executable embeds the shaders and studio lighting. It needs a graphics drive
 fdm-preview [--model-only] [--mtl FILE] [--view VIEW.json] [--plate ENTRY | --slice SETTINGS.json] INPUT OUTPUT.png [WIDTH HEIGHT [LAYERS]]
 ```
 
-The default is 1024 × 768 with all layers visible. A positive layer count shows the first N layers. The output path must be new. The input stays unchanged. Use the process exit status to detect errors. The renderer uses 4× MSAA and one studio exposure. It writes straight-alpha RGBA without the web watermark. Label shared images as renders.
+The default is 1024 × 768 with all layers visible. A positive layer count shows the first N layers. The output path must be new. The input stays unchanged. Use the process exit status to detect errors. The default view uses 4× MSAA and the Studio lighting preset. It writes straight-alpha RGBA without the web watermark. Label shared images as renders.
 
 `--model-only` hides support, purge tower, skirt and brim paths identified by slicer feature comments. The camera still frames the whole print.
 
@@ -60,7 +60,7 @@ Prusa Full Spectrum virtual tools alternate physical filaments by ratio on layer
 
 ## Rust integration
 
-Add a path dependency on this crate and use the host's executor to await `Renderer::new()`. Reuse the renderer to keep the GPU device, pipelines and studio textures alive. Each render uploads the selected segments and rebuilds the density grid.
+Add a path dependency on this crate and use the host's executor to await `Renderer::new()`. Keep the renderer and model alive across frames. The renderer caches GPU buffers for the most recently rendered model and uploads more chunks as you reveal layers. Changing the visible path count or hidden features rebuilds the density grid. Camera, light and material edits reuse it.
 
 ```rust
 use fdm_preview::{Feature, Model, Renderer, View};
@@ -82,6 +82,32 @@ Call `Model::slice_file(bytes, name, settings)` for a model file, or `Model::sli
 For existing paths, pass one continuous path per call with bead-top XYZ, width and height in millimetres, tool number, feature and consecutive zero-based layer index. Repeat the first point to close a loop. For sliced text, pass a buffered reader to `Model::from_gcode`. The library returns tightly packed RGBA8 rows from the top of the image.
 
 Use `Model::from_bytes(bytes, plate)` for BGCode v1 or ZIP-based 3MF with embedded G-code or BGCode. For a multi-plate file, supply an exact entry name such as `--plate Metadata/plate_2.gcode`. Omitting the plate lists the choices in the error. Limits are 200 MiB for 3MF, 1 GiB for decoded G-code and 32 active tools.
+
+## Interactive preview
+
+Call `render_into` on a worker thread. It waits for GPU readback and reuses the output vector. One renderer processes one frame at a time. While a frame is in flight, keep only the latest requested view.
+
+```rust
+fn orbit(renderer: &fdm_preview::Renderer, model: &fdm_preview::Model) -> anyhow::Result<Vec<u8>> {
+    let mut pixels = Vec::new();
+    let mut view = fdm_preview::View {
+        moving: true, zoom: 1.2, pan: [0.1, 0.0], light: 1,
+        ..Default::default()
+    };
+    for angle in [-60., -55., -50.] {
+        view.azimuth = angle;
+        renderer.render_into(model, &view, &mut pixels)?;
+        // Send or display this frame before reusing pixels.
+    }
+    view.moving = false;
+    renderer.render_into(model, &view, &mut pixels)?;
+    Ok(pixels)
+}
+```
+
+The CLI and C API accept the same options in the view JSON. For example, `{"moving":true,"zoom":1.2,"pan":[0.1,0],"light":1}` selects a single sample for motion. Set `moving` to false when input stops to restore 4× MSAA. Zoom must be positive and defaults to 1. Pan defaults to zero. Each unit moves the image by half the viewport width or height, positive right and up. Light indices are 0 for Studio (default), 1 for Softbox and 2 for Side light.
+
+Replacing the model or appending a path invalidates cached geometry on the next render. Call `renderer.clear_cache()` to free cached buffers when closing a preview. The device, pipelines and lights remain available. In C, `fdm_clear` also discards the model. After updating the crate, Rust callers that enumerate every `View` field can add `..View::default()` to use the new defaults.
 
 ## Materials
 
