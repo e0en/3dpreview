@@ -48,29 +48,14 @@ pub(crate) fn write(
     }
 }
 
-// Center sample zero, then use the base-2 and base-3 Halton sequences in pixel units.
-#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
-pub extern "C" fn jitter(mut sample: u32, radius: f64, vertical: bool) -> f64 {
-    if sample == 0 {
-        return 0.;
-    }
-    let base = if vertical { 3 } else { 2 };
-    let mut weight = 1.;
-    let mut value = 0.;
-    while sample > 0 {
-        weight /= f64::from(base);
-        value += weight * f64::from(sample % base);
-        sample /= base;
-    }
-    (value - 0.5) * 2. * radius
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn jitter(sample: u32, radius: f64, vertical: bool) -> f64 {
+    orbit::jitter(sample, radius, vertical)
 }
 
-#[test]
-fn still_samples_start_centered_and_follow_halton_offsets() {
-    let offset = |i| [false, true].map(|vertical| jitter(i, 0.75, vertical));
-    assert_eq!(offset(0), [0.; 2]);
-    assert_eq!(offset(1)[0], 0.);
-    assert!((offset(1)[1] + 0.25).abs() < 1e-12);
-    assert_eq!(offset(2)[0], -0.375);
-    assert!((offset(2)[1] - 0.25).abs() < 1e-12);
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn sample_weight(sample: u32) -> f64 {
+    orbit::sample_weight(sample)
 }

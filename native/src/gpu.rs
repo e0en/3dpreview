@@ -1140,8 +1140,9 @@ impl Renderer {
                 // Submit before changing the shared camera uniform for the next sample.
                 self.queue.submit([cmd.finish()]);
                 cmd = d.create_command_encoder(&Default::default());
-                let dx = 2. * crate::camera::jitter(sample, 0.75, false) / f64::from(v.width);
-                let dy = 2. * crate::camera::jitter(sample, 0.75, true) / f64::from(v.height);
+                let [jx, jy] = fdm_core::camera::still_offset(sample);
+                let dx = 2. * jx / f64::from(v.width);
+                let dy = 2. * jy / f64::from(v.height);
                 data[scene::PAN] = (f64::from(pan[0]) + dx) as f32;
                 data[scene::PAN + 1] = (f64::from(pan[1]) - dy) as f32;
                 data[scene::ODD_SAMPLE] = (sample % 2) as f32;

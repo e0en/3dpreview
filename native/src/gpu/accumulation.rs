@@ -71,7 +71,7 @@ impl Accumulation {
             })],
             ..Default::default()
         });
-        let w = 1. / f64::from(sample + 1);
+        let w = fdm_core::camera::sample_weight(sample);
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bindings, &[]);
         pass.set_blend_constant(Color {

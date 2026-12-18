@@ -1475,7 +1475,7 @@ export async function renderer(
             },
           ],
         });
-        const weight = 1 / (sample + 1);
+        const weight = renderCore.sampleWeight(sample);
         mix.setPipeline(accumulate);
         mix.setBindGroup(0, displayGroup);
         mix.setBlendConstant([weight, weight, weight, weight]);

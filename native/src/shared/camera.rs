@@ -18,6 +18,32 @@ pub fn extent([width, height]: [f64; 2], half: f64, zoom: f64) -> [f64; 2] {
     ]
 }
 
+// Center sample zero, then use the base-2 and base-3 Halton sequences in pixel units.
+pub fn jitter(mut sample: u32, radius: f64, vertical: bool) -> f64 {
+    if sample == 0 {
+        return 0.;
+    }
+    let base = if vertical { 3 } else { 2 };
+    let mut weight = 1.;
+    let mut value = 0.;
+    while sample > 0 {
+        weight /= f64::from(base);
+        value += weight * f64::from(sample % base);
+        sample /= base;
+    }
+    (value - 0.5) * 2. * radius
+}
+
+/// Running average in linear light. The first sample replaces any old frame.
+pub fn sample_weight(index: u32) -> f64 {
+    1. / (f64::from(index) + 1.)
+}
+
+/// Offsets in output pixels for the standard still filter.
+pub fn still_offset(index: u32) -> [f64; 2] {
+    [false, true].map(|vertical| jitter(index, 0.75, vertical))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -38,5 +64,26 @@ mod tests {
         assert_eq!(extent([480., 320.], 1., 2.), [0.75, 0.5]);
         assert_eq!(extent([320., 480.], 1., 2.), [0.5, 0.75]);
         assert_eq!(extent([320., 320.], 0.71, 1.), [0.71; 2]);
+    }
+
+    #[test]
+    fn still_samples_start_centered_and_follow_halton_offsets() {
+        assert_eq!(still_offset(0), [0.; 2]);
+        assert_eq!(still_offset(1)[0], 0.);
+        assert!((still_offset(1)[1] + 0.25).abs() < 1e-12);
+        assert_eq!(still_offset(2)[0], -0.375);
+        assert!((still_offset(2)[1] - 0.25).abs() < 1e-12);
+    }
+
+    #[test]
+    fn repeated_blends_give_each_sample_equal_weight() {
+        let mut mean = -1.;
+        for index in 0..256 {
+            let value = f64::from(index);
+            mean += (value - mean) * sample_weight(index);
+            assert!((mean - value / 2.).abs() < 1e-12);
+            assert!(still_offset(index).iter().all(|v| v.abs() <= 0.75));
+            assert_eq!(jitter(index, 0., true), 0.);
+        }
     }
 }

@@ -13,6 +13,7 @@ type Core = {
   metadata(): number;
   lighting(): number;
   png_tiles(width: number, height: number): number;
+  sample_weight(sample: number): number;
   jitter(sample: number, radius: number, vertical: boolean): number;
   camera_frame(
     w: number,
@@ -323,6 +324,7 @@ export function renderCore(module: WebAssembly.Module) {
     },
     cameraFrame,
     jitter: core.jitter,
+    sampleWeight: core.sample_weight,
     fitZoom,
     writeCamera(
       u: Float32Array,

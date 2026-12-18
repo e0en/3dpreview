@@ -311,6 +311,15 @@ test("paint lookup keeps the base at the depth limit and reuses the tree across 
   );
 });
 
+test("still AA exposes centered offsets and linear weights through WASM", () => {
+  const { jitter, sampleWeight } = renderCore(binary);
+  assert.equal(jitter(0, 0.75, false), 0);
+  assert.equal(jitter(1, 0.75, true), -0.25);
+  assert.equal(jitter(2, 0.75, false), -0.375);
+  assert.equal(jitter(2, 0.5, false), -0.25);
+  for (let i = 0; i < 256; i++) assert.equal(sampleWeight(i), 1 / (i + 1));
+});
+
 test("4K PNG tiles crop the shared halo at each seam", () => {
   const { pngTiles } = renderCore(binary);
   assert.throws(() => pngTiles(0, 1), /dimensions/);
