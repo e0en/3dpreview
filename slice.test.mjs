@@ -1,4 +1,5 @@
 import { checkpoints } from "./src/convergence.ts";
+import { previewFrames } from "./src/previewFrames.ts";
 import {
   parse,
   projectPalette,
@@ -467,6 +468,51 @@ test("timelapse builds to the selected layer independently of rotation", () => {
       }
     }
   }
+});
+
+test("camera input interrupts refinement until the last pointer lifts", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  globalThis.requestAnimationFrame = (callback) => setTimeout(callback, 16);
+  globalThis.cancelAnimationFrame = clearTimeout;
+  t.after(() => {
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  });
+  const draws = [];
+  const gpu = { stopRefinement: t.mock.fn() };
+  const frames = previewFrames(
+    () => gpu,
+    (moving) => draws.push(moving),
+  );
+  const tick = (ms) => t.mock.timers.tick(ms);
+  frames.down(1);
+  assert.equal(gpu.stopRefinement.mock.callCount(), 1);
+  frames.down(2);
+  frames.render(true);
+  tick(16);
+  frames.end(2);
+  tick(500);
+  tick(16);
+  assert.deepEqual(draws, [true]);
+  frames.end(1);
+  tick(160);
+
+  // Move again between the idle timeout and its animation frame.
+  const work = Promise.withResolvers();
+  gpu.pending = work.promise;
+  frames.render(true);
+  tick(16);
+  frames.render(true);
+  tick(500);
+  tick(16);
+  assert.deepEqual(draws, [true]);
+  gpu.pending = undefined;
+  work.resolve();
+  await work.promise;
+  assert.deepEqual(draws, [true, true]);
+  tick(160);
+  tick(16);
+  assert.deepEqual(draws, [true, true, false]);
 });
 
 test("only fast views that need more than 16 samples pause for input", () => {

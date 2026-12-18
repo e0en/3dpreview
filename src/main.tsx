@@ -49,6 +49,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { ios, sharedLaunch, claimShare, type InstallPrompt } from "./pwa";
+import { previewFrames } from "./previewFrames";
 import { TouchCamera } from "./touch";
 import {
   aspectLabel,
@@ -876,13 +877,22 @@ function App() {
     }
     setSpinning(active);
   }
-  const frame = useRef(0),
-    timeout = useRef(0);
+  const [frames] = useState(() =>
+    previewFrames(
+      () => gpu.current,
+      (moving) => {
+        if (!recording.current && liveAngle.current === null)
+          gpu.current?.draw(latest.current, moving);
+      },
+    ),
+  );
+  const { cancelRender, render } = frames;
   const touches = useRef(new TouchCamera());
   const mouse = useRef<PointerEvent<HTMLCanvasElement> | null>(null);
   useLayoutEffect(() => {
     if (!spinning) return;
     cancelRender();
+    gpu.current?.stopRefinement();
     const start = performance.now(),
       angle = liveAngle.current ?? latest.current.cam.az;
     let id: number,
@@ -906,36 +916,13 @@ function App() {
     };
   }, [spinning, seconds]);
 
-  function cancelRender() {
-    cancelAnimationFrame(frame.current);
-    frame.current = 0;
-    clearTimeout(timeout.current);
-  }
-  function render(moving: boolean) {
-    if (recording.current) return;
-    if (moving) {
-      clearTimeout(timeout.current);
-      timeout.current = window.setTimeout(() => render(false), 160);
-      // Coalesce pointer events while the GPU finishes the previous pose.
-      if (frame.current) return;
-    } else cancelRender();
-    const id = requestAnimationFrame(async () => {
-      const r = gpu.current;
-      if (moving && r?.pending) await r.pending;
-      if (frame.current !== id) return;
-      frame.current = 0;
-      r?.draw(latest.current, moving);
-    });
-    frame.current = id;
-  }
   useEffect(() => {
     let disposed = false;
     let failed = false;
     const resize = new ResizeObserver(() => {
       // ResizeObserver runs before paint. Waiting another frame stretches the old image.
       if (recording.current) return;
-      cancelRender();
-      if (liveAngle.current === null) gpu.current?.draw(latest.current);
+      frames.resize();
       const c = canvas.current;
       if (exportDialog.current?.open && c && c.clientHeight)
         updateExportSize(c);
@@ -991,7 +978,7 @@ function App() {
   }, []);
   const renderedModel = useRef<Model | undefined>(undefined);
   useEffect(() => {
-    if (model && !spinning) {
+    if (model && !spinning && !recording.current) {
       render(renderedModel.current === model);
       renderedModel.current = model;
     }
@@ -1279,6 +1266,7 @@ function App() {
       });
   }
   function endPointer(e: PointerEvent<HTMLCanvasElement>) {
+    frames.end(e.pointerId);
     if (e.pointerType === "touch")
       touches.current.end(e.nativeEvent, e.type !== "pointerup");
     else if (mouse.current?.pointerId === e.pointerId) mouse.current = null;
@@ -1787,6 +1775,7 @@ function App() {
           )}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
+            frames.down(e.pointerId);
             const az = liveAngle.current ?? cam.az;
             spin(false);
             if (e.pointerType === "touch")
