@@ -120,6 +120,14 @@ execFileSync("tar", [
   "assets/saxes-LICENSE",
   "assets/OCCT_LGPL_EXCEPTION.txt",
   "src/materials.json",
+  "src/colormix.json",
+  "native/Cargo.toml",
+  "native/Cargo.lock",
+  "native/src",
+  "native/tests",
+  "native/include",
+  "native/THIRD_PARTY.txt",
+  "native/README.md",
   ...readdirSync("src")
     .filter((name) => /\.(tsx?|wgsl|css)$/.test(name))
     .map((name) => "src/" + name),

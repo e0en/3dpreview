@@ -1,0 +1,29 @@
+[package]
+name = "fdm-preview"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+anyhow = "1"
+glam = "0.30"
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bytemuck = "1"
+crc32fast = "1"
+flate2 = "1"
+png = "0.18"
+pollster = "0.4"
+roxmltree = "0.21"
+wgpu = "26"
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[profile.dev]
+debug = 0

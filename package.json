@@ -8,9 +8,10 @@
     "build": "tsc --noEmit && vite build && node offline.mjs && node sources.mjs",
     "preview": "vite preview",
     "lan": "node lan.mjs",
-    "predev": "node studio.mjs && node licenses.mjs",
-    "prebuild": "node studio.mjs && node licenses.mjs",
-    "test": "npm run build && node --test slice.test.mjs",
+    "core": "cargo build --locked --manifest-path native/Cargo.toml --release --lib --target wasm32-unknown-unknown",
+    "predev": "npm run core && node studio.mjs && node licenses.mjs",
+    "prebuild": "npm run core && node studio.mjs && node licenses.mjs",
+    "test": "npm run build && node --test slice.test.mjs native/tests/wasm.mjs",
     "deploy": "npm test && wrangler deploy"
   },
   "dependencies": {

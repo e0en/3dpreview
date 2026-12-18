@@ -1,3 +1,4 @@
+import { loadMedium } from "./core";
 import { unpackPixels } from "./png";
 import { cameraFrame } from "./turntable";
 import watermarkURL from "../assets/watermark.svg?url";
@@ -22,7 +23,6 @@ import shader from "./print.wgsl?raw";
 import {
   backgrounds,
   colorMixPreset,
-  colorMixMedium,
   mixingProfile,
   lightGain,
   useDarkWatermark,
@@ -227,6 +227,7 @@ export async function renderer(
     { device, ctx, format, module, uniforms, volume, canvasUsage },
     probe,
     oakImage,
+    colorMixMedium,
   ] = await Promise.all([
     prepareGPU(canvas, onError),
     fetch(studioURL).then((response) => {
@@ -239,6 +240,7 @@ export async function renderer(
     fetch(oakURL)
       .then((response) => response.blob())
       .then((blob) => createImageBitmap(blob)),
+    loadMedium(),
   ]);
   const layout = device.createBindGroupLayout({
     entries: [

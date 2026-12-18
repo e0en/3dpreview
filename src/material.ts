@@ -1,3 +1,4 @@
+import mixProfiles from "./colormix.json" with { type: "json" };
 import type { Model } from "./path.ts";
 import profiles from "./materials.json" with { type: "json" };
 export const names = [
@@ -54,66 +55,7 @@ export function material(preset = 0, color = swatches[0]) {
 export type Material = ReturnType<typeof material>;
 
 // Prusament PLA ColorMix, calibrated against the 5T cone photo in feeder-preview.
-export const colorMix = [
-  {
-    code: "C",
-    aliases: ["#00FFFF"],
-    name: "Cyan",
-    color: "#00BBD6",
-    clear: 47,
-    scatter: 2.64,
-  },
-  {
-    code: "M",
-    aliases: ["#FF0080", "#FF00FF"],
-    name: "Magenta",
-    color: "#DC00AE",
-    clear: 45,
-    scatter: 3.62,
-  },
-  {
-    code: "Y",
-    aliases: ["#FFFF00"],
-    name: "Yellow",
-    color: "#F6EC00",
-    clear: 20,
-    reference: 34,
-    scatter: 10,
-  },
-  {
-    code: "W",
-    aliases: [],
-    name: "White",
-    color: "#FFFFFF",
-    clear: 17,
-    scatter: 10,
-  },
-  {
-    code: "K",
-    aliases: ["#000000", "#808080"],
-    name: "Black",
-    color: "#000001",
-    clear: 0,
-  },
-  {
-    code: "G",
-    aliases: ["#FFFF80", "#FFD700"],
-    name: "Gold Glitter",
-    color: "#DDCAA9",
-    clear: 55,
-    scatter: 0.65,
-    glitter: true,
-  },
-  {
-    code: "S",
-    aliases: ["#C0C0C0"],
-    name: "Silver Glitter",
-    color: "#A4A09F",
-    clear: 55,
-    scatter: 0.65,
-    glitter: true,
-  },
-].map(
+export const colorMix = mixProfiles.map(
   ({
     code,
     aliases,

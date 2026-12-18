@@ -55,6 +55,7 @@ export async function read(
   settings: SliceSettings | (() => Promise<SliceSettings>) = defaults,
   mtl = "",
   report?: ReportMemory,
+  parser?: typeof import("./core.ts").parseCore,
 ) {
   async function slice() {
     const options =
@@ -119,7 +120,7 @@ export async function read(
     palette.set(settings.extruder_colour, true);
   }
   report?.(sourceBytes);
-  const model = parse(bytes, palette, report, sourceBytes);
+  const model = await (parser ?? parse)(bytes, palette, report, sourceBytes);
   if (metadata)
     model.colorMix = detectColorMix(
       model.tools,

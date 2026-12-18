@@ -1,0 +1,172 @@
+// Pointer ownership, lengths and synchronization are specified in fdm_preview.h.
+use crate::{Feature, Model, Renderer, View};
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    cell::RefCell,
+    ffi::{CStr, CString, c_char},
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr, slice,
+};
+
+pub struct FdmPreview {
+    model: Model,
+    renderer: Option<Renderer>,
+}
+thread_local! {static ERROR:RefCell<CString>=RefCell::default();}
+
+fn guard<T: Default>(op: impl FnOnce() -> Result<T>) -> T {
+    let error = match catch_unwind(AssertUnwindSafe(op)) {
+        Ok(Ok(value)) => return value,
+        Ok(Err(e)) => format!("{e:#}"),
+        Err(_) => "internal preview error".to_owned(),
+    };
+    ERROR.with_borrow_mut(|s| *s = CString::new(error.replace('\0', "?")).unwrap_or_default());
+    T::default()
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn fdm_error() -> *const c_char {
+    ERROR.with_borrow(|s| s.as_ptr())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn fdm_create() -> *mut FdmPreview {
+    guard(|| {
+        Ok(Box::into_raw(Box::new(FdmPreview {
+            model: Model::default(),
+            renderer: None,
+        })))
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_destroy(ctx: *mut FdmPreview) {
+    guard(|| {
+        if !ctx.is_null() {
+            drop(unsafe { Box::from_raw(ctx) });
+        }
+        Ok(())
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_clear(ctx: *mut FdmPreview) -> i32 {
+    guard(|| {
+        unsafe { ctx.as_mut() }.context("null handle")?.model = Model::default();
+        Ok(1)
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_load(
+    ctx: *mut FdmPreview,
+    bytes: *const u8,
+    len: usize,
+    plate: *const c_char,
+) -> i32 {
+    guard(|| {
+        let ctx = unsafe { ctx.as_mut() }.context("null handle")?;
+        ensure!(!bytes.is_null() && len <= 1 << 30, "invalid file buffer");
+        let plate = if plate.is_null() {
+            None
+        } else {
+            Some(unsafe { CStr::from_ptr(plate) }.to_str()?)
+        };
+        ctx.model = Model::from_bytes(unsafe { slice::from_raw_parts(bytes, len) }, plate)?;
+        Ok(1)
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_push_path(
+    ctx: *mut FdmPreview,
+    xyz: *const f64,
+    count: usize,
+    width: f64,
+    height: f64,
+    tool: u8,
+    feature: i32,
+    layer: usize,
+) -> i32 {
+    guard(|| {
+        let ctx = unsafe { ctx.as_mut() }.context("null handle")?;
+        ensure!(
+            !xyz.is_null() && xyz.is_aligned() && count <= isize::MAX as usize / 24,
+            "invalid path buffer"
+        );
+        let feature = match feature {
+            0 => Feature::Other,
+            1 => Feature::Wall,
+            2 => Feature::Skin,
+            3 => Feature::Support,
+            4 => Feature::Tower,
+            5 => Feature::Brim,
+            _ => bail!("invalid feature"),
+        };
+        ctx.model.push_path(
+            unsafe { slice::from_raw_parts(xyz.cast(), count) },
+            width,
+            height,
+            tool,
+            feature,
+            layer,
+        )?;
+        Ok(1)
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_layer_count(ctx: *const FdmPreview) -> usize {
+    guard(|| {
+        Ok(unsafe { ctx.as_ref() }
+            .context("null handle")?
+            .model
+            .layers()
+            .len())
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_tools(
+    ctx: *const FdmPreview,
+    tools: *mut u8,
+    capacity: usize,
+) -> usize {
+    guard(|| {
+        let values = unsafe { ctx.as_ref() }
+            .context("null handle")?
+            .model
+            .tools();
+        if capacity >= values.len() && !values.is_empty() {
+            ensure!(!tools.is_null(), "null tool buffer");
+            unsafe { ptr::copy_nonoverlapping(values.as_ptr(), tools, values.len()) };
+        }
+        Ok(values.len())
+    })
+}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fdm_render(
+    ctx: *mut FdmPreview,
+    width: u32,
+    height: u32,
+    json: *const c_char,
+    rgba: *mut u8,
+    capacity: usize,
+) -> i32 {
+    guard(|| {
+        let ctx = unsafe { ctx.as_mut() }.context("null handle")?;
+        let len = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|n| n.checked_mul(4))
+            .context("size overflow")?;
+        ensure!(
+            len > 0 && !rgba.is_null() && len <= capacity && len <= isize::MAX as usize,
+            "invalid output buffer"
+        );
+        let mut view: View = if json.is_null() {
+            View::default()
+        } else {
+            serde_json::from_slice(unsafe { CStr::from_ptr(json) }.to_bytes())?
+        };
+        view.width = width;
+        view.height = height;
+        if ctx.renderer.is_none() {
+            ctx.renderer = Some(pollster::block_on(Renderer::new())?);
+        }
+        let pixels = ctx.renderer.as_ref().unwrap().render(&ctx.model, &view)?;
+        unsafe { ptr::copy_nonoverlapping(pixels.as_ptr(), rgba, len) };
+        Ok(1)
+    })
+}

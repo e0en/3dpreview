@@ -1,3 +1,4 @@
+import { parseCore } from "./core.ts";
 import { memoryWarning } from "./memory.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
 import { read, checkFileSize, rotationBounds } from "./path.ts";
@@ -57,6 +58,7 @@ self.onmessage = async ({
       settings === null ? requestSettings : settings,
       await mtl?.text(),
       memoryWarning(() => self.postMessage({ warning: true })),
+      parseCore,
     );
     if ("model" in result)
       result.model.framing = rotationBounds(

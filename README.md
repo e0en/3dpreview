@@ -34,13 +34,18 @@ Label shared images and videos as renders.
 
 ## Build
 
-Requires Node.js 24, npm, GNU tar, and curl.
+Requires Node.js 24, npm, stable Rust with Cargo, GNU tar, and curl.
 
 ```sh
+rustup target add wasm32-unknown-unknown
 npm ci
 npm run build
 npm run preview
 ```
+
+`npm run build` and `npm run dev` compile the Rust core for WebAssembly. After editing Rust during a dev session, run `npm run core` and reload. The browser uses Rust for optical coefficients and decoded G-code up to 64 MiB. Larger inputs use the chunked TypeScript parser. Model slicing and WebGPU submission run in TypeScript.
+
+For the standalone renderer, Rust library and C ABI, see [Native FDM preview](native/README.md).
 
 ## Still rendering
 
