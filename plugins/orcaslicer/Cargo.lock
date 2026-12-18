@@ -289,6 +289,7 @@ dependencies = [
  "crc32fast",
  "flate2",
  "glam",
+ "png",
  "serde_json",
 ]
 
@@ -317,7 +318,6 @@ dependencies = [
  "fdm-core",
  "flate2",
  "glam",
- "png",
  "pollster",
  "roxmltree",
  "serde",

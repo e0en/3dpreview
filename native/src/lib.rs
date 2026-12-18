@@ -56,15 +56,42 @@ impl Model {
         output: impl AsRef<std::path::Path>,
     ) -> Result<()> {
         let pixels = renderer.render(self, view)?;
-        let file = std::fs::File::create_new(output)?;
-        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), view.width, view.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&pixels)?;
-        writer.finish()?;
-        Ok(())
+        save_png(output, view.width, view.height, &pixels)
     }
+}
+
+/// Save a rendered RGBA frame to a new file without overwriting an existing path.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_png(
+    output: impl AsRef<std::path::Path>,
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+) -> Result<()> {
+    let path = output.as_ref();
+    let file = std::fs::File::create_new(path)?;
+    let writer = std::io::BufWriter::new(file);
+    fdm_core::png::encode(writer, width, height, pixels, None).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn png_export_retries_failed_writes_and_preserves_existing_files() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("fdm-preview-png-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let path = dir.join("preview.png");
+    assert!(save_png(&path, 1, 1, &[]).is_err());
+    assert!(!path.exists());
+    save_png(&path, 1, 1, &[10, 20, 30, 128])?;
+    let saved = std::fs::read(&path)?;
+    assert!(saved.starts_with(b"\x89PNG\r\n\x1a\n"));
+    assert!(save_png(&path, 1, 1, &[0; 4]).is_err());
+    assert_eq!(std::fs::read(&path)?, saved);
+    std::fs::remove_file(path)?;
+    std::fs::remove_dir(dir)?;
+    Ok(())
 }
 
 #[derive(Default, Clone, Copy, PartialEq, serde::Deserialize)]

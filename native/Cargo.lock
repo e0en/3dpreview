@@ -248,7 +248,6 @@ dependencies = [
  "fdm-core",
  "flate2",
  "glam",
- "png",
  "pollster",
  "roxmltree",
  "serde",

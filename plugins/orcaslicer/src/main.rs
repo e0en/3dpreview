@@ -86,15 +86,6 @@ struct Still {
     pixels: tungstenite::Bytes,
 }
 
-impl Still {
-    fn encode(&self, writer: impl Write) -> Result<()> {
-        let mut encoder = png::Encoder::new(writer, self.width, self.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.write_header()?.write_image_data(&self.pixels)?;
-        Ok(())
-    }
-}
-
 #[derive(Default)]
 struct Session {
     model: Option<Model>,
@@ -204,7 +195,7 @@ impl Session {
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_millis();
         let path = output.join(format!("fdm-preview-{stamp}.png"));
-        still.encode(fs::File::create_new(&path)?)?;
+        fdm_preview::save_png(&path, still.width, still.height, &still.pixels)?;
         Ok(Message::text(json!({"saved":path}).to_string()))
     }
 }
