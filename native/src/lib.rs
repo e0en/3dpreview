@@ -7,6 +7,8 @@ mod ffi;
 mod finish;
 mod gcode;
 mod material;
+#[cfg(not(target_arch = "wasm32"))]
+mod mixing;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(not(target_arch = "wasm32"))]
@@ -51,6 +53,8 @@ pub struct Model {
     layers: Vec<usize>,
     tools: Vec<u8>,
     palette: Palette,
+    #[cfg(not(target_arch = "wasm32"))]
+    mixing: mixing::Mixing,
     low: DVec3,
     high: DVec3,
     level: f64,

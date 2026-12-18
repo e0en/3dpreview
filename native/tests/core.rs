@@ -448,3 +448,60 @@ fn slice_3mf_transformed_instances_with_tool_assignments() -> Result<()> {
     );
     Ok(())
 }
+
+const SPECTRUM: &str = r##"{"physical_extruders":[{"id":1,"color":"#336699"},{"id":2,"color":"#FFFF00"}],"virtual_extruders":[{"id":4,"components":[{"extruder":1,"ratio":0.3},{"extruder":2,"ratio":0.7}]}]}"##;
+const STACK: &str = r##"{"enable_mixed_color_sublayer":"1","filament_colour":["#336699","#FFFF00","#FFFFFF","#222222"],"filament_is_mixed":["0","0","0","1"],"filament_mixed_components":["","","","2,1"],"filament_mixed_sublayer_ratios":["","","","0.7,0.3"]}"##;
+const BAMBU: &str = "Metadata/project_settings.config";
+const PRUSA: &str = "Metadata/Prusa_Slicer_full_spectrum.json";
+
+#[test]
+fn virtual_tools_follow_physical_layer_ratios() -> Result<()> {
+    let spectrum = project("", &[(PRUSA, SPECTRUM)])?;
+    assert_eq!(spectrum.colors()[0].as_deref(), Some("#336699"));
+    let mut start = 0;
+    let mut yellow = 0;
+    for &end in spectrum.layers() {
+        let mut tools = spectrum.segments()[start..end]
+            .iter()
+            .filter(|s| s[0] > 14.)
+            .map(|s| spectrum.tools()[s[8] as usize % 32]);
+        let first = tools.next().unwrap();
+        assert!(tools.all(|id| id == first));
+        yellow += usize::from(first == 1);
+        start = end;
+    }
+    assert_eq!(yellow, 7);
+    let stack = project("", &[(BAMBU, STACK)])?;
+    assert_eq!(stack.layers().len(), 10);
+    assert_eq!(stack.tools(), [0, 1, 2]);
+    for id in [0, 1] {
+        let s = stack
+            .segments()
+            .iter()
+            .find(|s| s[8] == (4 * 512 + id) as f32 && s[2] == s[5] && s[7] == s[14])
+            .unwrap();
+        let (z, h) = if id == 1 { (0.14, 0.14) } else { (0.2, 0.06) };
+        assert!((s[2] - z).abs() < 1e-5 && (s[7] - h).abs() < 1e-5, "{s:?}");
+    }
+    assert!(project("", &[(BAMBU, &STACK.replace("0.7", "0.8"))]).is_err());
+    assert!(project("", &[(PRUSA, &SPECTRUM.replace("0.3", "0.8"))]).is_err());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn virtual_filaments_render_distinct_colors() -> Result<()> {
+    let renderer = pollster::block_on(Renderer::new())?;
+    let view = View {
+        width: 256,
+        height: 128,
+        ..Default::default()
+    };
+    let a = renderer.render(&project("", &[(BAMBU, STACK)])?, &view)?;
+    let b = renderer.render(
+        &project("", &[(BAMBU, &STACK.replace("0.7,0.3", "0.3,0.7"))])?,
+        &view,
+    )?;
+    assert!(a.iter().zip(b).filter(|(x, y)| x.abs_diff(*y) > 5).count() > 100);
+    Ok(())
+}

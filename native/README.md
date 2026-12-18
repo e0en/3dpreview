@@ -1,6 +1,6 @@
 # Native FDM preview
 
-Slice STL, OBJ and 3MF models or render existing G-code and BGCode to a transparent PNG. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
+Slice STL, OBJ, STEP and 3MF models or render existing G-code and BGCode to a transparent PNG. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
 
 ## Build and run
 
@@ -46,7 +46,11 @@ Check that the image shows the exposed gyroid and two walls at layer 61. The 20 
 | spiralVase | false | One continuous loop above three solid base layers |
 | fuzzy | omitted | Object with spacing and thickness in mm, and optional all flag for inner walls |
 
-The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. Contour tracing tolerates reversed winding and flat open rims. It can close one missing triangle with edges up to 0.2 mm and discard collapsed STL bases within 0.05 mm of the bottom. Prusa and Bambu face paint and 3MF material groups apply to walls and dense surfaces at 0.2 mm sampling intervals. For OBJ colors pass `--mtl colors.mtl` or supply the MTL bytes to `Model::slice_obj` or `fdm_slice_obj`. The importer reads up to 4 MiB of diffuse colors and never opens paths embedded in the model. Virtual material assignments remain in the browser. For these features in a native host, submit prepared triangles or the host's finished extrusion paths.
+The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. Contour tracing tolerates reversed winding and flat open rims. It can close one missing triangle with edges up to 0.2 mm and discard collapsed STL bases within 0.05 mm of the bottom.
+
+Prusa and Bambu face paint and 3MF material groups apply to walls and dense surfaces at 0.2 mm sampling intervals. For OBJ colors pass `--mtl colors.mtl` or supply the MTL bytes to `Model::slice_obj` or `fdm_slice_obj`. The importer reads up to 4 MiB of diffuse colors and never opens paths embedded in the model.
+
+Prusa Full Spectrum virtual tools alternate physical filaments by ratio on layers where each tool prints. Bambu mixed filaments split each extrusion by sublayer thickness and preserve one layer index. Gradient mixes are unsupported. Virtual projects enable optical mixing and use calibrated profiles for recognized swatches. Explicit view materials take precedence.
 
 ## Rust integration
 
@@ -90,7 +94,7 @@ The CLI accepts a JSON file via `--view`. Pass the same JSON as a string to `fdm
 }
 ```
 
-Available presets are `pla`, `matte`, `glossy`, `silk`, `galaxy`, `marble`, `clear`, `carbon` and `mix`. Each accepts sRGB bytes, roughness and transmission from 0 to 1, and boolean silk, particles and glitter overrides. Enable `blend` for optical mixing across layers. Select `mix` for calibrated swatches and aliases in `src/colormix.json`. Native mixing is opt-in. The web UI additionally detects profiles by project name.
+Available presets are `pla`, `matte`, `glossy`, `silk`, `galaxy`, `marble`, `clear`, `carbon` and `mix`. Each accepts sRGB bytes, roughness and transmission from 0 to 1, and boolean silk, particles and glitter overrides. Enable `blend` for optical mixing across layers. Select `mix` for calibrated swatches and aliases in `src/colormix.json`. For ordinary models, native mixing is opt-in. The web UI additionally detects profiles by project name.
 
 ## C and C++ integration
 

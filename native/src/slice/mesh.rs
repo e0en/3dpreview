@@ -170,7 +170,7 @@ impl Model {
     /// Slice a solid triangle soup in mm. XY is preserved and the lowest
     /// point becomes Z=0. Returns preview geometry, never printer commands.
     pub fn slice_mesh(mesh: &[Triangle], settings: SliceSettings) -> Result<Self> {
-        Self::slice_volumes(
+        Self::default().slice_volumes(
             &[Volume {
                 mesh,
                 tool: 0,
@@ -179,10 +179,15 @@ impl Model {
             settings,
         )
     }
-    pub(super) fn slice_volumes(volumes: &[Volume<'_>], settings: SliceSettings) -> Result<Self> {
+    pub(super) fn slice_volumes(
+        self,
+        volumes: &[Volume<'_>],
+        settings: SliceSettings,
+    ) -> Result<Self> {
         let total: usize = volumes.iter().map(|v| v.mesh.len()).sum();
         ensure!(
-            !settings.spiral_vase || (volumes.len() == 1 && volumes[0].paint.is_none()),
+            !settings.spiral_vase
+                || (volumes.len() == 1 && volumes[0].paint.is_none() && !self.mixing.active()),
             "Spiral vase requires a single unpainted solid."
         );
         ensure!(
@@ -210,7 +215,7 @@ impl Model {
             .iter()
             .map(|v| (Planes::new(v.mesh), Window::default(), v.tool, &v.paint))
             .collect();
-        let mut model = Self::default();
+        let mut model = self;
         let mut previous = vec![];
         let mut distance = 0.;
         let mut seed = 1;
@@ -286,11 +291,11 @@ impl Model {
                         && (wall || dense)
                     {
                         for (id, run) in paint.runs(&span, *tool, min.z, closed) {
-                            model.append(&run, id, feature, Some(first))?;
+                            model.deposit(&run, id, feature, first)?;
                             first = false;
                         }
                     } else {
-                        model.append(&span, *tool, feature, Some(first))?;
+                        model.deposit(&span, *tool, feature, first)?;
                         first = false;
                     }
                 }

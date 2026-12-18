@@ -147,3 +147,9 @@ impl Material {
         Ok((material, optical))
     }
 }
+
+pub(crate) fn calibrated(color: [u8; 3]) -> bool {
+    PROFILES
+        .iter()
+        .any(|p| rgb(&p.color) == color || p.aliases.iter().any(|s| rgb(s) == color))
+}

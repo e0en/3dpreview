@@ -311,7 +311,7 @@ impl Renderer {
         ]);
         data[FRAME + 12] = extent.x / 2.;
         data[FRAME + 13] = extent.y / 2.;
-        if v.blend && m.tools.len() > 1 {
+        if (v.blend || m.mixing.active()) && m.tools.len() > 1 {
             data[FRAME + 2] = (extent.x.max(extent.y) + 2.).max(768. * 0.08);
             data[FRAME + 3] = (extent.z / 262142.).max(0.001);
         }
@@ -328,16 +328,48 @@ impl Renderer {
             {
                 color = crate::finish::rgb(hex);
             }
+            let imported = if m.mixing.active() && v.file_colors && crate::finish::calibrated(color)
+            {
+                crate::Material {
+                    preset: crate::Preset::Mix,
+                    ..Default::default()
+                }
+            } else {
+                fallback.clone()
+            };
             let (finish, medium) = v
                 .materials
                 .get(i)
-                .unwrap_or(&fallback)
-                .uniforms(color, v.blend)?;
+                .unwrap_or(&imported)
+                .uniforms(color, v.blend || m.mixing.active())?;
             let k = MATERIALS + i * 8;
             data[k..k + 8].copy_from_slice(&finish);
             data[k + 256..k + 264].copy_from_slice(&medium);
             if finish[4] > 0. {
                 data[FRAME + 7] = 1.;
+            }
+        }
+        if !m.mixing.stacks.is_empty() {
+            data[FRAME..FRAME + 2].copy_from_slice(&crate::mixing::bead_profile(&m.segments));
+            for (&id, parts) in &m.mixing.stacks {
+                let mut absorption = [0.; 3];
+                let mut scatter = [0.; 3];
+                for &(tool, ratio) in parts {
+                    let Some(slot) = m.tools.iter().position(|&t| t == tool) else {
+                        continue;
+                    };
+                    let offset = MATERIALS + 256 + slot * 8;
+                    for c in 0..3 {
+                        absorption[c] += ratio * data[offset + c] as f64;
+                        scatter[c] += ratio * data[offset + 4 + c] as f64;
+                    }
+                }
+                let offset = MATERIALS + 512 + (id as usize + 1) * 4;
+                for c in 0..3 {
+                    let (k, s) = (absorption[c], scatter[c]);
+                    let den = k + s + (k * (k + 2. * s)).sqrt();
+                    data[offset + c] = if den > 0. { (s / den) as f32 } else { 1. };
+                }
             }
         }
         Ok(self.device.create_buffer_init(&util::BufferInitDescriptor {
@@ -488,9 +520,10 @@ impl Renderer {
         let target = |format, samples| texture(format, samples, size);
         // Match the web wall prepass for thin alternating color layers.
         let mut prepass = size;
-        if v.blend
+        if (v.blend || m.mixing.active())
             && m.tools.len() > 1
-            && v.materials.iter().any(|m| m.preset == crate::Preset::Mix)
+            && m.mixing.stacks.is_empty()
+            && (m.mixing.active() || v.materials.iter().any(|m| m.preset == crate::Preset::Mix))
         {
             prepass.height = height.max((4 * height).min(limit).min(14_000_000 / width));
         }
@@ -547,7 +580,7 @@ impl Renderer {
                 pass.draw(0..3, 0..1);
             }
         };
-        if v.blend && m.tools.len() > 1 {
+        if (v.blend || m.mixing.active()) && m.tools.len() > 1 {
             cmd.clear_buffer(&mass, 0, None);
             let columns = d.create_texture(&TextureDescriptor {
                 label: Some("Layer columns"),

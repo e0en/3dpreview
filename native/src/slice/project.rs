@@ -124,6 +124,8 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
     let mut palette = Palette::default();
     let mut colors = vec![];
     let mut bambu = false;
+    let mut spectrum = None;
+    let mut mixing = crate::mixing::Mixing::default();
     let mut tools = HashMap::<(Option<u32>, u32), u8>::new();
     let mut faces = 0;
     for i in 0..zip.len() {
@@ -134,6 +136,7 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                 file.as_str(),
                 "metadata/slic3r_pe.config"
                     | "metadata/project_settings.config"
+                    | "metadata/prusa_slicer_full_spectrum.json"
                     | "metadata/model_settings.config"
                     | "metadata/slic3r_pe_model.config"
             )
@@ -159,6 +162,7 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                     palette.comment(line.trim_start_matches(';'));
                 }
             }
+            "metadata/prusa_slicer_full_spectrum.json" => spectrum = Some(text),
             "metadata/project_settings.config" => {
                 bambu = true;
                 let json: serde_json::Value = serde_json::from_str(&text)?;
@@ -167,7 +171,9 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                         Palette::set(&mut palette.filament, i, c.as_str().unwrap_or(""));
                     }
                 }
+                mixing.bambu(&json, &palette)?;
             }
+
             "metadata/model_settings.config" | "metadata/slic3r_pe_model.config" => {
                 let doc = Document::parse(&text)?;
                 for n in doc.descendants().filter(|n| {
@@ -268,6 +274,9 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
         .rev()
         .map(|(item, root)| (item, *root, None, 0u8, 0))
         .collect();
+    if let Some(text) = spectrum {
+        mixing.spectrum(&text, &mut palette)?;
+    }
     let extended = bambu && palette.filament.len() >= 18;
     for (i, c) in colors.iter().enumerate() {
         if palette.filament.get(i).is_none_or(Option::is_none) {
@@ -344,7 +353,18 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
             paint: paint.take(),
         })
         .collect();
-    let mut model = Model::slice_volumes(&refs, settings)?;
-    model.palette = palette;
-    Ok(model)
+    let mut model = Model {
+        palette,
+        mixing,
+        ..Default::default()
+    };
+    if !model.mixing.stacks.is_empty() {
+        let tools: Vec<_> = (0..model.palette.filament.len() as u8)
+            .filter(|id| !model.mixing.stacks.contains_key(id))
+            .collect();
+        if tools.len() <= 32 {
+            model.tools = tools;
+        }
+    }
+    model.slice_volumes(&refs, settings)
 }

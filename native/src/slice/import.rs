@@ -196,7 +196,7 @@ impl Model {
                     .collect(),
             )
         });
-        let mut model = Self::slice_volumes(
+        let mut model = Self::default().slice_volumes(
             &[Volume {
                 mesh: &faces,
                 tool: 0,
