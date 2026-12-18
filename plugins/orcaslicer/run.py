@@ -16,6 +16,7 @@ ROOT = HERE.parent.parent
 RELEASE = ROOT / "build/fdm-preview-linux-x86_64.pyz"
 BINARY = ROOT / "native/target/release/fdm-orca"
 PAGE = "3DPreview"
+ICON = "icon.svg"
 PACKAGE = "fdm-preview"
 MODULE = "orca_fdm_preview_plugin_any.py"
 STATE = ".install_state.json"
@@ -24,6 +25,8 @@ STATE = ".install_state.json"
 def asset(name):
     if isinstance(__loader__, zipimporter):
         return __loader__.get_data(name)
+    if name == ICON:
+        return (ROOT / "public" / ICON).read_bytes()
     if name == "preview.html":
         return (ROOT / "build" / name).read_bytes()
     return (HERE / name).read_bytes()
@@ -39,7 +42,10 @@ def page_html(*, exported=False):
 
 def write_plugin(folder, *, endpoint=None, command=None):
     html = page_html()
-    code = asset("page.py").decode()
+    (folder / ICON).write_bytes(asset(ICON))
+    # Permanent installs are built in a staging directory before the rename.
+    icon = Path(command[0]).with_name(ICON) if command else folder / ICON
+    code = asset("page.py").decode().replace('"__ICON__"', repr(str(icon)))
     code = code.replace('"__SESSION__"', repr(endpoint)).replace(
         '"__COMMAND__"', repr(command)
     )

@@ -41,6 +41,12 @@ class Installation(unittest.TestCase):
         self.assertEqual(state["capabilities"], [{"3DPreview": True}])
         code = (self.folder / MODULE).read_text()
         self.assertIn(f"COMMAND = {command!r}", code)
+        icon = self.folder / "icon.svg"
+        self.assertEqual(
+            icon.read_bytes(),
+            (Path(__file__).resolve().parents[2] / "public/icon.svg").read_bytes(),
+        )
+        self.assertIn(f"return {str(icon)!r}", code)
         self.assertIn('data-exported="no"', code)
         self.assertIn('data-endpoint="__ENDPOINT__"', code)
         self.assertNotIn("__HTML__", code)
@@ -64,6 +70,7 @@ class Installation(unittest.TestCase):
         self.assertEqual(state["permissions"]["process"], [])
         code = (self.root / MODULE).read_text()
         self.assertIn("COMMAND = None", code)
+        self.assertIn(f"return {str(self.root / 'icon.svg')!r}", code)
         self.assertIn("ws://127.0.0.1:1234/test", code)
 
     def test_archive_requires_no_compiler_and_rejects_missing_pages_before_update(self):

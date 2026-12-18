@@ -15,6 +15,7 @@ from zipimport import zipimporter
 from run import (
     APP,
     BINARY,
+    ICON,
     MODULE,
     PACKAGE,
     PROFILE,
@@ -26,7 +27,7 @@ from run import (
 )
 
 MARKER = ".fdm-preview"
-FILES = {MARKER, MODULE, STATE, BINARY.name}
+FILES = {MARKER, ICON, MODULE, STATE, BINARY.name}
 
 
 def check_flatpak(binary):

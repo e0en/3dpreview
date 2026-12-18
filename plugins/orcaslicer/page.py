@@ -58,6 +58,9 @@ class Preview(orca.pages.PagesPluginCapabilityBase):
     def get_name(self):
         return "3DPreview"
 
+    def get_icon(self):
+        return "__ICON__"
+
     def get_ui(self):
         try:
             return HTML.replace("__ENDPOINT__", start())
