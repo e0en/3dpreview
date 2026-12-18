@@ -30,6 +30,7 @@ import {
 } from "./src/material.ts";
 import {
   autoPngSamples,
+  MotionQuality,
   refinementDelay,
   wallPrepassHeight,
 } from "./src/quality.ts";
@@ -2666,6 +2667,49 @@ test("social cards are present before the viewer loads", () => {
   );
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
   assert.ok(statSync("dist/share.jpg").size > 0);
+});
+
+test("motion warms up before reprojection and recovers without oscillating", () => {
+  const quality = new MotionQuality();
+  const full = quality.settings(true);
+  let start = 0;
+  function frames(count, duration) {
+    for (let i = 0; i < count; i++) {
+      quality.sample(start, duration);
+      start += duration;
+    }
+    return quality.settings(true);
+  }
+
+  assert.equal(full.prepareTemporal, false);
+  assert.deepEqual(frames(1, 100), full);
+  assert.deepEqual(frames(7, 18), full);
+  start += 500;
+  assert.deepEqual(frames(8, 18), full);
+  const reduced = frames(1, 18);
+  assert.deepEqual(reduced, {
+    scale: 0.9,
+    prepareTemporal: true,
+    temporal: false,
+  });
+  assert.deepEqual(frames(7, 18), reduced);
+  const temporal = frames(1, 18);
+  assert.equal(temporal.temporal, true);
+  assert.deepEqual(frames(30, 11), temporal);
+  assert.deepEqual(quality.settings(false), full);
+  assert.deepEqual(frames(9, 8), temporal);
+  assert.deepEqual(frames(1, 8), reduced);
+  assert.deepEqual(frames(10, 11), full);
+});
+
+test("very slow motion steps down faster and coarse pointers start light", () => {
+  const quality = new MotionQuality();
+  for (let i = 0; i <= 8; i++) quality.sample(i * 40, 40);
+  const coarse = new MotionQuality(true);
+  assert.equal(quality.settings(true).temporal, true);
+  assert.deepEqual(quality.settings(true), coarse.settings(true));
+  assert.equal(coarse.settings(false).temporal, false);
+  assert.equal(coarse.settings(false).scale, 1);
 });
 
 test("ColorMix supersamples height within the texture and pixel budgets", () => {

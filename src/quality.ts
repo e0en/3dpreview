@@ -34,23 +34,22 @@ export class MotionQuality {
     // Try a modest resolution reduction when repeatedly missing 60 Hz.
     this.late = duration > 1000 / 60 ? this.late + 1 : 0;
     this.slow = duration > 34 ? this.slow + 1 : 0;
-    const recovery = this.level === 2 ? 23 : 12;
+    // A faster single-sample frame must leave room for restoring 4× MSAA.
+    const recovery = this.level === 2 ? 9 : 12;
     this.fast = duration < recovery ? this.fast + 1 : 0;
-    if (
-      (this.level === 0 && this.late >= 8) ||
-      (this.slow >= 4 && this.level < 2)
-    ) {
+    if (this.level < 2 && (this.late >= 8 || this.slow >= 4)) {
       this.level++;
       this.late = this.slow = this.fast = 0;
     } else if (this.fast >= 10 && this.level > 0) {
       this.level--;
-      this.fast = 0;
+      this.late = this.slow = this.fast = 0;
     }
   }
   settings(moving: boolean) {
     // Still frames use full quality without resetting the model's motion level.
     return {
       scale: moving && this.level > 0 ? 0.9 : 1,
+      prepareTemporal: moving && this.level > 0,
       temporal: moving && this.level === 2,
     };
   }

@@ -503,17 +503,23 @@ export async function renderer(
   const mobile = matchMedia("(pointer: coarse)").matches;
   function pipelineSlot(descriptor: GPURenderPipelineDescriptor) {
     let pipeline: GPURenderPipeline | undefined;
+    let compiling = false;
     return {
       get: () => (pipeline ??= device.createRenderPipeline(descriptor)),
-      prepare: lazy(() =>
-        device.createRenderPipelineAsync(descriptor).then(
-          (ready) => {
-            pipeline ??= ready;
-          },
+      get compiling() {
+        return compiling;
+      },
+      prepare: lazy(async () => {
+        if (pipeline) return;
+        compiling = true;
+        try {
+          pipeline = await device.createRenderPipelineAsync(descriptor);
+        } catch {
           // Fall back to synchronous creation on devices that reject async compilation.
-          () => {},
-        ),
-      ),
+        } finally {
+          compiling = false;
+        }
+      }),
     };
   }
   const pathsByEffect = new Map<string, ReturnType<typeof pipelineSlot>>();
@@ -941,12 +947,25 @@ export async function renderer(
     )
       return;
     // The banana has its own geometry outside the camera depth prepass.
-    const temporal =
-      motion.temporal &&
+    let temporal = false;
+    if (
+      motion.prepareTemporal &&
       !exporting &&
       !v.banana &&
-      !!lastView &&
-      v.cam !== lastView.cam;
+      lastView &&
+      v.cam !== lastView.cam
+    ) {
+      // Prepare during reduced-resolution motion. Keep drawing until this material is ready.
+      const material = materialPipeline(v, true);
+      void orbit.prepare();
+      void floors[1].prepare();
+      void material.prepare();
+      temporal =
+        motion.temporal &&
+        !orbit.compiling &&
+        !floors[1].compiling &&
+        !material.compiling;
+    }
     if (
       !temporal ||
       !lastView ||
