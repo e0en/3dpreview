@@ -191,13 +191,8 @@ impl Model {
     }
 }
 
-// Include the last ring of each open path even when a run spans multiple buffers.
-#[derive(Default)]
-pub(crate) struct Beads {
-    ring: usize,
-    heights: Vec<f64>,
-    aspects: Vec<f64>,
-}
+pub(crate) use crate::beads::Beads;
+
 impl Beads {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_segments(segments: &[[f32; 15]]) -> Self {
@@ -207,12 +202,9 @@ impl Beads {
     }
     pub fn add(&mut self, segments: &[[f32; 15]], next_run: f32) {
         let mut sample = |w: f32, h: f32| {
-            if self.ring.is_multiple_of(64) && h > 0. {
-                self.heights.push(h as f64);
-                self.aspects.push(w as f64 / h as f64);
-            }
-            self.ring += 1;
+            self.sample(|| (h > 0.).then(|| (w as f64 / h as f64, h as f64)));
         };
+        // Include the last ring of each open path even across buffer boundaries.
         for (i, s) in segments.iter().enumerate() {
             sample(s[6], s[7]);
             if segments.get(i + 1).map_or(next_run, |next| next[12]) != s[12] {
@@ -221,11 +213,24 @@ impl Beads {
         }
     }
     pub fn profile(self) -> [f64; 2] {
-        fn median(mut a: Vec<f64>) -> f64 {
-            a.sort_unstable_by(f64::total_cmp);
-            (a[a.len() / 2] + a[(a.len() - 1) / 2]) * 0.5
-        }
-        let height = median(self.heights);
-        [height * median(self.aspects), height]
+        let [aspect, height] = self
+            .statistics()
+            .expect("nonempty mesh with positive bead height");
+        [height * aspect, height]
     }
+}
+
+#[test]
+fn split_run_counts_the_final_ring_once() {
+    let mut segments = [[0.; 15]; 64];
+    for s in &mut segments {
+        s[6] = 0.5;
+        s[7] = 0.25;
+    }
+    segments[63][13] = 0.5;
+    segments[63][14] = 0.125;
+    let mut beads = Beads::default();
+    beads.add(&segments[..32], 0.);
+    beads.add(&segments[32..], f32::NAN);
+    assert_eq!(beads.profile(), [0.5625, 0.1875]);
 }
