@@ -1,156 +1,8 @@
 use super::{Feature, Model};
 use anyhow::{Result, ensure};
-use fdm_core::bend::{self, CAP_ANGLES, STEP};
+pub(super) use fdm_core::sweep::Station;
+use fdm_core::sweep::{Profile, bisector, rounded, seam};
 use glam::DVec3;
-use std::f64::consts::PI;
-
-#[derive(Clone, Copy)]
-pub(super) struct Station {
-    pub p: DVec3,
-    pub w: f64,
-    pub h: f64,
-}
-impl Station {
-    pub fn distance(self, p: DVec3) -> f64 {
-        (self.p - p).truncate().length()
-    }
-    fn mix(self, b: Self, t: f64) -> Self {
-        Self {
-            p: self.p + (b.p - self.p) * t,
-            w: self.w + (b.w - self.w) * t,
-            h: self.h + (b.h - self.h) * t,
-        }
-    }
-    fn cap(self, b: Self, angle: f64) -> Self {
-        let axis = (self.p - b.p).truncate().normalize();
-        let h = self.h * angle.cos();
-        Self {
-            p: self.p + (axis * (0.5 * self.w * angle.sin())).extend(0.5 * (h - self.h)),
-            h,
-            w: self.w * angle.cos(),
-        }
-    }
-    fn collar(self, b: Self) -> Self {
-        self.mix(b, bend::collar_fraction(self.w, self.distance(b.p)))
-    }
-}
-
-// The restart recess and stop ridge are sampled by distance,
-// independent of how the slicer splits the wall into moves.
-fn seam(path: &[Station]) -> Option<Vec<Station>> {
-    let a = path[0];
-    let b = path[path.len() - 1];
-    let w = a.w.min(b.w);
-    let gap = a.distance(b.p);
-    if path.len() < 4 || gap > w / 2. || path.iter().any(|v| v.p.z != a.p.z) {
-        return None;
-    }
-    let delta = a.p - b.p;
-    if delta.dot(b.p - path[path.len() - 2].p) < 0. || delta.dot(path[1].p - a.p) < 0. {
-        return None;
-    }
-    let length: f64 = path.windows(2).map(|v| v[0].distance(v[1].p)).sum();
-    if length < 3. * w {
-        return None;
-    }
-    let mut cuts = [0.22 * w, 0.56 * w, length - 0.98 * w, length - 0.28 * w]
-        .into_iter()
-        .peekable();
-    let shape = |mut p: Station, s: f64| {
-        let arc = if s < length / 2. { s } else { s - length - gap };
-        let profile = |x: f64| {
-            let t = x.abs().min(1.);
-            (1. - t).powi(2) * (1. + 2. * t)
-        };
-        let ridge = 0.16 * profile((arc + gap + 0.28 * w) / (0.7 * w));
-        let recess = (0.13 + 0.5 * gap / w) * profile((arc - 0.12 * w) / (0.44 * w));
-        p.p.z += p.h * 0.55 * ridge;
-        p.h *= 1. + 0.55 * ridge - 0.48 * recess;
-        p.w *= 1. + ridge - recess;
-        p
-    };
-    let mut result = vec![shape(a, 0.)];
-    let mut s = 0.;
-    for pair in path.windows(2) {
-        let d = pair[0].distance(pair[1].p);
-        while let Some(t) = cuts.next_if(|t| *t <= s + d) {
-            if (t - s).min(s + d - t) >= 0.0001 {
-                result.push(shape(pair[0].mix(pair[1], (t - s) / d), t));
-            }
-        }
-        s += d;
-        if s < length || gap >= 0.0001 {
-            result.push(shape(pair[1], s));
-        }
-    }
-    result.push(result[0]);
-    Some(result)
-}
-
-fn rounded(path: &[Station], feature: Feature, mut emit: impl FnMut(Station)) {
-    let last = path.len() - 1;
-    let a = path[0];
-    let b = path[last];
-    let open = a.distance(b.p) > 0.;
-    if open {
-        for angle in CAP_ANGLES.into_iter().rev() {
-            emit(a.cap(path[1], angle));
-        }
-    }
-    emit(a);
-    if open {
-        emit(a.collar(path[1]));
-    }
-    for i in 1..last {
-        let p = path[i];
-        let prev = path[i - 1];
-        let next = path[i + 1];
-        let u = (prev.p - p.p).truncate();
-        let v = (next.p - p.p).truncate();
-        let corner = bend::Corner::new(-u, v, p.w);
-        let radius = corner.trim;
-        let steps = match feature {
-            Feature::Skin if corner.angle < PI => corner.surface_steps(),
-            Feature::Wall | Feature::Outer
-                if (STEP..=2. * PI / 3.).contains(&corner.angle) && radius >= 0.5 * p.w =>
-            {
-                Some(corner.steps(1))
-            }
-            _ => None,
-        };
-        let Some(steps) = steps else {
-            emit(p);
-            continue;
-        };
-        for j in 0..=steps {
-            let t = j as f64 / steps as f64;
-            let q = if t < 0.5 { prev } else { next };
-            let mut sample = p.mix(q, radius * (2. * t - 1.).abs() / p.distance(q.p));
-            let xy = p.p.truncate()
-                + radius * (u.normalize() * (1. - t).powi(2) + v.normalize() * t * t);
-            sample.p = xy.extend(sample.p.z);
-            emit(sample);
-        }
-    }
-    if open {
-        emit(b.collar(path[last - 1]));
-    }
-    emit(b);
-    if open {
-        for angle in CAP_ANGLES {
-            emit(b.cap(path[last - 1], angle));
-        }
-    }
-}
-
-fn bisector(a: f32, b: f64) -> f32 {
-    let turn = b - a as f64;
-    if turn.cos() < -0.999999 {
-        b as f32
-    } else {
-        (b - 0.5 * turn.sin().atan2(turn.cos())) as f32
-    }
-}
 
 impl Model {
     pub(super) fn append(
@@ -251,7 +103,12 @@ impl Model {
             path.iter().copied().for_each(emit);
             *distance = along;
         } else {
-            rounded(closed.as_deref().unwrap_or(path), feature, emit);
+            let profile = match feature {
+                Feature::Wall | Feature::Outer => Profile::Wall,
+                Feature::Skin => Profile::Skin,
+                _ => Profile::Straight,
+            };
+            rounded(closed.as_deref().unwrap_or(path), profile, emit);
         }
         ensure!(self.segments.len() > start, "empty extrusion");
         if closed.is_some() {
