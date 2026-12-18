@@ -225,6 +225,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fdm-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crc32fast",
+ "flate2",
+ "glam",
+ "serde_json",
+]
+
+[[package]]
 name = "fdm-preview"
 version = "0.1.0"
 dependencies = [
@@ -232,8 +243,8 @@ dependencies = [
  "bytemuck",
  "cc",
  "clipper2-rust",
- "crc32fast",
  "earcutr",
+ "fdm-core",
  "flate2",
  "glam",
  "png",

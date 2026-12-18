@@ -25,7 +25,7 @@ type Settings = std::collections::BTreeMap<String, String>;
 
 /// Read the concatenated G-code stream to EOF before taking its metadata.
 /// A command can span blocks, and metadata can follow the last command.
-pub(super) struct Decoder<R> {
+pub struct Decoder<R> {
     input: R,
     checksum: u16,
     meta_left: usize,
@@ -48,7 +48,7 @@ impl<R: BufRead> Read for Decoder<R> {
 }
 
 impl<R: BufRead> Decoder<R> {
-    pub(super) fn new(mut input: R) -> Result<Self> {
+    pub fn new(mut input: R) -> Result<Self> {
         let mut header = [0; 10];
         input.read_exact(&mut header)?;
         ensure!(&header[..4] == b"GCDE", "Invalid BGCode header.");
@@ -66,7 +66,7 @@ impl<R: BufRead> Decoder<R> {
         })
     }
 
-    pub(super) fn into_settings(self) -> Settings {
+    pub fn into_settings(self) -> Settings {
         self.settings
     }
 
@@ -239,8 +239,8 @@ fn meatpack(mut data: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) fn sample() -> Vec<u8> {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub fn sample() -> Vec<u8> {
     let mut input = b"GCDE\x01\0\0\0\x01\0".to_vec();
     for (kind, data) in [
         (1u16, &b";filament_colour=#ABCDEF\nG1 X"[..]),

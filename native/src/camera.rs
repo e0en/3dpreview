@@ -1,5 +1,4 @@
-#[path = "shared/camera.rs"]
-mod orbit;
+use fdm_core::camera as orbit;
 
 use crate::layout::scene;
 use glam::DVec3;

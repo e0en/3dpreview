@@ -282,6 +282,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fdm-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crc32fast",
+ "flate2",
+ "glam",
+ "serde_json",
+]
+
+[[package]]
 name = "fdm-orca"
 version = "0.1.0"
 dependencies = [
@@ -303,8 +314,8 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "clipper2-rust",
- "crc32fast",
  "earcutr",
+ "fdm-core",
  "flate2",
  "glam",
  "png",

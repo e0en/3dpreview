@@ -191,7 +191,10 @@ impl Model {
     }
 }
 
-pub(crate) use crate::beads::Beads;
+#[derive(Default)]
+pub(crate) struct Beads {
+    rings: fdm_core::beads::Beads,
+}
 
 impl Beads {
     #[cfg(not(target_arch = "wasm32"))]
@@ -202,7 +205,8 @@ impl Beads {
     }
     pub fn add(&mut self, segments: &[[f32; 15]], next_run: f32) {
         let mut sample = |w: f32, h: f32| {
-            self.sample(|| (h > 0.).then(|| (w as f64 / h as f64, h as f64)));
+            self.rings
+                .sample(|| (h > 0.).then(|| (w as f64 / h as f64, h as f64)));
         };
         // Include the last ring of each open path even across buffer boundaries.
         for (i, s) in segments.iter().enumerate() {
@@ -214,6 +218,7 @@ impl Beads {
     }
     pub fn profile(self) -> [f64; 2] {
         let [aspect, height] = self
+            .rings
             .statistics()
             .expect("nonempty mesh with positive bead height");
         [height * aspect, height]

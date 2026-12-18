@@ -2,8 +2,7 @@ use crate::{Model, Palette};
 use anyhow::Result;
 use std::io::{BufRead, BufReader};
 
-#[path = "shared/bgcode.rs"]
-mod codec;
+use fdm_core::bgcode as codec;
 
 type Settings = std::collections::HashMap<String, String>;
 

@@ -1,5 +1,4 @@
-#[path = "shared/gcode.rs"]
-mod parser;
+use fdm_core::gcode as parser;
 
 use super::{Feature, Model, Palette, Station};
 use anyhow::{Result, ensure};

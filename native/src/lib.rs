@@ -1,17 +1,10 @@
 //! Native FDM preview. Distances are in millimetres.
-#[path = "shared/beads.rs"]
-mod beads;
-#[path = "shared/bend.rs"]
-mod bend;
 mod bgcode;
 mod camera;
-#[path = "shared/color.rs"]
-mod color;
 mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
-#[path = "shared/filament.rs"]
-mod filament;
+use fdm_core::{bend, color, filament, optics};
 use filament::Palette;
 mod finish;
 mod gcode;
@@ -32,8 +25,6 @@ fn unpack_lighting(bytes: &[u8]) -> Result<Vec<u8>> {
 }
 
 mod mixing;
-#[path = "shared/optics.rs"]
-mod optics;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 pub use finish::{Material, Preset};
@@ -152,8 +143,7 @@ impl Model {
 }
 
 #[cfg(test)]
-#[path = "shared/compatibility.rs"]
-mod compatibility;
+use fdm_core::compatibility;
 
 #[test]
 fn gcode_compatibility() -> Result<()> {

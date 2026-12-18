@@ -1,7 +1,7 @@
 // Sample every 64th ring across the entire mesh, including run boundaries.
 // Invalid rings still consume their position in the sampling sequence.
 #[derive(Default)]
-pub(crate) struct Beads {
+pub struct Beads {
     ring: usize,
     heights: Vec<f64>,
     aspects: Vec<f64>,
