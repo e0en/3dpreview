@@ -4,7 +4,7 @@ Open a native Rust and wgpu rendering of the last sliced plate inside OrcaSlicer
 
 ## Install for the current Linux user
 
-Use the single file `fdm-preview-linux-x86_64.pyz` on Linux x86-64 with Python 3.10 or newer. The archive contains the renderer, page, material presets, installer, source and license. Installation works offline with the `com.orcaslicer.OrcaSlicer` Flatpak already installed. Close OrcaSlicer first. From the download directory, run the following command.
+The plugin requires OrcaSlicer 2.5 or later with Python Pages enabled. Use the single file `fdm-preview-linux-x86_64.pyz` on Linux x86-64 with Python 3.10 or newer. The archive contains the renderer, page, material presets, installer, source and license. Installation works offline with the `com.orcaslicer.OrcaSlicer` Flatpak already installed. Close OrcaSlicer first. From the download directory, run the following command.
 
 ```sh
 python3 fdm-preview-linux-x86_64.pyz
@@ -12,7 +12,7 @@ python3 fdm-preview-linux-x86_64.pyz
 
 Launch the usual OrcaSlicer icon. **3DPreview** starts one renderer inside the Flatpak on first use. The installed copy works independently of the archive and source checkout. The installer grants the plugin permission for the specific renderer command, including its input directory and PNG destination. Closing OrcaSlicer releases the control pipe and stops the renderer.
 
-The installer checks for the Python Pages class name in the standard Orca executable when present and runs the bundled binary inside the Flatpak before replacing the plugin. These checks do not guarantee that every host API or slice format is compatible. The renderer needs glibc 2.28 or newer in its execution environment and a wgpu-compatible graphics driver.
+The installer rejects versions below 2.5 when Flatpak reports a version. It also checks for the Python Pages class name in the standard Orca executable when present and runs the bundled binary inside the Flatpak before replacing the plugin. These checks do not guarantee that every host API or slice format is compatible. The renderer needs glibc 2.28 or newer in its execution environment and a wgpu-compatible graphics driver.
 
 Run the same command to update the plugin. Pass `--output PATH` for a PNG directory writable inside the Flatpak or `--datadir PATH` for a different Orca profile. The default install directory is `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/fdm-preview`. To remove the plugin, close OrcaSlicer and run the following command. Saved images are kept.
 

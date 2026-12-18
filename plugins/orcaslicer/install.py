@@ -4,6 +4,7 @@ import argparse
 import mmap
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -31,7 +32,13 @@ FILES = {MARKER, ICON, MODULE, STATE, BINARY.name, "tab.svg"}
 
 
 def check_flatpak(binary):
-    # Check for the Python capability itself, without parsing Orca version strings.
+    info = subprocess.check_output(
+        ["flatpak", "info", APP], env={**os.environ, "LC_ALL": "C"}, text=True
+    )
+    version = re.search(r"^ *Version: +v?(\d+)\.(\d+)", info, re.MULTILINE)
+    if version and tuple(map(int, version.groups())) < (2, 5):
+        raise ValueError("3DPreview requires OrcaSlicer 2.5 or later.")
+    # Some Flatpak builds omit the version. Check Pages independently.
     location = subprocess.check_output(
         ["flatpak", "info", "--show-location", APP], text=True
     ).strip()
@@ -43,7 +50,7 @@ def check_flatpak(binary):
         ):
             if data.find(b"PagesPluginCapabilityBase") < 0:
                 raise ValueError(
-                    "This OrcaSlicer build does not advertise Python Pages."
+                    "3DPreview requires OrcaSlicer 2.5 or later with Python Pages."
                 )
     # This also catches missing shared libraries and inaccessible install paths.
     result = subprocess.check_output(

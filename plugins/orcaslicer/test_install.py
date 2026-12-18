@@ -85,13 +85,23 @@ class Installation(unittest.TestCase):
         flatpak = self.root / "flatpak"
         flatpak.write_text(
             '#!/bin/sh\ncase "$1" in\n'
-            'info) echo "$PWD";;\n'
+            'info) if [ "$2" = "--show-location" ]; then echo "$PWD"; else echo "Version: $VERSION"; fi;;\n'
             'run) exec "${2#--command=}" "$4";;\n'
             "*) exit 2;;\nesac\n"
         )
         flatpak.chmod(0o700)
         command = [sys.executable, "-I", package, "--datadir", self.profile]
-        env = {"PATH": str(self.root), "HOME": str(self.root)}
+        env = {"PATH": str(self.root), "HOME": str(self.root), "VERSION": "2.5.0"}
+        old = subprocess.run(
+            command,
+            check=False,
+            cwd=self.root,
+            env={**env, "VERSION": "2.4.99"},
+            capture_output=True,
+        )
+        self.assertNotEqual(old.returncode, 0)
+        self.assertIn(b"2.5 or later", old.stderr)
+        self.assertFalse(self.folder.exists())
         subprocess.run(command, cwd=self.root, env=env, capture_output=True, check=True)
         installed = self.folder / BINARY.name
         self.assertEqual(installed.read_bytes(), binary.read_bytes())
