@@ -1,3 +1,4 @@
+import layouts from "./sceneLayout.json" with { type: "json" };
 import { detectColorMix } from "./material.ts";
 import { chunkSize, stride, type Model, type ReportMemory } from "./path.ts";
 import { Palette } from "./palette.ts";
@@ -238,6 +239,8 @@ export function slicer(
 }
 
 export function optics(module: WebAssembly.Module) {
+  const { Scene: scene, Medium: medium } = layouts;
+  const partSize = 1 + medium.floats;
   const core = instantiate(module);
   return {
     colorMixMedium(color: string, clear: number, reference = 0, scatter = 1) {
@@ -247,12 +250,14 @@ export function optics(module: WebAssembly.Module) {
         reference,
         scatter,
       );
-      const data = new Float64Array(core.memory.buffer, offset, 8);
-      return { absorption: data.slice(0, 3), scattering: data.slice(4, 7) };
+      const data = new Float64Array(core.memory.buffer, offset, medium.floats);
+      return {
+        absorption: data.slice(medium.absorption, medium.absorption + 3),
+        scattering: data.slice(medium.scattering, medium.scattering + 3),
+      };
     },
     stackColor(
       data: Float32Array,
-      media: number,
       slots: number[],
       parts: { ratio: number }[],
     ) {
@@ -260,12 +265,15 @@ export function optics(module: WebAssembly.Module) {
       const values = new Float64Array(
         core.memory.buffer,
         ptr,
-        parts.length * 9,
+        parts.length * partSize,
       );
       for (const [i, slot] of slots.entries()) {
-        values[i * 9] = parts[i].ratio;
-        const offset = media + slot * 8;
-        values.set(data.subarray(offset, offset + 8), i * 9 + 1);
+        values[i * partSize] = parts[i].ratio;
+        const offset = scene.media + slot * scene.mediaStride;
+        values.set(
+          data.subarray(offset, offset + medium.floats),
+          i * partSize + 1,
+        );
       }
       const result = core.stack();
       return new Float32Array(core.memory.buffer, result, 3);

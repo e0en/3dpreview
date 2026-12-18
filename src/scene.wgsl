@@ -1,4 +1,5 @@
 const PI = 3.14159265;
+struct OrbitCamera { right:vec4f, up:vec4f, eye:vec4f, pans:vec4f }
 struct Material { tint:vec4f, finish:vec4f }
 struct Medium { absorption:vec3f, blendTransmission:f32, scattering:vec3f, scatterPerMM:f32 }
 struct Inclusions { tint:vec4f, distribution:vec4f }

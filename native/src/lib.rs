@@ -179,3 +179,8 @@ fn gcode_compatibility() -> Result<()> {
     );
     Ok(())
 }
+
+#[allow(dead_code)] // Some fields are only written by the browser.
+mod layout {
+    include!(concat!(env!("OUT_DIR"), "/scene_layout.rs"));
+}

@@ -5,8 +5,7 @@ use wgpu::{util::DeviceExt, *};
 
 const SCENE: &str = include_str!("../../src/scene.wgsl");
 const GRID: u32 = 160;
-const MATERIALS: usize = 64;
-const FRAME: usize = MATERIALS + 32 * 8 * 2 + 256 * 4;
+use crate::layout::{material, scene};
 
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -64,7 +63,7 @@ pub struct Renderer {
     environment: TextureView,
     panorama: Sampler,
     linear: Sampler,
-    scene: [f32; FRAME + 16],
+    scene: [f32; scene::FLOATS],
 }
 
 fn group<'a>(
@@ -176,24 +175,25 @@ impl Renderer {
         if let Some(error) = device.pop_error_scope().await {
             anyhow::bail!("{error}")
         }
-        let mut scene = [0.; FRAME + 16];
+        let mut scene = [0.; scene::FLOATS];
         let lights: serde_json::Value =
             serde_json::from_str(include_str!("../../src/studio.json"))?;
         let light = &lights[0];
-        for i in 0..5 {
+        for i in 0..scene::DIRECTIONS_COUNT {
+            let offset = scene::DIRECTIONS + i * scene::DIRECTIONS_STRIDE;
             for j in 0..3 {
-                scene[28 + 4 * i + j] = light["directions"][3 * i + j]
+                scene[offset + j] = light["directions"][3 * i + j]
                     .as_f64()
                     .context("missing studio direction")?
                     as f32;
             }
             if i < 3 {
-                scene[31 + 4 * i] = light["floorRGB"][i]
+                scene[offset + 3] = light["floorRGB"][i]
                     .as_f64()
                     .context("missing floor color")? as f32;
             }
         }
-        scene[FRAME + 8..FRAME + 12].copy_from_slice(&[
+        scene[scene::LIGHT..scene::LIGHT + 4].copy_from_slice(&[
             light["softness"].as_f64().context("missing softness")? as f32,
             1.,
             1.,
@@ -282,7 +282,23 @@ impl Renderer {
     }
 
     fn uniforms(&self, m: &Model, v: &View) -> Result<Buffer> {
-        let mut data = self.scene;
+        let data = Self::scene_data(self.scene, m, v)?;
+        Ok(self.device.create_buffer_init(&util::BufferInitDescriptor {
+            label: Some("Scene"),
+            contents: bytemuck::cast_slice(&data),
+            usage: BufferUsages::UNIFORM,
+        }))
+    }
+
+    fn scene_data(
+        mut data: [f32; scene::FLOATS],
+        m: &Model,
+        v: &View,
+    ) -> Result<[f32; scene::FLOATS]> {
+        ensure!(
+            m.tools.len() <= scene::MATERIALS_COUNT,
+            "too many scene materials"
+        );
         let [x, y, z] = ((m.high + m.low) * 0.5).as_vec3().to_array();
         let extent = (m.high - m.low).as_vec3().max(glam::Vec3::ONE);
         let span = extent.max_element();
@@ -290,43 +306,32 @@ impl Renderer {
         let (se, ce) = v.elevation.to_radians().sin_cos();
         let (w, h) = (v.width as f32, v.height as f32);
         let half = span * if h < 380. { 0.91 } else { 0.772 };
-        data[..28].copy_from_slice(&[
-            -sa,
-            ca,
-            0.,
-            half * (w / h).max(1.),
-            -ca * se,
-            -sa * se,
-            ce,
-            half * (h / w).max(1.),
-            ca * ce,
-            sa * ce,
-            se,
-            span * 5.,
-            x,
-            y,
-            z,
-            (span + 4.) / (GRID - 6) as f32,
-            0.,
-            0.,
-            v.hidden.iter().fold(0, |mask, f| mask | f.mask()) as f32,
-            1.,
-            0.9,
-            0.9,
-            0.9,
-            0.,
-            w,
-            h,
-            extent.z * 0.5,
-            GRID as f32,
-        ]);
-        data[FRAME + 12] = extent.x / 2.;
-        data[FRAME + 13] = extent.y / 2.;
+        let mut vector =
+            |offset: usize, value: [f32; 4]| data[offset..offset + 4].copy_from_slice(&value);
+        vector(scene::RIGHT, [-sa, ca, 0., half * (w / h).max(1.)]);
+        vector(scene::UP, [-ca * se, -sa * se, ce, half * (h / w).max(1.)]);
+        vector(scene::EYE, [ca * ce, sa * ce, se, span * 5.]);
+        vector(scene::CENTER, [x, y, z, (span + 4.) / (GRID - 6) as f32]);
+        vector(
+            scene::PAN,
+            [
+                0.,
+                0.,
+                v.hidden.iter().fold(0, |mask, f| mask | f.mask()) as f32,
+                1.,
+            ],
+        );
+        vector(scene::BACKGROUND, [0.9, 0.9, 0.9, 0.]);
+        vector(scene::SIZE, [w, h, extent.z * 0.5, GRID as f32]);
+        data[scene::HALF_XY..scene::HALF_XY + 2].copy_from_slice(&[extent.x / 2., extent.y / 2.]);
         if (v.blend || m.mixing.active()) && m.tools.len() > 1 {
-            data[FRAME + 2] = (extent.x.max(extent.y) + 2.).max(768. * 0.08);
-            data[FRAME + 3] = (extent.z / 262142.).max(0.001);
+            data[scene::COLUMN_EXTENT] = (extent.x.max(extent.y) + 2.).max(768. * 0.08);
+            data[scene::COLUMN_STEP] = (extent.z / 262142.).max(0.001);
         }
-        crate::Material::inclusions(&mut data[48..64]);
+        crate::Material::inclusions(
+            &mut data[scene::INCLUSIONS
+                ..scene::INCLUSIONS + scene::INCLUSIONS_COUNT * scene::INCLUSIONS_STRIDE],
+        );
         let colors = m.colors();
         let fallback = crate::Material {
             roughness: Some(v.roughness),
@@ -353,15 +358,16 @@ impl Renderer {
                 .get(i)
                 .unwrap_or(&imported)
                 .uniforms(color, v.blend || m.mixing.active())?;
-            let k = MATERIALS + i * 8;
-            data[k..k + 8].copy_from_slice(&finish);
-            data[k + 256..k + 264].copy_from_slice(&medium);
-            if finish[4] > 0. {
-                data[FRAME + 7] = 1.;
+            let k = scene::MATERIALS + i * scene::MATERIALS_STRIDE;
+            data[k..k + scene::MATERIALS_STRIDE].copy_from_slice(&finish);
+            let k = scene::MEDIA + i * scene::MEDIA_STRIDE;
+            data[k..k + scene::MEDIA_STRIDE].copy_from_slice(&medium);
+            if finish[material::FINISH] > 0. {
+                data[scene::TRANSMITTING] = 1.;
             }
         }
         if !m.mixing.stacks.is_empty() {
-            data[FRAME..FRAME + 2].copy_from_slice(
+            data[scene::BEAD_PROFILE..scene::BEAD_PROFILE + 2].copy_from_slice(
                 &crate::mixing::Beads::from_segments(&m.segments)
                     .profile()
                     .map(|x| x as f32),
@@ -369,18 +375,19 @@ impl Renderer {
             for (&id, parts) in &m.mixing.stacks {
                 let color = crate::material::stack(parts.iter().filter_map(|&(tool, ratio)| {
                     let slot = m.tools.iter().position(|&t| t == tool)?;
-                    let offset = MATERIALS + 256 + slot * 8;
-                    Some((ratio, data[offset..offset + 8].try_into().unwrap()))
+                    let offset = scene::MEDIA + slot * scene::MEDIA_STRIDE;
+                    Some((
+                        ratio,
+                        data[offset..offset + scene::MEDIA_STRIDE]
+                            .try_into()
+                            .unwrap(),
+                    ))
                 }));
-                let offset = MATERIALS + 512 + (id as usize + 1) * 4;
+                let offset = scene::STACKS + (id as usize + 1) * scene::STACKS_STRIDE;
                 data[offset..offset + 3].copy_from_slice(&color);
             }
         }
-        Ok(self.device.create_buffer_init(&util::BufferInitDescriptor {
-            label: Some("Scene"),
-            contents: bytemuck::cast_slice(&data),
-            usage: BufferUsages::UNIFORM,
-        }))
+        Ok(data)
     }
 
     fn volume(
@@ -706,4 +713,107 @@ impl Renderer {
         }
         Ok(pixels)
     }
+}
+
+#[test]
+fn scene_layout_matches_wgsl() {
+    use naga::{ArraySize, Scalar, TypeInner};
+    use serde_json::json;
+
+    let module = naga::front::wgsl::parse_str(SCENE).unwrap();
+    let mut reflected = json!({});
+    for (_, ty) in module.types.iter() {
+        let TypeInner::Struct { members, span } = &ty.inner else {
+            continue;
+        };
+        let mut fields = json!({"floats": span / 4});
+        for member in members {
+            let name = member.name.as_deref().unwrap();
+            fields[name] = json!(member.offset / 4);
+            let mut field = member.ty;
+            if let TypeInner::Array {
+                base,
+                size: ArraySize::Constant(count),
+                stride,
+            } = module.types[field].inner
+            {
+                fields[format!("{name}Count")] = json!(count.get());
+                fields[format!("{name}Stride")] = json!(stride / 4);
+                field = base;
+            }
+            match module.types[field].inner {
+                TypeInner::Struct { .. } => (),
+                TypeInner::Scalar(scalar) | TypeInner::Vector { scalar, .. } => {
+                    assert_eq!(scalar, Scalar::F32, "{name}")
+                }
+                _ => panic!("unsupported uniform field {name}"),
+            }
+        }
+        reflected[ty.name.as_deref().unwrap()] = fields;
+    }
+    let layout: serde_json::Value =
+        serde_json::from_str(include_str!("../../src/sceneLayout.json")).unwrap();
+    assert_eq!(layout, reflected);
+}
+
+#[test]
+#[ignore = "requires Node.js and npm run core"]
+fn web_scene_material_parity() -> Result<()> {
+    let mut model = Model {
+        tools: (0..32).collect(),
+        segments: vec![[1.; 15]],
+        ..Default::default()
+    };
+    model.mixing.stacks.insert(254, vec![(0, 0.25), (31, 0.75)]);
+    let mut view = View {
+        blend: true,
+        colors: vec![[32, 128, 224]],
+        materials: vec![
+            crate::Material {
+                preset: crate::Preset::Marble,
+                ..Default::default()
+            };
+            32
+        ],
+        ..Default::default()
+    };
+    view.materials[31].preset = crate::Preset::Clear;
+    let native = Renderer::scene_data([0.; scene::FLOATS], &model, &view)?;
+    let output = std::process::Command::new("node").args(["--input-type=module","-e",r#"
+        import { binary } from './tests/bridge.mjs';
+        import { optics } from '../src/bridge.ts';
+        import { material, presets } from '../src/material.ts';
+        import { writeMaterials } from '../src/sceneUniforms.ts';
+        import layout from '../src/sceneLayout.json' with {type:'json'};
+        const tools = Array.from({length:32}, (_, i) => i);
+        const materials = tools.map(i => material(i === 31 ? presets.clear.id : presets.marble.id, '#2080e0'));
+        const sublayers = new Map([[254, [{tool:0, ratio:0.25}, {tool:31, ratio:0.75}]]]);
+        const data = new Float32Array(layout.Scene.floats);
+        writeMaterials(data, {tools, sublayers}, {materials, blend:true}, optics(binary));
+        process.stdout.write(Buffer.from(data.buffer));
+    "#]).output()?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout.len(), std::mem::size_of_val(&native));
+    assert!(native[scene::STACKS + 255 * scene::STACKS_STRIDE] > 0.);
+    for (i, bytes) in output
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .take(scene::BEAD_PROFILE)
+        .skip(scene::INCLUSIONS)
+    {
+        let web = f32::from_ne_bytes(*bytes);
+        assert!(
+            (web - native[i]).abs() < 1e-5,
+            "slot {i}: {web} != {}",
+            native[i]
+        );
+    }
+    Ok(())
 }

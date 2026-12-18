@@ -981,7 +981,6 @@ fn reflection(uv:vec2f,base:vec3f,glass:bool)->vec3f {
 }
 
 // Project the current surface back onto the previous unjittered camera.
-struct OrbitCamera { right:vec4f, up:vec4f, eye:vec4f, pans:vec4f }
 @group(0) @binding(2) var history:texture_2d<f32>;
 @group(0) @binding(3) var orbitDepth:texture_depth_2d;
 @group(0) @binding(4) var historySampler:sampler;

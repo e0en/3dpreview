@@ -17,7 +17,8 @@ import {
 } from "./quality";
 import studioURL from "./studio.bin?url";
 import { unpackLighting } from "./probe";
-import profiles from "./materials.json";
+import layouts from "./sceneLayout.json";
+import { writeMaterials } from "./sceneUniforms";
 import lights from "./studio.json";
 
 import scene from "./scene.wgsl?raw";
@@ -26,8 +27,6 @@ import shader from "./print.wgsl?raw";
 import {
   backgrounds,
   colorMixPreset,
-  presets,
-  mixingProfile,
   lightGain,
   useDarkWatermark,
   rgb,
@@ -36,12 +35,7 @@ import {
 } from "./material";
 import { stride, type Model } from "./path";
 
-// Seven camera and framing vectors, five studio directions and two inclusion profiles.
-const header = 28 + 5 * 4 + 2 * 8;
-const media = header + 32 * 8;
-const stacks = media + 32 * 8;
-const frameInfo = stacks + 256 * 4;
-const uniformFloats = frameInfo + 16;
+const { Scene: s, OrbitCamera: orbitLayout } = layouts;
 
 const params = new URLSearchParams(location.search);
 function setting(name: string, fallback: number, max: number) {
@@ -218,7 +212,7 @@ async function prepareGPU(
   if (errors.length)
     throw Error(errors.map((e) => e.lineNum + " " + e.message).join("\n"));
   const uniforms = device.createBuffer({
-    size: uniformFloats * 4,
+    size: s.floats * Float32Array.BYTES_PER_ELEMENT,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const [volume, compare] = await Promise.all([
@@ -261,7 +255,7 @@ export async function renderer(
     { device, ctx, format, module, uniforms, volume, canvasUsage, compare },
     probe,
     oakImage,
-    { colorMixMedium, stackColor },
+    optics,
   ] = await Promise.all([
     prepareGPU(canvas, onError),
     fetch(studioURL).then((response) => {
@@ -617,7 +611,7 @@ export async function renderer(
     }),
   );
   const previousCamera = device.createBuffer({
-    size: 64,
+    size: orbitLayout.floats * Float32Array.BYTES_PER_ELEMENT,
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const linearSampler = device.createSampler({
@@ -1073,106 +1067,47 @@ export async function renderer(
       offscreen?.size?.height,
     );
     const sides = 8;
-    const u = new Float32Array(uniformFloats);
+    const u = new Float32Array(s.floats);
     const transmitting = v.materials.some((m) => m.clear > 0);
-    if (model.beadProfile) u.set(model.beadProfile, frameInfo);
+    if (model.beadProfile) u.set(model.beadProfile, s.beadProfile);
     const useColumns = v.blend && model.tools.length > 1;
-    if (useColumns)
-      u.set(
-        [
-          Math.max(dx + 2, dy + 2, columnWidth * 0.08),
-          Math.max(0.001, dz / 262142),
-        ],
-        frameInfo + 2,
-      );
-    u.set([...placement, +transmitting], frameInfo + 4);
-    u.set([softness, ...lightGain(v)], frameInfo + 8);
-    u.set([dx / 2, dy / 2, sample % 2], frameInfo + 12);
-    u.set([
-      -sa,
-      ca,
-      0,
-      span * halfWidth,
-      -ca * se,
-      -sa * se,
-      ce,
-      span * halfHeight,
-      ca * ce,
-      sa * ce,
-      se,
-      span * 5,
-      ...center,
-      (span + 4) / (gridSize - 6),
-      x,
-      y,
-      v.hidden,
-      offscreen?.size ? 1 : Math.max(1, scale / devicePixelRatio),
-      ...rgb(backgrounds[v.bg].color ?? v.customColor),
-      { flat: 0, paper: 1, mat: 2, oak: 3, glass: 4, stone: 5 }[surface],
-      width,
-      height,
-      dz / 2,
-      gridSize,
-    ]);
-    for (let i = 0; i < 5; i++)
-      u.set(directions.slice(3 * i, 3 * i + 3), 28 + 4 * i);
-    for (let i = 0; i < 3; i++) u[31 + 4 * i] = floorRGB[i];
-    u[43] = rw;
-    u[47] = rh;
-    profiles.forEach((p, i) =>
-      u.set(
-        [
-          ...rgb(p.color),
-          p.diameter,
-          p.density,
-          p.variation,
-          p.opacity,
-          p.softness,
-        ],
-        48 + i * 8,
-      ),
-    );
-    const activeModel = model;
-    v.materials.forEach((m, i) => {
-      const profile = v.blend ? mixingProfile(activeModel, i, m) : undefined;
-      const tint = profile?.color ?? m.color;
-      u.set(
-        [
-          ...rgb(tint),
-          m.rough / 100,
-          m.clear / 100,
-          +m.silk,
-          +m.particles,
-          +m.glitter +
-            (m.preset === presets.carbon.id ? 2 : 0) +
-            (v.blend ? 4 : 0) +
-            (profile ? 8 : 0),
-        ],
-        header + i * 8,
-      );
-      if (v.blend) {
-        // Opaque ordinary filaments need a mixing estimate without making the surface transparent.
-        const clear = m.clear || (m.preset === colorMixPreset ? 0 : 30);
-        const { absorption, scattering } = colorMixMedium(
-          tint,
-          clear,
-          profile?.reference,
-          profile?.scatter,
-        );
-        u[media + i * 8 + 3] = clear / 100;
-        u.set(absorption, media + i * 8);
-        u.set(scattering, media + i * 8 + 4);
-        u[media + i * 8 + 7] = profile?.scatter ?? 0;
-      }
-    });
-    if (v.blend && model.sublayers) {
-      const { tools } = model;
-      for (const [id, parts] of model.sublayers) {
-        const slots = parts.map((p) => tools.indexOf(p.tool));
-        if (slots.includes(-1)) continue;
-        u.set(stackColor(u, media, slots, parts), stacks + (id + 1) * 4);
-      }
+    if (useColumns) {
+      u[s.columnExtent] = Math.max(dx + 2, dy + 2, columnWidth * 0.08);
+      u[s.columnStep] = Math.max(0.001, dz / 262142);
     }
+    u.set(placement, s.banana);
+    u[s.transmitting] = +transmitting;
+    u.set([softness, ...lightGain(v)], s.light);
+    u.set([dx / 2, dy / 2], s.halfXY);
+    u[s.oddSample] = sample % 2;
+    u.set([-sa, ca, 0, span * halfWidth], s.right);
+    u.set([-ca * se, -sa * se, ce, span * halfHeight], s.up);
+    u.set([ca * ce, sa * ce, se, span * 5], s.eye);
+    u.set([...center, (span + 4) / (gridSize - 6)], s.center);
+    u.set(
+      [
+        x,
+        y,
+        v.hidden,
+        offscreen?.size ? 1 : Math.max(1, scale / devicePixelRatio),
+      ],
+      s.pan,
+    );
+    u.set(
+      [
+        ...rgb(backgrounds[v.bg].color ?? v.customColor),
+        { flat: 0, paper: 1, mat: 2, oak: 3, glass: 4, stone: 5 }[surface],
+      ],
+      s.background,
+    );
+    u.set([width, height, dz / 2, gridSize], s.size);
+    const extras = [...floorRGB, rw, rh];
+    for (let i = 0; i < s.directionsCount; i++) {
+      const offset = s.directions + i * s.directionsStride;
+      u.set(directions.slice(3 * i, 3 * i + 3), offset);
+      u[offset + 3] = extras[i];
+    }
+    writeMaterials(u, model, v, optics);
     if (temporal) {
       if (!history.length) {
         const frames = [0, 1].map(() =>
@@ -1200,24 +1135,24 @@ export async function renderer(
         }));
       }
       phase = 1 - phase;
-      const camera = new Float32Array(16);
-      camera.set(u.subarray(0, 12));
-      camera.set([x, y], 12);
-      const params = previous ?? new Float32Array(16);
-      params[14] = x;
-      params[15] = y;
+      const camera = new Float32Array(orbitLayout.floats);
+      for (const axis of ["right", "up", "eye"] as const)
+        camera.set(u.subarray(s[axis], s[axis] + 4), orbitLayout[axis]);
+      camera.set([x, y], orbitLayout.pans);
+      const params = previous ?? new Float32Array(orbitLayout.floats);
+      params.set([x, y], orbitLayout.pans + 2);
       device.queue.writeBuffer(previousCamera, 0, params);
       previous = camera;
       // Keep the subpixel shift small to preserve fine filament texture.
       const offset = phase ? 0.25 : -0.25;
-      u[16] += offset / width;
-      u[17] += offset / height;
+      u[s.pan] += offset / width;
+      u[s.pan + 1] += offset / height;
     }
 
     if (sample) {
       const [jx, jy] = jitter(sample, radius);
-      u[16] += (2 * jx) / width;
-      u[17] -= (2 * jy) / height;
+      u[s.pan] += (2 * jx) / width;
+      u[s.pan + 1] -= (2 * jy) / height;
     }
     device.queue.writeBuffer(uniforms, 0, u);
     const cmd = device.createCommandEncoder();

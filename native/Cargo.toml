@@ -32,6 +32,7 @@ wgpu = "26"
 debug = 0
 
 [build-dependencies]
+serde_json = "1"
 cc = { version = "1.14.0", optional = true }
 
 [features]

@@ -4,6 +4,7 @@ use super::{
     Model, material,
     slice::{self, Loops, SliceSettings},
 };
+use crate::layout::medium;
 use crate::mixing::{Alternating, Mixing};
 use crate::slice::output::{self, Lookup, Output};
 use glam::DVec2;
@@ -70,9 +71,9 @@ struct Job {
     model: Model,
     batch: Batch,
     metadata: Vec<u8>,
-    medium: [f64; 8],
+    medium: [f64; medium::FLOATS],
     stack: [f32; 3],
-    parts: Vec<[f64; 9]>,
+    parts: Vec<[f64; 1 + medium::FLOATS]>,
     sample: Vec<[f32; 15]>,
     beads: crate::mixing::Beads,
     profile: [f64; 2],
@@ -506,9 +507,9 @@ pub extern "C" fn profile() -> *const f64 {
     })
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn parts(n: usize) -> *mut [f64; 9] {
+pub extern "C" fn parts(n: usize) -> *mut [f64; 1 + medium::FLOATS] {
     JOB.with_borrow_mut(|j| {
-        j.parts.resize(n, [0.; 9]);
+        j.parts.resize(n, [0.; 1 + medium::FLOATS]);
         j.parts.as_mut_ptr()
     })
 }

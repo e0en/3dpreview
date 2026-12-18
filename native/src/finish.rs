@@ -1,3 +1,4 @@
+use crate::layout::{inclusions, material, medium, scene};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::{collections::HashMap, sync::LazyLock};
@@ -74,18 +75,18 @@ static FINISHES: LazyLock<HashMap<Preset, Finish>> = LazyLock::new(|| {
 static PROFILES: LazyLock<Vec<Profile>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../src/colormix.json")).expect("embedded mixing profiles")
 });
-static INCLUSIONS: LazyLock<[Inclusion; 2]> = LazyLock::new(|| {
+static INCLUSIONS: LazyLock<[Inclusion; scene::INCLUSIONS_COUNT]> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../src/materials.json")).expect("embedded inclusions")
 });
 impl Material {
     pub(crate) fn inclusions(data: &mut [f32]) {
-        for (p, out) in INCLUSIONS.iter().zip(data.chunks_mut(8)) {
+        for (p, out) in INCLUSIONS
+            .iter()
+            .zip(data.as_chunks_mut::<{ scene::INCLUSIONS_STRIDE }>().0)
+        {
             let [r, g, b] = rgb(&p.color).map(|c| c as f32 / 255.);
-            out.copy_from_slice(&[
-                r,
-                g,
-                b,
-                p.diameter,
+            out[inclusions::TINT..inclusions::TINT + 4].copy_from_slice(&[r, g, b, p.diameter]);
+            out[inclusions::DISTRIBUTION..inclusions::DISTRIBUTION + 4].copy_from_slice(&[
                 p.density,
                 p.variation,
                 p.opacity,
@@ -93,7 +94,11 @@ impl Material {
             ]);
         }
     }
-    pub(crate) fn uniforms(&self, color: [u8; 3], blend: bool) -> Result<([f32; 8], [f32; 8])> {
+    pub(crate) fn uniforms(
+        &self,
+        color: [u8; 3],
+        blend: bool,
+    ) -> Result<([f32; material::FLOATS], [f32; medium::FLOATS])> {
         use Preset::*;
         let color = self.color.unwrap_or(color);
         let profile = PROFILES.iter().find(|p| {
@@ -127,17 +132,15 @@ impl Material {
             + 8 * profile.is_some() as u8;
         let silk = self.silk.unwrap_or(defaults.silk);
         let particles = self.particles.unwrap_or(defaults.particles);
-        let material = [
-            r,
-            g,
-            b,
-            rough,
+        let mut material = [0.; material::FLOATS];
+        material[material::TINT..material::TINT + 4].copy_from_slice(&[r, g, b, rough]);
+        material[material::FINISH..material::FINISH + 4].copy_from_slice(&[
             clear,
             silk as u8 as f32,
             particles as u8 as f32,
             flags as f32,
-        ];
-        let mut optical = [0.; 8];
+        ]);
+        let mut optical = [0.; medium::FLOATS];
         if blend {
             let reference = profile.map_or(0., |p| p.reference.unwrap_or(p.clear));
             let scatter = profile.and_then(|p| p.scatter).unwrap_or(1.);
@@ -147,7 +150,7 @@ impl Material {
                 clear as f64 * 100.
             };
             optical = super::material::medium(tint, amount, reference, scatter).map(|n| n as f32);
-            optical[7] = if profile.is_some() {
+            optical[medium::SCATTER_PER_MM] = if profile.is_some() {
                 scatter as f32
             } else {
                 0.

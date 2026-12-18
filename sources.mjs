@@ -117,6 +117,7 @@ execFileSync("tar", [
   "assets/OCCT_LGPL_EXCEPTION.txt",
   "src/materials.json",
   "src/presets.json",
+  "src/sceneLayout.json",
   "src/slicing.json",
   "src/colormix.json",
   "native/Cargo.toml",
