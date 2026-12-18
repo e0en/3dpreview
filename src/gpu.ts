@@ -899,7 +899,7 @@ export async function renderer(
       Math.sqrt(livePixelBudget / (w * h)),
       device.limits.maxTextureDimension2D / Math.max(w, h),
     );
-    const motion = quality.settings(moving, start);
+    const motion = quality.settings(moving);
     const scale = nativeScale * motion.scale;
     const width =
         offscreen?.surface.width ?? Math.max(1, Math.round(w * scale)),
