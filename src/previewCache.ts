@@ -1,11 +1,11 @@
 import type { Model } from "./path";
 
-// Bump the database version if the path layout changes.
+// Version 2 stores the exterior-wall flag in the sign of each run ID.
 export type Preview = { name: string; plate: string; model: Model };
 
 function openCache() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("print-preview", 1);
+    const request = indexedDB.open("print-preview", 2);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (db.objectStoreNames.contains("preview"))

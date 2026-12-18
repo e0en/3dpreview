@@ -164,7 +164,7 @@ fn surfaceFrame(f:Varying)->SurfaceFrame {
   if(!fruit){
     fit=shellNormal(f,local);
     local=weldedNormal(f,local);
-    if(s.beltVfa.x>0. && f.exterior!=0u){
+    if(s.beltVfa.x>0. && (f.run>>31u)!=0u){
       let rotation=beltRotation(f,fit.xyz);
       fit=vec4f(rotation*fit.xy,fit.zw);
       local=vec3f(rotation*local.xy,local.z);

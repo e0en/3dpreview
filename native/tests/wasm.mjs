@@ -84,7 +84,19 @@ test("streamed BGCode and independently decoded G-code match the original Benchy
   for (const model of [a, b]) {
     assert.ok(model.chunks.length > 1);
     const digest = createHash("sha256");
-    for (const chunk of model.chunks) digest.update(chunk);
+    const signed = createHash("sha256");
+    for (const chunk of model.chunks) {
+      signed.update(chunk);
+      // Preserve the pre-exterior-flag geometry reference independently.
+      const original = chunk.slice();
+      for (let i = 12; i < original.length; i += 15)
+        original[i] = Math.abs(original[i]);
+      digest.update(original);
+    }
+    assert.equal(
+      signed.digest("hex"),
+      "4d21fec54fc10a7ef4b1abbf7f80b0efe3d2ac18ef7f8e77f47def5d86985028",
+    );
     assert.equal(
       digest.digest("hex"),
       "261c9b6998189c580d8b40f77b7819dfbf69b094cfccd68ab26df03f1514844d",

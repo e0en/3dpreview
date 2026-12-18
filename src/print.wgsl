@@ -34,8 +34,7 @@ struct Varying {
   @location(7) @interpolate(perspective,centroid) straight:vec3f,
   @location(8) @interpolate(perspective,centroid) ends:vec2f,
   @location(9) @interpolate(flat) stack:u32,
-  @location(10) @interpolate(perspective,centroid) section:vec2f,
-  @location(11) @interpolate(flat) exterior:u32
+  @location(10) @interpolate(perspective,centroid) section:vec2f
 }
 fn project(p:vec3f)->vec4f {
   let q=p-s.center.xyz;
@@ -104,8 +103,8 @@ fn pathVertex(index:u32,a:vec3f,b:vec3f,startDim:vec2f,packed:f32,direction:vec2
   let step=select(second,first,corner%4u==1u)/(first+second);
   let arc=.5*PI*(f32(corner/2u)+f32(corner%2u)*step);
   o.road=vec3f(strand.x+length(b-a)*f32(end),cos(arc),sin(arc));
-  o.run=u32(abs(strand.y));
-  o.exterior=bitcast<u32>(strand.y)>>31u;
+  // Keep the exterior sign bit even for run zero.
+  o.run=bitcast<u32>(strand.y);
   o.slot=u32(packed)%32u;
   o.stack=u32(packed)>>9u;
   o.dim=dim;
@@ -289,7 +288,7 @@ fn random01(key:u32)->f32 { return f32(particleHash(key)>>8u)/16777216.; }
 
 // Periodic fiber slopes around each strand.
 fn fiberNormal(f:Varying,n:vec3f,amount:f32)->vec3f {
-  let key=particleHash(f.run);
+  let key=particleHash(u32(abs(bitcast<f32>(f.run))));
   var bend=0.;
   var twist=0.;
   for(var octave=0u;octave<2u;octave++){
@@ -337,7 +336,7 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
   let fraction=atan2(f.road.z,f.road.y)/(2.*PI);
   var result=base;
   for(var cell=first;cell<=last;cell++){
-    let key=particleHash(f.run)^particleHash(u32(cell)+7919u);
+    let key=particleHash(u32(abs(bitcast<f32>(f.run))))^particleHash(u32(cell)+7919u);
     if(random01(key)>=rate*.25){continue;}
     let along=f.road.x-(f32(cell)+random01(key+1u))*.25;
     let around=fract(fraction-random01(key+2u)+.5)-.5;
