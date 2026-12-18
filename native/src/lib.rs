@@ -56,7 +56,6 @@ pub struct Model {
     mixing: mixing::Mixing,
     low: DVec3,
     high: DVec3,
-    level: f64,
     run: usize,
 }
 
@@ -111,7 +110,7 @@ impl Model {
             }
         }
         ensure!(wall.len() > 1, "path requires XY movement");
-        self.append(&wall, tool, feature, Some(layer == self.layers.len()))
+        self.append(&wall, tool, feature, layer == self.layers.len())
     }
 }
 
@@ -178,11 +177,5 @@ fn gcode_compatibility() -> Result<()> {
         Model::from_gcode(compatibility::ABSOLUTE)?.segments(),
         Model::from_gcode(compatibility::MIXED)?.segments()
     );
-    // The web parser currently skips G01 and unsupported plane/unit changes
-    // and clamps an impossible radius to half the chord length.
-    assert!(Model::from_gcode(compatibility::PADDED).is_err());
-    for input in compatibility::UNSUPPORTED {
-        Model::from_gcode(input)?;
-    }
     Ok(())
 }

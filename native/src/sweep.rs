@@ -155,9 +155,9 @@ impl Model {
         path: &[Station],
         tool: u8,
         feature: Feature,
-        marker: Option<bool>,
+        new_layer: bool,
     ) -> Result<()> {
-        self.sweep(path, tool, feature, marker, None)
+        self.sweep(path, tool, feature, new_layer, None)
     }
 
     pub(crate) fn sweep(
@@ -165,7 +165,7 @@ impl Model {
         path: &[Station],
         tool: u8,
         feature: Feature,
-        marker: Option<bool>,
+        new_layer: bool,
         spiral: Option<&mut f64>,
     ) -> Result<()> {
         let slot = match self.tools.iter().position(|&t| t == tool) {
@@ -206,14 +206,8 @@ impl Model {
                 prior[10] = incoming;
             }
             last_end = Some(b.p);
-            let top = path[0].p.z.max(b.p.z);
-            if self.emitted == 0 && self.segments.is_empty()
-                || marker.map_or(top > self.level + 0.5 * path[0].h, |next| {
-                    next && self.segments.len() == start
-                })
-            {
+            if self.layers.is_empty() || (new_layer && self.segments.len() == start) {
                 self.layers.push(0);
-                self.level = top;
             }
             let low = (a.p - DVec3::Z * a.h).min(b.p - DVec3::Z * b.h);
             let high = a.p.max(b.p);
@@ -273,7 +267,7 @@ fn skipped_submicron_move_breaks_continuity() -> Result<()> {
         w: 0.45,
         h: 0.2,
     });
-    model.append(&path, 0, Feature::Other, None)?;
+    model.append(&path, 0, Feature::Other, true)?;
     let pair = model
         .segments()
         .windows(2)

@@ -168,7 +168,7 @@ impl Model {
                 .spectrum
                 .get_mut(&tool)
                 .map_or(tool, |mix| mix.select(z));
-            return self.append(path, physical, feature, Some(first));
+            return self.append(path, physical, feature, first);
         };
         let parts = parts.clone();
         let start = self.segments.len();
@@ -181,7 +181,7 @@ impl Model {
                 p.p.z = top;
                 p.h = h;
             }
-            self.append(&span, id, feature, Some(first && i == 0))?;
+            self.append(&span, id, feature, first && i == 0)?;
         }
         // Bits 0..8 remain the physical slot and feature flags.
         for s in &mut self.segments[start..] {

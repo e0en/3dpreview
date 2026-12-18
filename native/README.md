@@ -2,7 +2,9 @@
 
 Slice STL, OBJ, STEP and 3MF models or render existing G-code and BGCode to a transparent PNG. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
 
-The `src/shared/` directory contains a vendored copy of the BGCode decoder and G-code compatibility cases shared with the desktop viewer. Update these files together from the desktop source. Keep web-specific palette handling in `src/bgcode.rs`.
+The `src/shared/` directory contains the G-code parser, BGCode decoder and compatibility tests vendored from the desktop viewer. Update these files together from the desktop source. The web adapters turn motions into render paths in `src/gcode.rs` and merge palettes in `src/bgcode.rs`.
+
+G-code uses millimetres and the XY plane. Specify arcs with either I/J offsets or a signed R. Negative R selects the longer arc. Use I/J for full circles. The parser targets 0.03 mm chord error and caps each arc at 65,536 segments.
 
 ## Build and run
 

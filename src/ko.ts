@@ -317,6 +317,8 @@ const labels: Record<string, string> = {
   "Plate is too large.": "플레이트가 너무 큽니다.",
   "Up to 32 filaments are supported.": "필라멘트는 최대 32개까지 지원합니다.",
   "Invalid coordinate.": "좌표가 올바르지 않습니다.",
+  "Use G-code in millimetres on the XY plane.":
+    "XY 평면과 밀리미터 단위로 내보낸 G-code를 선택하세요.",
   "Invalid arc.": "원호가 올바르지 않습니다.",
   "No printable paths. The model may be too thin.":
     "출력 경로가 없습니다. 모델이 너무 얇을 수 있습니다.",

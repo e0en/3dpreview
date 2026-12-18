@@ -113,13 +113,7 @@ impl Output {
                         .zip(turn.spiral_z)
                         .map(|(p, z)| station(p, z))
                         .collect();
-                    model.sweep(
-                        &span,
-                        tool,
-                        Feature::Other,
-                        Some(true),
-                        Some(&mut self.distance),
-                    )?;
+                    model.sweep(&span, tool, Feature::Other, true, Some(&mut self.distance))?;
                     self.previous = points;
                     continue;
                 }

@@ -18,7 +18,6 @@ flate2 = "1"
 anyhow = "1"
 clipper2-rust = "2.0.4"
 glam = { version = "0.30", features = ["serde"] }
-regex = { version = "1", default-features = false, features = ["std", "perf"] }
 serde = { version = "1", features = ["derive"] }
 # Adjacent vase turns must round-trip identical coordinates through the worker.
 serde_json = { version = "1", features = ["float_roundtrip"] }
