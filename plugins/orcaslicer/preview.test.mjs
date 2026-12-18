@@ -7,6 +7,9 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { chromium } from "playwright-core";
 import sharp from "sharp";
+import { binary } from "../../native/tests/bridge.mjs";
+import { parseStream, renderCore, slicer } from "../../src/bridge.ts";
+import { initialCamera, dimensions } from "../../src/framing.ts";
 
 test(
   "offline page renders a slice, changes scene and saves straight alpha without WebGPU",
@@ -55,6 +58,29 @@ test(
     await finished();
     assert.equal(frames.at(-1).background, "studio");
     assert.equal(frames.at(-1).layers, 240);
+    const { model } = parseStream(
+      binary,
+      await readFile("public/benchy.bgcode"),
+      "benchy.bgcode",
+    );
+    model.framing = slicer(binary).rotationBounds(model);
+    const size = await page.locator("canvas").evaluate((c) => ({
+      clientWidth: c.clientWidth,
+      clientHeight: c.clientHeight,
+    }));
+    const home = initialCamera(renderCore(binary).fitZoom, model, size);
+    assert.equal(frames.at(-1).azimuth, home.az);
+    assert.equal(frames.at(-1).elevation, home.el);
+    assert.ok(Math.abs(frames.at(-1).zoom - home.zoom) < 1e-6);
+    assert.equal(
+      (await page.locator(".caption p").textContent()).trim(),
+      dimensions(model),
+    );
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    const settings = page.getByRole("dialog");
+    await settings.getByLabel("Language").waitFor();
+    await settings.getByLabel("Appearance").waitFor();
+    await settings.getByRole("button", { name: "Close" }).click();
     const corner = () =>
       page
         .locator("canvas")
@@ -64,11 +90,19 @@ test(
     await page.getByTitle("Oak desk").first().click();
     await page.getByTitle("Zoom in (+)").click();
     await page.waitForFunction(
-      () => document.querySelector("canvas").dataset.zoom === "1.200",
+      (zoom) => document.querySelector("canvas").dataset.zoom === zoom,
+      (home.zoom * 1.2).toFixed(3),
     );
     await finished();
     assert.equal(frames.at(-1).background, "oak");
-    assert.equal(frames.at(-1).zoom, 1.2);
+    assert.ok(Math.abs(frames.at(-1).zoom - home.zoom * 1.2) < 1e-6);
+    await page.getByTitle("Fit view (0)").click();
+    await page.waitForFunction(
+      (zoom) => document.querySelector("canvas").dataset.zoom === zoom,
+      home.zoom.toFixed(3),
+    );
+    await finished();
+    assert.ok(Math.abs(frames.at(-1).zoom - home.zoom) < 1e-6);
     await page.getByTitle("Transparent background").click();
     await page.waitForFunction(
       () =>

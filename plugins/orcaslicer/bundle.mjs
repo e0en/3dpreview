@@ -1,14 +1,41 @@
+import { execFileSync } from "node:child_process";
 import { build } from "vite";
 import sharp from "sharp";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../", import.meta.url));
+// The embedded UI needs the same fit calculation as the site, without the slicer.
+await mkdir(root + "build", { recursive: true });
+execFileSync(
+  "rustc",
+  [
+    "--edition=2024",
+    "--target",
+    "wasm32-unknown-unknown",
+    "--crate-type",
+    "cdylib",
+    "-C",
+    "opt-level=z",
+    "-C",
+    "strip=symbols",
+    "-C",
+    "panic=abort",
+    "native/src/shared/camera.rs",
+    "-o",
+    "build/camera.wasm",
+  ],
+  { cwd: root },
+);
+const camera = await readFile(root + "build/camera.wasm");
 const result = await build({
   root,
   configFile: false,
   publicDir: false,
   logLevel: "warn",
-  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  define: {
+    __CAMERA_WASM__: JSON.stringify([...camera]),
+    "process.env.NODE_ENV": JSON.stringify("production"),
+  },
   build: {
     write: false,
     lib: {
@@ -21,7 +48,6 @@ const result = await build({
 const { output } = Array.isArray(result) ? result[0] : result;
 const js = output.find((f) => f.type === "chunk").code;
 const css = output.find((f) => f.fileName.endsWith(".css")).source;
-await mkdir(root + "build", { recursive: true });
 await writeFile(
   root + "build/preview.html",
   `<!doctype html>

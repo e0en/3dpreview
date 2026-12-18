@@ -38,7 +38,7 @@ The host renderer follows the selected file and opens a local page in the defaul
 4. In **Filament**, select the G-code tool and adjust its color and finish. The initial finish is PLA. In **Scene**, adjust the lighting, choose a background or surface, and toggle supports, the wipe tower and the skirt or brim individually.
 5. Pause rotation and wait for the counter to reach 64 / 64. **Save PNG** saves the current scene under `~/Pictures/FDM Preview` by default. For a cutout, select **Transparent background** beside the save button before saving. Label shared images as renders.
 
-The tab bundles the same React controls and styles as 3dpreview.2501.dev. It runs offline and draws native frames on a 2D canvas without browser WebGPU. The tab follows Orca's slices and supports PNG export. The website's file importer, demo models, banana and video export are outside the plugin. Preferences and saved scenes use the host web view's local storage when available and do not sync with the website.
+The tab and 3dpreview.2501.dev share the React header, settings dialog, viewport, sidebar and preview state. Use the gear button for language and appearance. Fit view uses the same Rust camera calculations in both hosts. It runs offline and draws native frames on a 2D canvas without browser WebGPU. The tab follows Orca's slices and supports PNG export. The website's file importer, demo models, banana and video export are outside the plugin. Preferences and saved scenes use the host web view's local storage when available and do not sync with the website.
 
 ## Integration limits
 
@@ -52,6 +52,7 @@ Only maintainers need Rust, Node.js 24, npm, Git and Zig (tested with 0.14.1). R
 
 ```sh
 npm ci
+rustup target add wasm32-unknown-unknown
 node studio.mjs
 python3 plugins/orcaslicer/build.py
 (cd build && sha256sum -c fdm-preview-linux-x86_64.pyz.sha256)
@@ -63,6 +64,6 @@ For a profile without the permanent plugin, bundle the page with `node plugins/o
 
 ## Verify
 
-After building the release, run `node --test plugins/orcaslicer/preview.test.mjs` with Chromium and a compatible GPU to exercise the bundled page with browser WebGPU disabled. Run `python3 -m unittest discover -s plugins/orcaslicer` to test installation, updates, permissions and removal. Run `cargo test --locked --release --manifest-path plugins/orcaslicer/Cargo.toml --target-dir native/target` to check file detection, reslicing, frame limits and saving.
+After building the release, run `npm run core` then `node --test plugins/orcaslicer/preview.test.mjs` with Chromium and a compatible GPU to exercise the bundled page with browser WebGPU disabled. Run `python3 -m unittest discover -s plugins/orcaslicer` to test installation, updates, permissions and removal. Run `cargo test --locked --release --manifest-path plugins/orcaslicer/Cargo.toml --target-dir native/target` to check file detection, reslicing, frame limits and saving.
 
 For a manual check, launch the normal icon twice, closing the app between runs. Verify that the page is available both times and that `fdm-orca` runs only after opening the page and exits with OrcaSlicer. Slice a 48 mm tall Benchy at 0.20 mm with a 0.20 mm first layer. Compare the final layer number and color with Orca's Preview. The X1 Carbon, A1 mini and P1S profiles produced 240 layers in OrcaSlicer 2.5.4. With P1S, add a cube in a second filament, arrange both objects and keep the prime tower away from exclusion zones. Check the two colors, then hide the tower. For a Prusa CORE One, reslice a 25 mm cube after changing layer height from 0.20 to 0.15 mm and check that the preview updates. These checks require no printer connection.

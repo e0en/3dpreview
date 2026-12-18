@@ -1,11 +1,7 @@
-import {
-  ThemePicker,
-  PreviewViewport,
-  PreviewSettings,
-  isDark,
-} from "./PreviewControls";
+import { PreviewPanel, usePreview } from "./PreviewPanel";
+import { PreviewHeader } from "./PreviewHeader";
 import { saved, remember } from "./preferences";
-import { useTranslation, LanguageProvider, LanguagePicker } from "./i18n";
+import { useTranslation, LanguageProvider } from "./i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -13,10 +9,8 @@ import {
   Share2,
   Link2,
   Copy,
-  Box,
   SquareDashed,
   Info,
-  Settings,
   ExternalLink,
   Layers,
   RefreshCw,
@@ -29,14 +23,7 @@ import {
   LoaderCircle,
 } from "lucide-react";
 import { ios, sharedLaunch, claimShare, type InstallPrompt } from "./pwa";
-import { previewFrames } from "./previewFrames";
-import {
-  aspectLabel,
-  fps,
-  turnAngle,
-  videoSize,
-  standardSizes,
-} from "./turntable";
+import { aspectLabel, fps, videoSize, standardSizes } from "./turntable";
 import { requests, instantiate } from "./bridge";
 import { compileCore } from "./core";
 import { initialPngSamples, renderer, samplingEnabled } from "./gpu";
@@ -56,9 +43,7 @@ import {
   swatches,
   backgrounds,
   benchyMaterials,
-  neutralLight,
   material,
-  camera,
   type Material,
   type View,
 } from "./material";
@@ -157,134 +142,6 @@ function InstallApp() {
         </button>
       )}
     </section>
-  );
-}
-
-function AppSettings({
-  firstVisit,
-  onClose,
-}: {
-  firstVisit: boolean;
-  onClose: () => void;
-}) {
-  const t = useTranslation();
-  const settings = useRef<HTMLDialogElement>(null);
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (firstVisit) {
-      dialog.current!.showModal();
-      remember("introSeen", "1");
-    }
-  }, [firstVisit]);
-  return (
-    <>
-      <button
-        className="settings-button"
-        aria-label={t("Settings")}
-        title={t("Settings")}
-        aria-haspopup="dialog"
-        onClick={() => settings.current!.showModal()}
-      >
-        <Settings />
-      </button>
-      <dialog
-        ref={settings}
-        className="about-dialog app-settings"
-        aria-labelledby="settings-title"
-        onKeyDown={(e) => e.stopPropagation()}
-      >
-        <form method="dialog">
-          <div className="row">
-            <h2 id="settings-title">{t("Settings")}</h2>
-            <button aria-label={t("Close")}>
-              <X />
-            </button>
-          </div>
-          <LanguagePicker />
-          <ThemePicker />
-          <InstallApp />
-          <button
-            type="button"
-            className="about-link"
-            aria-label={t("About")}
-            title={t("About")}
-            aria-haspopup="dialog"
-            onClick={() => {
-              settings.current!.close();
-              dialog.current!.showModal();
-            }}
-          >
-            <Info />
-            {t("About")}
-          </button>
-        </form>
-      </dialog>
-      <dialog
-        ref={dialog}
-        className="about-dialog"
-        aria-labelledby="about-title"
-        onKeyDown={(e) => e.stopPropagation()}
-        onClose={onClose}
-      >
-        <form method="dialog">
-          <div className="row">
-            <img src="/icon.svg" alt="" />
-            <h2 id="about-title">3D Print Preview</h2>
-            <button aria-label={t("Close")}>
-              <X />
-            </button>
-          </div>
-          <p className="intro">{t("Preview layers, colors and finishes.")}</p>
-          <p>{t("Open STL, OBJ, STEP, 3MF, G-code or BGCode.")}</p>
-          <p>
-            {t(
-              "Turn on Color mixing under Filament to preview how alternating layers blend.",
-            )}
-          </p>
-          <div className="privacy">
-            <ShieldCheck />
-            {t("Files stay on your device.")}
-          </div>
-          <p>
-            {t(
-              "This browser keeps your last file preview. You can reopen or delete it from the demo screen.",
-            )}
-          </p>
-          <p className="render-note">{t(renderWarning)}</p>
-          <h3>{t("Limitations")}</h3>
-          <ul>
-            <li>{t("Mixed colors are approximate and may vary with zoom.")}</li>
-            <li>{t("No printability checks or G-code export.")}</li>
-            <li>
-              {t(
-                "Requires WebGPU. G-code and BGCode up to 1 GiB, other files up to 200 MiB.",
-              )}
-            </li>
-          </ul>
-          <p>{t("Not affiliated with Prusa Research or Printables.")}</p>
-          <div className="row actions">
-            <div className="license-links">
-              <a href="https://2501.dev/" target="_blank" rel="author noopener">
-                {t("Created by e0en")} · 2501.dev <ExternalLink />
-              </a>
-              <a
-                href="https://github.com/e0en/3dpreview"
-                target="_blank"
-                rel="noopener"
-              >
-                {t("Source code on GitHub")} <ExternalLink />
-              </a>
-              <a href="/licenses.txt" target="_blank" rel="noopener">
-                {t("Third-party licenses")} <ExternalLink />
-              </a>
-            </div>
-            <button className="primary">
-              {firstVisit ? t("Get started") : t("Done")}
-            </button>
-          </div>
-        </form>
-      </dialog>
-    </>
   );
 }
 
@@ -482,23 +339,6 @@ function SliceDialog({
   );
 }
 
-function initialCamera(
-  fitZoom: Awaited<ReturnType<typeof renderer>>["fitZoom"] | undefined,
-  model: Model | undefined,
-  canvas: HTMLCanvasElement | null,
-) {
-  if (!model || !canvas || !fitZoom) return camera;
-  const { low, high } = model;
-  const width = high[0] - low[0],
-    depth = high[1] - low[1];
-  return {
-    ...camera,
-    az: depth > width * 1.5 ? -30 : camera.az,
-    el: model.framing?.el ?? camera.el,
-    zoom: fitZoom(model, canvas.clientWidth, canvas.clientHeight),
-  };
-}
-
 function download(blob: Blob, name: string) {
   const a = document.createElement("a");
   a.download = name;
@@ -512,10 +352,13 @@ function App() {
   const [firstVisit, setFirstVisit] = useState(
     () => !sharedLaunch && !linkedDemo && saved("introSeen") !== "1",
   );
-  const [hintPending, setHintPending] = useState(
-    () => saved("turntableSeen") !== "1",
-  );
-  const [spinning, setSpinning] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (firstVisit) {
+      dialog.current!.showModal();
+      remember("introSeen", "1");
+    }
+  }, [firstVisit]);
   const [turntable, setTurntable] = useState(true);
   const [timelapse, setTimelapse] = useState(false);
   const [seconds, setSeconds] = useState(8);
@@ -555,8 +398,7 @@ function App() {
     filename: string;
     rules: ReturnType<typeof sliceRules>;
   }>();
-  const canvas = useRef<HTMLCanvasElement>(null),
-    input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const gpu = useRef<Awaited<ReturnType<typeof renderer>> | null>(null);
   const [previous, setPrevious] = useState<{
     model: Model;
@@ -572,110 +414,46 @@ function App() {
     [file, setFile] = useState<string>(),
     [plates, setPlates] = useState<string[]>([]),
     [plate, setPlate] = useState("");
-  const [state, set] = useState<View>(() => ({
-    cam: camera,
-    layer: 1,
-    materials: [first(demo)],
-    blend: false,
-    bg: demoBackground(demo),
-    light: 0,
-    ...neutralLight,
-    customColor: "#BAD4EF",
-    hidden: 0,
-    banana: false,
-  }));
-  function home(banana = state.banana) {
-    return banana
-      ? camera
-      : initialCamera(gpu.current?.fitZoom, model, canvas.current);
-  }
-  const [slot, select] = useState(0),
-    [open, expand] = useState(false),
-    [wide, focus] = useState(false);
   const [fatal, fail] = useState(""),
     [highMemory, setHighMemory] = useState(false),
     [progress, setProgress] = useState("Reading paths…"),
     [busy, loading] = useState(true),
-    [message, notify] = useState(""),
     [drag, drop] = useState(false);
-  const current = state.materials[slot],
-    cam = state.cam;
-  const latest = useRef(state);
-  latest.current = state;
-  const showHint =
-    hintPending && !firstVisit && !!model && !busy && !fatal && !spinning;
-  useEffect(() => {
-    if (!showHint) return;
-    remember("turntableSeen", "1");
-    const dismiss = () => setHintPending(false);
-    const timer = window.setTimeout(dismiss, 6000);
-    window.addEventListener("pointerdown", dismiss);
-    window.addEventListener("keydown", dismiss);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("pointerdown", dismiss);
-      window.removeEventListener("keydown", dismiss);
-    };
-  }, [showHint]);
-
-  const liveAngle = useRef<number | null>(null);
-  function spin(active: boolean) {
-    const az = liveAngle.current;
-    if (!active && az !== null) {
-      liveAngle.current = null;
-      set((s) => ({ ...s, cam: { ...s.cam, az } }));
-    }
-    setSpinning(active);
-  }
-  const [frames] = useState(() =>
-    previewFrames(
-      () => gpu.current,
-      (moving) => {
-        if (!recording.current && liveAngle.current === null)
-          gpu.current?.draw(latest.current, moving);
-      },
-    ),
-  );
-  const { cancelRender, render } = frames;
-  useLayoutEffect(() => {
-    if (!spinning) return;
-    cancelRender();
-    gpu.current?.stopRefinement();
-    const start = performance.now(),
-      angle = liveAngle.current ?? latest.current.cam.az;
-    let id: number,
-      stopped = false;
-    async function tick() {
-      const r = gpu.current;
-      if (!r) return;
-      // A late GPU completion shouldn't cost another full display interval.
-      if (r.pending) await r.pending;
-      if (stopped || recording.current) return;
-      const az = turnAngle(angle, (performance.now() - start) / 1000, seconds);
-      liveAngle.current = az;
-      const view = latest.current;
-      r.draw({ ...view, cam: { ...view.cam, az } }, true);
-      id = requestAnimationFrame(tick);
-    }
-    id = requestAnimationFrame(tick);
-    return () => {
-      stopped = true;
-      cancelAnimationFrame(id);
-    };
-  }, [spinning, seconds]);
-
+  const preview = usePreview({
+    gpu,
+    model,
+    busy,
+    fatal,
+    firstVisit,
+    seconds,
+    recording,
+    initial: () => ({ materials: [first(demo)], bg: demoBackground(demo) }),
+    onEdit(next) {
+      if (!file && model && model.tools.length > 1)
+        demoMaterials.current.set(model.tools[slot], next);
+      else if (!file) remember(`lastMaterial:${demo.id}`, JSON.stringify(next));
+    },
+    onResize(c) {
+      if (exportDialog.current?.open) updateExportSize(c);
+    },
+  });
+  const {
+    canvas,
+    spin,
+    liveAngle,
+    latest,
+    state,
+    set,
+    slot,
+    select,
+    wide,
+    notify,
+  } = preview;
+  const { cancelRender, render } = preview.frames;
+  const cam = state.cam;
   useEffect(() => {
     let disposed = false;
     let failed = false;
-    const resize = new ResizeObserver(() => {
-      // ResizeObserver runs before paint. Waiting another frame stretches the old image.
-      if (recording.current) return;
-      frames.resize();
-      const c = canvas.current;
-      if (exportDialog.current?.open && c && c.clientHeight)
-        updateExportSize(c);
-    });
-    resize.observe(canvas.current!);
     const cached =
       linkedDemo || sharedLaunch || saved("lastView") === "demo"
         ? null
@@ -718,25 +496,10 @@ function App() {
     return () => {
       disposed = true;
       recording.current?.abort();
-      resize.disconnect();
       worker.current?.terminate();
-      cancelRender();
       gpu.current?.destroy();
     };
   }, []);
-  const renderedModel = useRef<Model | undefined>(undefined);
-  useEffect(() => {
-    if (model && !spinning && !recording.current) {
-      render(renderedModel.current === model);
-      renderedModel.current = model;
-    }
-  }, [state, model, spinning]);
-  useEffect(() => {
-    if (message) {
-      const id = setTimeout(() => notify(""), 5000);
-      return () => clearTimeout(id);
-    }
-  }, [message]);
   const starting = busy && !fatal && !sliceFile && !model;
   useEffect(() => {
     if (starting) return;
@@ -930,7 +693,6 @@ function App() {
     }
     pending.current = undefined;
     if (source && m.sliceSettings) setOptions(m.sliceSettings);
-    select(0);
     setModel(m);
     setFile(source);
     if (!source) {
@@ -943,46 +705,30 @@ function App() {
       }
     }
     setPlate(path ?? "");
-    const cam = initialCamera(gpu.current?.fitZoom, m, canvas.current);
-    set((s) => ({
-      ...s,
-      cam,
-      bg: source ? s.bg : demoBackground(example),
-      hidden: 0,
-      banana: false,
-      layer: m.layers.length,
-      blend:
-        !!m.colorMix ||
-        (!source &&
-          m.tools.some(
-            (t) => demoMaterials.current.get(t)?.preset === colorMixPreset,
-          )),
-      materials: m.tools.map((t, i) => {
-        if (!source) {
-          if (m.tools.length === 1) return first(example);
-          const custom = demoMaterials.current.get(t);
-          if (custom) return custom;
-          if (example.id === "benchy-indx-8t") return benchyMaterials[t];
-        }
-        return importedMaterial(m, i);
-      }),
-    }));
-    expand(false);
+    preview.show(
+      m,
+      source
+        ? {}
+        : {
+            bg: demoBackground(example),
+            blend:
+              !!m.colorMix ||
+              m.tools.some(
+                (t) => demoMaterials.current.get(t)?.preset === colorMixPreset,
+              ),
+            materials: m.tools.map((t, i) => {
+              if (m.tools.length === 1) return first(example);
+              return (
+                demoMaterials.current.get(t) ??
+                (example.id === "benchy-indx-8t"
+                  ? benchyMaterials[t]
+                  : importedMaterial(m, i))
+              );
+            }),
+          },
+    );
   }
   const pending = useRef<File | undefined>(undefined);
-  function change(patch: Partial<View>) {
-    set((s) => ({ ...s, ...patch }));
-  }
-  function edit(patch: Partial<Material>) {
-    const next = { ...current, ...patch };
-    if (!file && model && model.tools.length > 1)
-      demoMaterials.current.set(model.tools[slot], next);
-    else if (!file) remember(`lastMaterial:${demo.id}`, JSON.stringify(next));
-    change({
-      ...(patch.preset === colorMixPreset && { blend: true }),
-      materials: state.materials.map((m, i) => (i === slot ? next : m)),
-    });
-  }
   const basename = file?.replace(/\.[^.]+$/, "") || demo.id;
   const buildLayers = timelapse && state.layer > 1;
   const canExport = png || turntable || buildLayers;
@@ -1115,7 +861,7 @@ function App() {
     if (recording.current) recording.current.abort();
     else exportDialog.current?.close();
   }
-  const background = backgrounds[state.bg];
+
   const videoButton = (
     <button
       className={wide ? undefined : "primary"}
@@ -1149,13 +895,109 @@ function App() {
         openFiles(e.dataTransfer.files);
       }}
     >
-      <header>
-        <img src="/icon.svg" alt="" />
-        <h1>3D Print Preview</h1>
-        <AppSettings
-          firstVisit={firstVisit}
+      <PreviewHeader
+        icon="/icon.svg"
+        name="3D Print Preview"
+        settingsContent={(close) => (
+          <>
+            {" "}
+            <InstallApp />
+            <button
+              type="button"
+              className="about-link"
+              aria-label={t("About")}
+              title={t("About")}
+              aria-haspopup="dialog"
+              onClick={() => {
+                close();
+                dialog.current!.showModal();
+              }}
+            >
+              <Info />
+              {t("About")}
+            </button>
+          </>
+        )}
+        save={{
+          title: t("Save watermarked PNG.") + " " + t(renderWarning),
+          "aria-description": t(renderWarning),
+          "aria-haspopup": "dialog",
+          disabled: !model || busy || !!fatal,
+          onClick: () => openExport("png"),
+        }}
+        afterSave={!wide && videoButton}
+      >
+        <dialog
+          ref={dialog}
+          className="about-dialog"
+          aria-labelledby="about-title"
+          onKeyDown={(e) => e.stopPropagation()}
           onClose={() => setFirstVisit(false)}
-        />
+        >
+          <form method="dialog">
+            <div className="row">
+              <img src="/icon.svg" alt="" />
+              <h2 id="about-title">3D Print Preview</h2>
+              <button aria-label={t("Close")}>
+                <X />
+              </button>
+            </div>
+            <p className="intro">{t("Preview layers, colors and finishes.")}</p>
+            <p>{t("Open STL, OBJ, STEP, 3MF, G-code or BGCode.")}</p>
+            <p>
+              {t(
+                "Turn on Color mixing under Filament to preview how alternating layers blend.",
+              )}
+            </p>
+            <div className="privacy">
+              <ShieldCheck />
+              {t("Files stay on your device.")}
+            </div>
+            <p>
+              {t(
+                "This browser keeps your last file preview. You can reopen or delete it from the demo screen.",
+              )}
+            </p>
+            <p className="render-note">{t(renderWarning)}</p>
+            <h3>{t("Limitations")}</h3>
+            <ul>
+              <li>
+                {t("Mixed colors are approximate and may vary with zoom.")}
+              </li>
+              <li>{t("No printability checks or G-code export.")}</li>
+              <li>
+                {t(
+                  "Requires WebGPU. G-code and BGCode up to 1 GiB, other files up to 200 MiB.",
+                )}
+              </li>
+            </ul>
+            <p>{t("Not affiliated with Prusa Research or Printables.")}</p>
+            <div className="row actions">
+              <div className="license-links">
+                <a
+                  href="https://2501.dev/"
+                  target="_blank"
+                  rel="author noopener"
+                >
+                  {t("Created by e0en")} · 2501.dev <ExternalLink />
+                </a>
+                <a
+                  href="https://github.com/e0en/3dpreview"
+                  target="_blank"
+                  rel="noopener"
+                >
+                  {t("Source code on GitHub")} <ExternalLink />
+                </a>
+                <a href="/licenses.txt" target="_blank" rel="noopener">
+                  {t("Third-party licenses")} <ExternalLink />
+                </a>
+              </div>
+              <button className="primary">
+                {firstVisit ? t("Get started") : t("Done")}
+              </button>
+            </div>
+          </form>
+        </dialog>
         <input
           ref={input}
           type="file"
@@ -1179,20 +1021,7 @@ function App() {
           <FolderOpen />
           <span>{t("Open file")}</span>
         </button>
-        <button
-          className="primary"
-          aria-label={t("Save PNG")}
-          title={`${t("Save watermarked PNG.")} ${t(renderWarning)}`}
-          aria-description={t(renderWarning)}
-          aria-haspopup="dialog"
-          disabled={!model || busy || !!fatal}
-          onClick={() => openExport("png")}
-        >
-          <Download />
-          <span>{t("Save PNG")}</span>
-        </button>
-        {!wide && videoButton}
-      </header>
+      </PreviewHeader>
       <dialog
         className="slice-dialog export-dialog"
         ref={exportDialog}
@@ -1431,103 +1260,67 @@ function App() {
           }}
         />
       )}
-      <section className="viewport">
-        <PreviewViewport
-          {...{
-            state,
-            change,
-            spin,
-            liveAngle,
-            canvas,
-            frames,
-            home,
-            wide,
-            focus,
-            spinning,
-            showHint,
-            videoButton,
-          }}
-          count={model?.layers.length ?? 1}
-          disabled={!model || busy || !!fatal}
-          escape={() => {
-            focus(false);
-            expand(false);
-            setPlates([]);
-          }}
-        >
-          <div
-            className={
-              isDark(background.color ?? state.customColor)
-                ? "caption on-dark"
-                : "caption"
-            }
-          >
-            <div>
-              <Box />
-              {file ? (
-                file
-              ) : (
-                <>
-                  <label className="demo-picker">
-                    {demo.name} <ChevronDown />
-                    <select
-                      aria-label={t("Demo model")}
-                      value={demo.id}
-                      disabled={busy}
-                      onChange={(e) => {
-                        const choice = demos.find(
-                          (d) => d.id === e.target.value,
+      <PreviewPanel
+        preview={preview}
+        banana
+        plate={plate}
+        videoButton={videoButton}
+        onEscape={() => setPlates([])}
+        demoMaterial={
+          !file && model ? demoDefault(demo.id, model.tools[slot]) : undefined
+        }
+        title={
+          <>
+            {" "}
+            {file ? (
+              file
+            ) : (
+              <>
+                <label className="demo-picker">
+                  {demo.name} <ChevronDown />
+                  <select
+                    aria-label={t("Demo model")}
+                    value={demo.id}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const choice = demos.find((d) => d.id === e.target.value);
+                      if (choice) load({ example: choice });
+                    }}
+                  >
+                    {demos.map((d) => (
+                      <option value={d.id} key={d.id}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <small>{t("DEMO")}</small>
+                {typeof navigator.clipboard?.writeText === "function" && (
+                  <button
+                    className="demo-link"
+                    title={t("Copy demo link")}
+                    aria-label={t("Copy demo link")}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(
+                          new URL("/?demo=" + demo.id, location.origin).href,
                         );
-                        if (choice) load({ example: choice });
-                      }}
-                    >
-                      {demos.map((d) => (
-                        <option value={d.id} key={d.id}>
-                          {d.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <small>{t("DEMO")}</small>
-                  {typeof navigator.clipboard?.writeText === "function" && (
-                    <button
-                      className="demo-link"
-                      title={t("Copy demo link")}
-                      aria-label={t("Copy demo link")}
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(
-                            new URL("/?demo=" + demo.id, location.origin).href,
-                          );
-                          notify("Demo link copied.");
-                        } catch {
-                          notify("Could not copy the link.");
-                        }
-                      }}
-                    >
-                      <Link2 />
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-            {model && (
-              <p>
-                {model.high
-                  .map((n, i) => (n - model.low[i]).toFixed(1))
-                  .join(" × ")}{" "}
-                mm {plate}
-                {model.sliceSettings && (
-                  <>
-                    <br />
-                    {model.sliceSettings.nozzle} {t("mm nozzle ·")}{" "}
-                    {model.sliceSettings.layerHeight.toFixed(2)}{" "}
-                    {t("mm layers")}
-                    {model.sliceSettings.spiralVase && t(" · Spiral vase")}
-                  </>
+                        notify("Demo link copied.");
+                      } catch {
+                        notify("Could not copy the link.");
+                      }
+                    }}
+                  >
+                    <Link2 />
+                  </button>
                 )}
-              </p>
+              </>
             )}
+          </>
+        }
+        details={
+          <>
+            {" "}
             {saving && saving === model && <p>{t("Saving preview…")}</p>}
             {!file && (
               <details className="credits" key={demo.id}>
@@ -1592,8 +1385,9 @@ function App() {
                 </>
               )
             )}
-          </div>
-        </PreviewViewport>{" "}
+          </>
+        }
+      >
         {fatal ? (
           <div className="status failure" role="alert">
             {fatal.length <= 300 ? (
@@ -1624,14 +1418,6 @@ function App() {
             </div>
           )
         )}
-        {message && (
-          <div role="status" className={busy ? "status notice" : "status"}>
-            {t(message)}
-            <button onClick={() => notify("")}>
-              <X />
-            </button>
-          </div>
-        )}
         {drag && (
           <div className="drop">
             {t("Drop STL, OBJ, STEP, 3MF, G-code or BGCode")}
@@ -1651,27 +1437,7 @@ function App() {
             <button onClick={() => setPlates([])}>{t("Cancel")}</button>
           </div>
         )}
-      </section>
-
-      <PreviewSettings
-        {...{
-          state,
-          change,
-          spin,
-          liveAngle,
-          model,
-          slot,
-          select,
-          open,
-          expand,
-          edit,
-          notify,
-          home,
-        }}
-        demoMaterial={
-          !file && model ? demoDefault(demo.id, model.tools[slot]) : undefined
-        }
-      />
+      </PreviewPanel>
     </main>
   );
 }

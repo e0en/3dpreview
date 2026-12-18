@@ -112,7 +112,12 @@ impl Session {
             .iter()
             .map(|&id| json!({"id":id,"color":colors.get(id as usize)}))
             .collect();
-        let info = json!({"layers":model.layers().len(),"tools":slots});
+        let [low, high] = model.bounds();
+        let [el, width, height] = model.rotation_bounds();
+        let info = json!({
+            "layers":model.layers().len(), "tools":slots,
+            "low":low, "high":high, "framing":{"el":el,"width":width,"height":height},
+        });
         self.still = None;
         self.source = Some(source);
         self.model = Some(model);

@@ -1,3 +1,4 @@
+import { type Bounds, type CameraCore, zoomFor } from "../../src/framing";
 import { backgrounds, presets, type View } from "../../src/material";
 import {
   livePixelBudget,
@@ -5,14 +6,24 @@ import {
   refinementDelay,
 } from "../../src/quality";
 
+declare const __CAMERA_WASM__: number[];
+const cameraModule = new WebAssembly.Module(new Uint8Array(__CAMERA_WASM__));
+const fitZoom = zoomFor(
+  new WebAssembly.Instance(cameraModule).exports as CameraCore,
+);
+
 const names = Object.entries(presets)
   .sort((a, b) => a[1].id - b[1].id)
   .map(([name]) => name);
 const colorBytes = (hex: string) =>
   [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 export const targetSamples = 64;
-export type Slice = { tools: number[]; colors: string[]; layers: number };
-type Reply = {
+export type Slice = Bounds & {
+  tools: number[];
+  colors: string[];
+  layers: number;
+};
+type Reply = Bounds & {
   error?: string;
   saved?: string;
   empty?: boolean;
@@ -58,6 +69,7 @@ export function nativePreview(
   load: (slice?: Slice) => void,
   progress: (samples: number) => void,
   notify: (message: string) => void,
+  transparent: () => boolean,
 ) {
   const socket = new WebSocket(document.body.dataset.endpoint!);
   socket.binaryType = "arraybuffer";
@@ -109,6 +121,9 @@ export function nativePreview(
         for (const { id, color } of reply.tools) if (color) colors[id] = color;
         loaded = true;
         load({
+          low: reply.low,
+          high: reply.high,
+          framing: reply.framing,
           colors,
           tools: reply.tools.map((t) => t.id),
           layers: reply.layers,
@@ -119,7 +134,7 @@ export function nativePreview(
   socket.onopen = sync;
   socket.onerror = () => notify("Renderer disconnected. Reopen 3DPreview.");
   const poll = window.setInterval(sync, 1500);
-  function draw(view: View, motion: boolean, transparent: boolean) {
+  function draw(view: View, motion: boolean) {
     stopRefinement();
     const id = revision;
     const w = canvas.clientWidth,
@@ -138,7 +153,7 @@ export function nativePreview(
     const width = Math.max(1, Math.round(w * ratio)),
       height = Math.max(1, Math.round(h * ratio));
     const options = {
-      ...nativeView(view, transparent),
+      ...nativeView(view, transparent()),
       width,
       height,
       moving: temporal,
@@ -184,6 +199,7 @@ export function nativePreview(
   }
   return {
     draw,
+    fitZoom,
     stopRefinement,
     get pending() {
       return pending;
