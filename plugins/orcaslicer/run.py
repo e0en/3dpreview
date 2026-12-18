@@ -7,22 +7,39 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from zipimport import zipimporter
 
 APP = "com.orcaslicer.OrcaSlicer"
 HERE = Path(__file__).resolve().parent
 PROFILE = Path.home() / ".var/app" / APP / "config/OrcaSlicer"
-BINARY = HERE.parent.parent / "native/target/release/fdm-orca"
+ROOT = HERE.parent.parent
+RELEASE = ROOT / "build/fdm-preview-linux-x86_64.pyz"
+BINARY = ROOT / "native/target/release/fdm-orca"
 PAGE = "FDM Preview"
 PACKAGE = "fdm-preview"
 MODULE = "orca_fdm_preview_plugin_any.py"
 STATE = ".install_state.json"
 
 
+def asset(name):
+    if isinstance(__loader__, zipimporter):
+        return __loader__.get_data(name)
+    if name == "presets.json":
+        return (ROOT / "src" / name).read_bytes()
+    return (HERE / name).read_bytes()
+
+
+def page_html():
+    return (
+        asset("preview.html")
+        .decode()
+        .replace("__PRESETS__", asset("presets.json").decode())
+    )
+
+
 def write_plugin(folder, *, endpoint=None, command=None):
-    html = (HERE / "preview.html").read_text()
-    presets = (HERE / "../../src/presets.json").read_text()
-    html = html.replace("__PRESETS__", presets)
-    code = (HERE / "page.py").read_text()
+    html = page_html()
+    code = asset("page.py").decode()
     code = code.replace('"__SESSION__"', repr(endpoint)).replace(
         '"__COMMAND__"', repr(command)
     )
@@ -31,7 +48,7 @@ def write_plugin(folder, *, endpoint=None, command=None):
     (folder / MODULE).write_text(code)
     state = {
         "enabled": True,
-        "installed_version": "0.2.0",
+        "installed_version": "0.3.0",
         "capabilities": [{PAGE: True}],
         "permissions": {"process": [repr(command)] if command else []},
     }

@@ -1,49 +1,82 @@
 """Install FDM Preview in the OrcaSlicer Flatpak profile, or remove it."""
 
 import argparse
+import mmap
 import os
+import platform
 import shutil
 import subprocess
+import sys
 import tempfile
+import webbrowser
 from pathlib import Path
+from zipimport import zipimporter
 
-from run import APP, BINARY, HERE, MODULE, PACKAGE, PROFILE, STATE, write_plugin
+from run import (
+    APP,
+    BINARY,
+    MODULE,
+    PACKAGE,
+    PROFILE,
+    RELEASE,
+    STATE,
+    asset,
+    page_html,
+    write_plugin,
+)
 
 MARKER = ".fdm-preview"
 FILES = {MARKER, MODULE, STATE, BINARY.name}
 
 
-def build():
-    runtime = subprocess.check_output(
-        ["flatpak", "info", "--show-runtime", APP], text=True
-    ).strip()
+def check_flatpak(binary):
+    # Check for the Python capability itself, without parsing Orca version strings.
     location = subprocess.check_output(
-        ["flatpak", "info", "--show-location", runtime], text=True
+        ["flatpak", "info", "--show-location", APP], text=True
     ).strip()
-    # Link against the runtime's symbol versions even on hosts with newer glibc.
-    (libm,) = (Path(location) / "files/lib").glob("*-linux-gnu/libm.so.6")
-    target = BINARY.parents[1]
-    target.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target) as link:
-        (Path(link) / "libm.so").symlink_to(libm)
-        subprocess.run(
-            [
-                "cargo",
-                "rustc",
-                "--locked",
-                "--release",
-                "--target-dir",
-                target,
-                "--bin",
-                BINARY.name,
-                "--",
-                "-L",
-                f"native={link}",
-            ],
-            cwd=HERE,
-            check=True,
-        )
-    return BINARY
+    executable = Path(location) / "files/bin/orca-slicer"
+    if executable.is_file():
+        with (
+            executable.open("rb") as f,
+            mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data,
+        ):
+            if data.find(b"PagesPluginCapabilityBase") < 0:
+                raise ValueError(
+                    "This OrcaSlicer build does not advertise Python Pages."
+                )
+    # This also catches missing shared libraries and inaccessible install paths.
+    result = subprocess.check_output(
+        ["flatpak", "run", f"--command={binary}", APP, "--check"], text=True, timeout=20
+    )
+    if "fdm-orca ready" not in result.splitlines():
+        raise ValueError("The renderer could not run inside this Flatpak.")
+
+
+def preview(binary, source, output):
+    if not source.is_file():
+        raise ValueError(f"Expected an exported G-code file: {source}")
+    with subprocess.Popen(
+        [binary, source, output, "--file"], stdout=subprocess.PIPE, text=True
+    ) as server:
+        try:
+            endpoint = server.stdout.readline().strip()
+            if not endpoint.startswith("ws://127.0.0.1:"):
+                raise ValueError("Renderer could not start.")
+            page = binary.with_name("preview.html")
+            html = page_html().replace("__ENDPOINT__", endpoint)
+            page.write_text(
+                html.replace(
+                    "Follows the latest slice in this session.",
+                    "Follows the selected export.",
+                ).replace("Latest slice", "Exported file")
+            )
+            if not webbrowser.open(page.as_uri()):
+                raise ValueError("Could not open the default browser.")
+            print("Preview running. Press Ctrl+C to stop.", flush=True)
+            server.wait()
+        finally:
+            if server.poll() is None:
+                server.terminate()
 
 
 def check_package(folder):
@@ -104,18 +137,47 @@ def main():
     parser.add_argument(
         "--output", type=Path, default=Path.home() / "Pictures/FDM Preview"
     )
-    parser.add_argument("--uninstall", action="store_true")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--uninstall", action="store_true")
+    action.add_argument(
+        "--preview",
+        type=Path,
+        metavar="FILE",
+        help="Preview an exported file in a browser without installing OrcaSlicer",
+    )
     args = parser.parse_args()
     profile = args.datadir.resolve()
     try:
         if args.uninstall:
             uninstall(profile)
             print(f"Removed FDM Preview from {profile}")
-        else:
-            install(profile, build(), args.output.resolve())
+            return
+        if not isinstance(__loader__, zipimporter):
+            if not RELEASE.is_file():
+                parser.error(f"Download {RELEASE.name} and run it with python3.")
+            os.execv(sys.executable, [sys.executable, str(RELEASE), *sys.argv[1:]])
+        if platform.system() != "Linux" or platform.machine() != "x86_64":
+            parser.error("This package requires Linux x86-64.")
+        output = args.output.resolve()
+        cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+        parent = cache if args.preview else profile
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent) as temp:
+            binary = Path(temp) / BINARY.name
+            binary.write_bytes(asset(BINARY.name))
+            binary.chmod(0o700)
+            if args.preview:
+                preview(binary, args.preview.resolve(), output)
+                return
+            check_flatpak(binary)
+            install(profile, binary, output)
             print(f"Installed FDM Preview in {profile}. Start OrcaSlicer normally.")
-    except (ValueError, OSError, subprocess.CalledProcessError) as error:
-        parser.error(str(error))
+    except KeyboardInterrupt:
+        return
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        if args.preview or args.uninstall:
+            parser.error(str(error))
+        parser.error(f"{error} To view an exported slice, use --preview FILE.")
 
 
 if __name__ == "__main__":

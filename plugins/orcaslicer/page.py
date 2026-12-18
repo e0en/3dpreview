@@ -4,7 +4,7 @@
 # name = "FDM Preview for OrcaSlicer"
 # description = "Render the latest sliced plate locally"
 # author = "FDM Preview"
-# version = "0.2.0"
+# version = "0.3.0"
 # ///
 import os
 import subprocess

@@ -1,9 +1,12 @@
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
+from build import pack
 from install import install, uninstall
 from run import BINARY, MODULE, PACKAGE, STATE, write_plugin
 
@@ -59,3 +62,42 @@ class Installation(unittest.TestCase):
         code = (self.root / MODULE).read_text()
         self.assertIn("COMMAND = None", code)
         self.assertIn("ws://127.0.0.1:1234/test", code)
+
+    def test_archive_requires_no_compiler_and_rejects_missing_pages_before_update(self):
+        binary = self.root / "fdm-orca"
+        binary.write_text("#!/bin/sh\necho 'fdm-orca ready'\n")
+        package = self.root / "installer.pyz"
+        pack(binary, package)
+        executable = self.root / "files/bin/orca-slicer"
+        executable.parent.mkdir(parents=True)
+        executable.write_bytes(b"PagesPluginCapabilityBase")
+        flatpak = self.root / "flatpak"
+        flatpak.write_text(
+            '#!/bin/sh\ncase "$1" in\n'
+            'info) echo "$PWD";;\n'
+            'run) exec "${2#--command=}" "$4";;\n'
+            "*) exit 2;;\nesac\n"
+        )
+        flatpak.chmod(0o700)
+        command = [sys.executable, "-I", package, "--datadir", self.profile]
+        env = {"PATH": str(self.root), "HOME": str(self.root)}
+        subprocess.run(command, cwd=self.root, env=env, capture_output=True, check=True)
+        installed = self.folder / BINARY.name
+        self.assertEqual(installed.read_bytes(), binary.read_bytes())
+        executable.write_bytes(b"old OrcaSlicer")
+        before = installed.stat().st_ino
+        failed = subprocess.run(
+            command, check=False, cwd=self.root, env=env, capture_output=True
+        )
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn(b"--preview FILE", failed.stderr)
+        self.assertEqual(installed.stat().st_ino, before)
+        flatpak.unlink()
+        subprocess.run(
+            [*command, "--uninstall"],
+            cwd=self.root,
+            env=env,
+            capture_output=True,
+            check=True,
+        )
+        self.assertFalse(self.folder.exists())
