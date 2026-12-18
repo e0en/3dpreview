@@ -14,7 +14,11 @@ impl Model {
             "step" | "stp" => Self::slice_mesh(&step(bytes)?, settings),
             #[cfg(not(feature = "step"))]
             "step" | "stp" => bail!("Rebuild with --features step to import STEP files."),
-            "stl" => Self::slice_mesh(&stl(bytes)?, settings),
+            "stl" => {
+                let mut faces = stl(bytes)?;
+                strip_collapsed_base(&mut faces);
+                Self::slice_mesh(&faces, settings)
+            }
             "obj" => Self::slice_mesh(&obj(std::str::from_utf8(bytes)?)?, settings),
             "3mf" => super::project::slice(bytes, settings),
             _ => bail!("Expected STL, OBJ, STEP or 3MF mesh."),
@@ -176,4 +180,36 @@ fn step_units() -> Result<()> {
     }
     assert!(Model::slice_file(b"invalid", "bad.step", Default::default()).is_err());
     Ok(())
+}
+
+// A flat open rim already slices as a cap. Discard a damaged bottom only
+// when the collapsed facets belong to a downward-facing base.
+fn strip_collapsed_base(faces: &mut Vec<Triangle>) {
+    let limit = faces
+        .iter()
+        .flatten()
+        .map(|p| p[2])
+        .fold(f64::INFINITY, f64::min)
+        + 0.05;
+    let base = |t: &Triangle| t.iter().all(|p| p[2] <= limit);
+    let mut collapsed = false;
+    let mut area = 0.;
+    for t in faces.iter().filter(|t| base(t)) {
+        let [a, b, c] = t.map(DVec3::from_array);
+        collapsed |= a == b || b == c || c == a;
+        area += (c - a).cross(b - a).z;
+    }
+    if collapsed && area > 0. && faces.iter().any(|t| !base(t)) {
+        faces.retain(|t| !base(t));
+    }
+}
+
+#[test]
+fn collapsed_base_preserves_side_faces() {
+    let a = [0.; 3];
+    let b = [0., 1., 0.];
+    let side = [a, b, [0., 0., 1.]];
+    let mut faces = vec![[a, b, [1., 0., 0.]], [a, a, b], side];
+    strip_collapsed_base(&mut faces);
+    assert_eq!(faces, [side]);
 }

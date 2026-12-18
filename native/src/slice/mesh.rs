@@ -15,9 +15,36 @@ fn max_z(t: &Triangle) -> f64 {
     t[0][2].max(t[1][2]).max(t[2][2])
 }
 
+// Retry only failed contours. A single missing triangle must account for
+// the entire boundary, and all three edges must fit within 0.2 mm.
+fn sliver(mesh: &[Triangle]) -> Option<Triangle> {
+    use std::collections::HashSet;
+    let mut boundary = HashSet::new();
+    for triangle in mesh {
+        let key = triangle.map(|v| v.map(|x| if x == 0. { 0 } else { x.to_bits() }));
+        for i in 0..3 {
+            let mut edge = [key[i], key[(i + 1) % 3]];
+            edge.sort_unstable();
+            if edge[0] != edge[1] && !boundary.remove(&edge) {
+                boundary.insert(edge);
+            }
+        }
+    }
+    if boundary.len() != 3 {
+        return None;
+    }
+    let vertices: std::collections::BTreeSet<_> = boundary.into_iter().flatten().collect();
+    let points: [_; 3] = vertices.into_iter().collect::<Vec<_>>().try_into().ok()?;
+    let tri = points.map(|v| v.map(f64::from_bits));
+    let [a, b, c] = tri.map(DVec3::from_array);
+    (a.distance(b).max(b.distance(c)).max(c.distance(a)) <= 0.2).then_some(tri)
+}
+
 // Sweep the slicing plane upwards. Only triangles straddling the current
 // plane participate, even when several thousand layers are requested.
 struct Planes<'a> {
+    mesh: &'a [Triangle],
+    patch: Option<Triangle>,
     pending: Vec<&'a Triangle>,
     active: Vec<&'a Triangle>,
 }
@@ -26,6 +53,8 @@ impl<'a> Planes<'a> {
         let mut pending: Vec<_> = mesh.iter().filter(|t| min_z(t) < max_z(t)).collect();
         pending.sort_unstable_by(|a, b| min_z(b).total_cmp(&min_z(a)));
         Self {
+            mesh,
+            patch: None,
             pending,
             active: vec![],
         }
@@ -39,7 +68,12 @@ impl<'a> Planes<'a> {
         // without relying on STL facet winding or the input triangle order.
         type Key = [i64; 2];
         let mut links = BTreeMap::<Key, Vec<Key>>::new();
-        for tri in &self.active {
+        for tri in self
+            .active
+            .iter()
+            .copied()
+            .chain(self.patch.iter().filter(|t| min_z(t) <= z && max_z(t) > z))
+        {
             let mut hits = [[0; 2]; 2];
             let mut count = 0;
             for i in 0..3 {
@@ -61,10 +95,16 @@ impl<'a> Planes<'a> {
                 links.entry(b).or_default().push(a);
             }
         }
-        ensure!(
-            links.values().all(|v| v.len() % 2 == 0),
-            "Open mesh contour at Z={z:.5} mm."
-        );
+        if links.values().any(|v| v.len() % 2 != 0) {
+            if self.patch.is_none()
+                && let Some(t) = sliver(self.mesh)
+            {
+                self.patch = Some(t);
+                drop(links);
+                return self.at(z);
+            }
+            anyhow::bail!("Open mesh contour at Z={z:.5} mm.");
+        }
         let mut rings = vec![];
         while let Some((&first, _)) = links.first_key_value() {
             let mut current = first;
@@ -249,4 +289,18 @@ impl Model {
         model.high = max.truncate().extend(extent.z);
         Ok(model)
     }
+}
+
+#[test]
+fn repairs_only_a_single_small_triangular_gap() {
+    let a = [0., 0., 0.];
+    let b = [0.1, 0., 0.];
+    let c = [0., 0., 0.1];
+    let d = [0., 1., 0.];
+    let mut faces = [[a, b, d], [d, b, c], [a, c, d]];
+    assert_eq!(Planes::new(&faces).at(0.05).unwrap().len(), 1);
+    assert!(Planes::new(&faces[..2]).at(0.05).is_err());
+    faces[1][2][2] = 0.5;
+    faces[2][1][2] = 0.5;
+    assert!(Planes::new(&faces).at(0.05).is_err());
 }

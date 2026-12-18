@@ -46,7 +46,7 @@ Check that the image shows the exposed gyroid and two walls at layer 61. The 20 
 | spiralVase | false | One continuous loop above three solid base layers |
 | fuzzy | omitted | Object with spacing and thickness in mm, and optional all flag for inner walls |
 
-The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. Mesh repair, OBJ material libraries, painted faces and virtual material assignments remain in the browser. For these features in a native host, submit prepared triangles or the host's finished extrusion paths.
+The slicer creates preview paths only. It does not generate printer G-code or supports. Use meshes with closed cross sections. The native importer reads ASCII and binary STL, OBJ geometry and 3MF instances with transforms and object or part extruder assignments. It slices instances separately. Contour tracing tolerates reversed winding and flat open rims. It can close one missing triangle with edges up to 0.2 mm and discard collapsed STL bases within 0.05 mm of the bottom. OBJ material libraries, painted faces and virtual material assignments remain in the browser. For these features in a native host, submit prepared triangles or the host's finished extrusion paths.
 
 ## Rust integration
 
