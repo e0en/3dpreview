@@ -8,12 +8,24 @@ use std::{
     io::{Cursor, Read},
 };
 
+use super::{
+    mesh::Volume,
+    paint::{self, Encoding, Face, Paint},
+};
+enum Color {
+    Code(String),
+    Tool(u8),
+}
+type Materials = HashMap<(u32, u32), u8>;
 type Key = (String, u32);
 struct Instance {
     key: Key,
     transform: DAffine3,
 }
 struct Object {
+    paint: HashMap<usize, Color>,
+    tool: Option<u8>,
+    prusa2: bool,
     faces: Vec<Triangle>,
     children: Vec<Instance>,
 }
@@ -45,7 +57,19 @@ fn instance(node: Node, file: &str) -> Result<Instance> {
     })
 }
 
-fn object(node: Node, file: &str) -> Result<Object> {
+fn object(node: Node, file: &str, materials: &Materials, prusa2: bool) -> Result<Object> {
+    let material = |n: Node, key: &str| -> Option<u8> {
+        let group = n
+            .attribute("pid")
+            .or_else(|| node.attribute("pid"))?
+            .parse()
+            .ok()?;
+        materials
+            .get(&(group, n.attribute(key)?.parse().ok()?))
+            .copied()
+    };
+    let tool = material(node, "pindex");
+    let mut paint = HashMap::new();
     let mut faces = vec![];
     let mut children = vec![];
     let mut vertices = Vec::<DVec3>::new();
@@ -69,12 +93,26 @@ fn object(node: Node, file: &str) -> Result<Object> {
                         .context("Invalid 3MF index.")?
                         .to_array())
                 };
+                if let Some(attr) = n
+                    .attributes()
+                    .find(|a| matches!(a.name(), "mmu_segmentation" | "paint_color"))
+                {
+                    paint.insert(faces.len(), Color::Code(attr.value().to_owned()));
+                } else if let Some(id) = material(n, "p1") {
+                    paint.insert(faces.len(), Color::Tool(id));
+                }
                 faces.push([point("v1")?, point("v2")?, point("v3")?]);
             }
             _ => {}
         }
     }
-    Ok(Object { faces, children })
+    Ok(Object {
+        faces,
+        children,
+        paint,
+        tool,
+        prusa2,
+    })
 }
 
 pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
@@ -84,6 +122,8 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
     let mut build = vec![];
 
     let mut palette = Palette::default();
+    let mut colors = vec![];
+    let mut bambu = false;
     let mut tools = HashMap::<(Option<u32>, u32), u8>::new();
     let mut faces = 0;
     for i in 0..zip.len() {
@@ -120,6 +160,7 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                 }
             }
             "metadata/project_settings.config" => {
+                bambu = true;
                 let json: serde_json::Value = serde_json::from_str(&text)?;
                 if let Some(colors) = json["filament_colour"].as_array() {
                     for (i, c) in colors.iter().take(255).enumerate() {
@@ -155,12 +196,42 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
             _ => {
                 let doc = Document::parse(&text)?;
                 let root = doc.root_element();
+                let prusa2 = root.descendants().any(|n| {
+                    n.attribute("name") == Some("slic3rpe:MmPaintingVersion")
+                        && n.text()
+                            .and_then(|v| v.trim().parse::<u32>().ok())
+                            .is_some_and(|v| v >= 2)
+                });
+                let mut materials = Materials::new();
+                for group in root
+                    .descendants()
+                    .filter(|n| matches!(n.tag_name().name(), "basematerials" | "colorgroup"))
+                {
+                    let id = group
+                        .attribute("id")
+                        .context("Missing material group id.")?
+                        .parse()?;
+                    for (i, n) in group
+                        .children()
+                        .filter(|n| matches!(n.tag_name().name(), "base" | "color"))
+                        .enumerate()
+                    {
+                        ensure!(colors.len() < 255, "Too many 3MF materials.");
+                        materials.insert((id, i as u32), colors.len() as u8);
+                        colors.push(
+                            n.attribute("displaycolor")
+                                .or_else(|| n.attribute("color"))
+                                .unwrap_or("")
+                                .to_owned(),
+                        );
+                    }
+                }
                 for node in root.descendants().filter(|n| n.has_tag_name("object")) {
                     let id = node
                         .attribute("id")
                         .context("Missing 3MF object id.")?
                         .parse()?;
-                    let part = object(node, &file)?;
+                    let part = object(node, &file, &materials, prusa2)?;
                     faces += part.faces.len();
                     ensure!(
                         faces <= MAX_FACES && objects.insert((file.clone(), id), part).is_none(),
@@ -197,7 +268,14 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
         .rev()
         .map(|(item, root)| (item, *root, None, 0u8, 0))
         .collect();
+    let extended = bambu && palette.filament.len() >= 18;
+    for (i, c) in colors.iter().enumerate() {
+        if palette.filament.get(i).is_none_or(Option::is_none) {
+            Palette::set(&mut palette.filament, i, c);
+        }
+    }
     let mut volumes = vec![];
+    let mut painted = 0;
     let mut total = 0;
     let mut visits = 0;
     while let Some((item, parent, parent_id, inherited, depth)) = pending.pop() {
@@ -211,6 +289,7 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
         let tool = tools
             .get(&(parent_id, item.key.1))
             .copied()
+            .or(part.tool)
             .unwrap_or(inherited);
         ensure!(
             visits + pending.len() + part.children.len() <= 10_000,
@@ -227,12 +306,43 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                 .iter()
                 .map(|t| t.map(|p| matrix.transform_point3(DVec3::from_array(p)).to_array()))
                 .collect();
-            volumes.push((triangles, tool));
+            let paint = if part.paint.is_empty() {
+                None
+            } else {
+                let encoding = if part.prusa2 {
+                    Encoding::Prusa2
+                } else if extended {
+                    Encoding::Bambu
+                } else {
+                    Encoding::Standard
+                };
+                let mut faces = vec![];
+                for (i, &t) in triangles.iter().enumerate() {
+                    match part.paint.get(&i) {
+                        Some(Color::Code(code)) => {
+                            paint::decode(code, t, encoding, tool, &mut faces)?
+                        }
+                        Some(Color::Tool(id)) => faces.push(Face::new(t, *id)),
+                        None => faces.push(Face::new(t, tool)),
+                    }
+                    ensure!(
+                        painted + faces.len() <= MAX_FACES,
+                        "Too many painted faces."
+                    );
+                }
+                painted += faces.len();
+                Some(Paint::new(faces))
+            };
+            volumes.push((triangles, tool, paint));
         }
     }
     let refs: Vec<_> = volumes
-        .iter()
-        .map(|(mesh, tool)| (mesh.as_slice(), *tool))
+        .iter_mut()
+        .map(|(mesh, tool, paint)| Volume {
+            mesh,
+            tool: *tool,
+            paint: paint.take(),
+        })
         .collect();
     let mut model = Model::slice_volumes(&refs, settings)?;
     model.palette = palette;

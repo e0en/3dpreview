@@ -161,20 +161,29 @@ fn reserve(points: &mut Vec<DVec2>, width: f64) {
     }
 }
 
+pub(super) struct Volume<'a> {
+    pub mesh: &'a [Triangle],
+    pub tool: u8,
+    pub paint: Option<super::paint::Paint>,
+}
 impl Model {
     /// Slice a solid triangle soup in mm. XY is preserved and the lowest
     /// point becomes Z=0. Returns preview geometry, never printer commands.
     pub fn slice_mesh(mesh: &[Triangle], settings: SliceSettings) -> Result<Self> {
-        Self::slice_volumes(&[(mesh, 0)], settings)
+        Self::slice_volumes(
+            &[Volume {
+                mesh,
+                tool: 0,
+                paint: None,
+            }],
+            settings,
+        )
     }
-    pub(super) fn slice_volumes(
-        volumes: &[(&[Triangle], u8)],
-        settings: SliceSettings,
-    ) -> Result<Self> {
-        let total: usize = volumes.iter().map(|v| v.0.len()).sum();
+    pub(super) fn slice_volumes(volumes: &[Volume<'_>], settings: SliceSettings) -> Result<Self> {
+        let total: usize = volumes.iter().map(|v| v.mesh.len()).sum();
         ensure!(
-            !settings.spiral_vase || volumes.len() == 1,
-            "Spiral vase requires a single solid."
+            !settings.spiral_vase || (volumes.len() == 1 && volumes[0].paint.is_none()),
+            "Spiral vase requires a single unpainted solid."
         );
         ensure!(
             (1..=MAX_FACES).contains(&total),
@@ -182,7 +191,7 @@ impl Model {
         );
         let mut min = DVec3::splat(f64::INFINITY);
         let mut max = -min;
-        for &xyz in volumes.iter().flat_map(|v| v.0).flatten() {
+        for &xyz in volumes.iter().flat_map(|v| v.mesh).flatten() {
             let p = DVec3::from_array(xyz);
             ensure!(
                 p.is_finite() && p.abs().max_element() <= 1e7,
@@ -199,7 +208,7 @@ impl Model {
         let count = settings.layer_count(extent.z)?;
         let mut stacks: Vec<_> = volumes
             .iter()
-            .map(|&(mesh, tool)| (Planes::new(mesh), Window::default(), tool))
+            .map(|v| (Planes::new(v.mesh), Window::default(), v.tool, &v.paint))
             .collect();
         let mut model = Self::default();
         let mut previous = vec![];
@@ -207,7 +216,7 @@ impl Model {
         let mut seed = 1;
         for i in 0..count {
             let mut first = true;
-            for (planes, window, tool) in &mut stacks {
+            for (planes, window, tool, paint) in &mut stacks {
                 let layer = window.layer(settings, i, extent.z, |j| {
                     let lower = j as f64 * settings.layer_height;
                     let upper = extent.z.min((j + 1) as f64 * settings.layer_height);
@@ -218,11 +227,8 @@ impl Model {
                     let mut points = road.points;
                     let wall = matches!(road.role, Role::Outer | Role::Inner);
                     let closed = wall || road.role == Role::Ring;
-                    let width = if road.role == Role::Top {
-                        layer.skin_width
-                    } else {
-                        layer.width
-                    };
+                    let dense = matches!(road.role, Role::Dense | Role::Top);
+                    let width = if dense { layer.skin_width } else { layer.width };
                     let station = |p: DVec2, z| Station {
                         p: p.extend(z),
                         h: layer.height,
@@ -276,8 +282,17 @@ impl Model {
                         Feature::Other
                     };
                     let span: Vec<_> = points.into_iter().map(|p| station(p, layer.z)).collect();
-                    model.append(&span, *tool, feature, Some(first))?;
-                    first = false;
+                    if let Some(paint) = paint
+                        && (wall || dense)
+                    {
+                        for (id, run) in paint.runs(&span, *tool, min.z, closed) {
+                            model.append(&run, id, feature, Some(first))?;
+                            first = false;
+                        }
+                    } else {
+                        model.append(&span, *tool, feature, Some(first))?;
+                        first = false;
+                    }
                 }
             }
         }

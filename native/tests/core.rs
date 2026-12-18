@@ -358,8 +358,7 @@ fn obj_and_ascii_stl_handle_the_same_square() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn slice_3mf_transformed_instances_with_tool_assignments() -> Result<()> {
+fn project(paint: &str, extra: &[(&str, &str)]) -> Result<Model> {
     use std::io::{Cursor, Write};
     let mut vertices = String::new();
     let mut triangles = String::new();
@@ -368,10 +367,11 @@ fn slice_3mf_transformed_instances_with_tool_assignments() -> Result<()> {
             vertices.push_str(&format!(r#"<vertex x="{x}" y="{y}" z="{z}"/>"#));
         }
         triangles.push_str(&format!(
-            r#"<triangle v1="{}" v2="{}" v3="{}"/>"#,
+            r#"<triangle v1="{}" v2="{}" v3="{}" {}/>"#,
             3 * i,
             3 * i + 1,
-            3 * i + 2
+            3 * i + 2,
+            if i < 2 { paint } else { "" }
         ));
     }
     let model = format!(
@@ -395,7 +395,34 @@ fn slice_3mf_transformed_instances_with_tool_assignments() -> Result<()> {
         zip.start_file(name, zip::write::SimpleFileOptions::default())?;
         zip.write_all(data.as_bytes())?;
     }
-    let model = Model::from_bytes(&zip.finish()?.into_inner(), None)?;
+    for &(name, data) in extra {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())?;
+        zip.write_all(data.as_bytes())?;
+    }
+    Model::from_bytes(&zip.finish()?.into_inner(), None)
+}
+
+#[test]
+fn painted_instances_keep_their_base_tools() -> Result<()> {
+    let model = project(r#"paint_color="8""#, &[])?;
+    assert_eq!(model.layers().len(), 10);
+    assert_eq!(model.tools().len(), 3);
+    let slot = model.tools().iter().position(|&id| id == 1).unwrap();
+    let painted: Vec<_> = model
+        .segments()
+        .iter()
+        .filter(|s| s[8] as usize % 32 == slot)
+        .collect();
+    assert!(painted.iter().all(|s| s[1] < -3.));
+    assert!(painted.iter().any(|s| s[0] < 6.));
+    assert!(painted.iter().any(|s| s[0] > 14.));
+    assert!(project(r#"paint_color="1""#, &[]).is_err());
+    Ok(())
+}
+
+#[test]
+fn slice_3mf_transformed_instances_with_tool_assignments() -> Result<()> {
+    let model = project("", &[])?;
     assert_eq!(model.layers().len(), 10);
     assert_eq!(model.tools(), [0, 3]);
     assert_eq!(model.colors()[3].as_deref(), Some("#CC2233"));

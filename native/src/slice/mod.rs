@@ -8,6 +8,8 @@ pub use mesh::Triangle;
 #[cfg(not(target_arch = "wasm32"))]
 mod import;
 #[cfg(not(target_arch = "wasm32"))]
+mod paint;
+#[cfg(not(target_arch = "wasm32"))]
 mod project;
 use anyhow::{Result, ensure};
 use clipper2_rust::{
