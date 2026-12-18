@@ -14,11 +14,16 @@ export function wallPrepassHeight(
 
 // Don't treat initial upload, shader compilation or an isolated stall as sustained load.
 export class MotionQuality {
-  private level = 0;
+  private level: number;
   private late = 0;
   private slow = 0;
   private fast = 0;
   private last = -Infinity;
+
+  constructor(startLight = false) {
+    this.level = startLight ? 2 : 0;
+  }
+
   sample(start: number, duration: number) {
     if (start - this.last > 350) {
       this.late = this.slow = this.fast = 0;
