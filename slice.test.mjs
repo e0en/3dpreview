@@ -1,3 +1,4 @@
+import { demos } from "./src/demo.ts";
 import { checkpoints } from "./src/convergence.ts";
 import { previewFrames } from "./src/previewFrames.ts";
 import {
@@ -838,7 +839,7 @@ test(
         await page.getByText("Starting WebGPU…").waitFor();
       },
     );
-    await t.test("gallery links open the selected demo offline", async () => {
+    await t.test("demo links open the selected model offline", async () => {
       const page = await browser.newPage({
         viewport: { width: 375, height: 812 },
       });
@@ -849,21 +850,9 @@ test(
         await navigator.serviceWorker.ready;
       });
       await page.context().setOffline(true);
-      await page.goto(new URL("/about/", base).href);
-      await page.getByRole("link", { name: "Gallery", exact: true }).click();
-      await page.evaluate(() =>
-        Promise.all(Array.from(document.images, (img) => img.decode())),
-      );
-      const links = await page
-        .locator(".grid a")
-        .evaluateAll((nodes) => nodes.map((a) => a.href));
-      assert.equal(links.length, 4);
-      for (const link of links) {
-        await page.goto(link);
-        assert.equal(
-          await page.getByLabel("Demo model").inputValue(),
-          new URL(link).searchParams.get("demo"),
-        );
+      for (const { id } of demos) {
+        await page.goto(base + "?demo=" + id);
+        assert.equal(await page.getByLabel("Demo model").inputValue(), id);
         assert.equal(await page.locator(".about-dialog[open]").count(), 0);
       }
       await page.goto(base + "?demo=multicolor&extra=private");
@@ -908,6 +897,11 @@ test(
           0,
         );
         const dialog = intro.getByRole("dialog", { name: "3D Print Preview" });
+        const extraLinks = dialog.locator(
+          'a[href="/gallery/"], a[href="/about/"]',
+        );
+        await dialog.waitFor();
+        assert.equal(await extraLinks.count(), 0);
         await dialog.getByRole("button", { name: "Get started" }).click();
         await intro.evaluate(async () => {
           await navigator.serviceWorker.ready;
@@ -925,6 +919,7 @@ test(
         assert.equal(await dialog.isVisible(), false);
         await about.click();
         await dialog.getByText("Limitations").waitFor();
+        assert.equal(await extraLinks.count(), 0);
         await dialog
           .getByRole("listitem")
           .filter({ hasText: "Mixed colors" })
@@ -1053,6 +1048,12 @@ test(
         await click("앱 정보");
         await page.getByText("제한 사항").waitFor();
         await page.getByText(/필라멘트 탭에서 색상 혼합/).waitFor();
+        assert.equal(
+          await page
+            .getByRole("link", { name: /렌더링 갤러리|사용 방법/ })
+            .count(),
+          0,
+        );
         await page.close();
       },
     );
@@ -2623,20 +2624,23 @@ G1 X30 E1`),
   );
 });
 
+test("the build and offline cache omit the retired pages", () => {
+  const files = readdirSync("dist");
+  assert.ok(!files.includes("gallery") && !files.includes("about"));
+  for (const file of ["dist/index.html", "dist/sw.js"])
+    assert.doesNotMatch(readFileSync(file, "utf8"), /\/(gallery|about)\//);
+});
+
 test("social cards are present before the viewer loads", () => {
-  for (const path of ["", "gallery/", "about/"]) {
-    const html = readFileSync("dist/" + path + "index.html", "utf8");
-    assert.match(html, /property="og:title"/);
-    assert.match(html, /property="og:description"/);
-    assert.ok(
-      html.includes('content="https://3dpreview.2501.dev/' + path + '"'),
-    );
-    assert.match(
-      html,
-      /property="og:image"\s+content="https:\/\/3dpreview\.2501\.dev\/share.jpg"/,
-    );
-    assert.match(html, /name="twitter:card" content="summary_large_image"/);
-  }
+  const html = readFileSync("dist/index.html", "utf8");
+  assert.match(html, /property="og:title"/);
+  assert.match(html, /property="og:description"/);
+  assert.ok(html.includes('content="https://3dpreview.2501.dev/"'));
+  assert.match(
+    html,
+    /property="og:image"\s+content="https:\/\/3dpreview\.2501\.dev\/share.jpg"/,
+  );
+  assert.match(html, /name="twitter:card" content="summary_large_image"/);
   assert.ok(statSync("dist/share.jpg").size > 0);
 });
 

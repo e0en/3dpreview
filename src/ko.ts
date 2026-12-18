@@ -1,6 +1,4 @@
 const labels: Record<string, string> = {
-  "Render gallery": "렌더링 갤러리",
-  "How it works": "사용 방법",
   "Demo link copied.": "예제 링크를 복사했습니다.",
   "Could not copy the link.": "링크를 복사하지 못했습니다.",
   "Copy demo link": "예제 링크 복사",
