@@ -4,7 +4,7 @@ import { stride, type Model, type ReportMemory } from "./path.ts";
 import { restorePaint, type PaintData, type Paint } from "./paint.ts";
 import { Palette, type Spectrum } from "./palette.ts";
 import { solid, type Volume } from "./solid.ts";
-import type { SliceSettings } from "./sliceSettings.ts";
+import { skinLayers as skins, type SliceSettings } from "./sliceSettings.ts";
 import { begin, finish } from "./batch.ts";
 import { loadSlicer } from "./core.ts";
 
@@ -12,7 +12,6 @@ const paints: Paint[] = [];
 const core = await loadSlicer((volume, x, y, z, depth) =>
   paints[volume]!(x, y, z, depth),
 );
-const skins = 3;
 type Stack = Omit<Volume, "body"> & {
   section: (layer: number) => SimplePolygon[];
 };

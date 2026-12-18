@@ -332,9 +332,9 @@ export function korean(text: string) {
   const layer = text.match(/^Slicing layer (\d+) of (\d+)…$/);
   if (layer) return `슬라이싱 중… ${layer[1]} / ${layer[2]}`;
   const height = text.match(
-    /^Enter a layer height from 0.05 to ([\d.]+) mm in 0.01 mm steps\.$/,
+    /^Enter a layer height from ([\d.]+) to ([\d.]+) mm in ([\d.]+) mm steps\.$/,
   );
   if (height)
-    return `레이어 높이는 0.05~${height[1]} mm 범위에서 0.01 mm 단위로 입력하세요.`;
+    return `레이어 높이는 ${height[1]}~${height[2]} mm 범위에서 ${height[3]} mm 단위로 입력하세요.`;
   return text;
 }

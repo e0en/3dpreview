@@ -4,6 +4,16 @@ import test from "node:test";
 import { openBgcode } from "@chestnutlabs/gcode-bgcode";
 import { binary, parse } from "./bridge.mjs";
 import { instantiate } from "../../src/bridge.ts";
+import {
+  defaults,
+  infillPatterns,
+  layerStep,
+  maxLayerHeight,
+  minLayerHeight,
+  nozzles,
+  settingsError,
+  skinLayers,
+} from "../../src/sliceSettings.ts";
 import { createHash } from "node:crypto";
 import {
   colorMix,
@@ -155,6 +165,52 @@ function slice({ op, ...data }) {
   assert.ok(!result.error, result.error);
   return result;
 }
+
+test("partial Rust settings produce the same interior roads as web defaults", () => {
+  const square = [
+    [0, 0],
+    [20, 0],
+    [20, 20],
+    [0, 20],
+  ];
+  const layer = (settings) =>
+    slice({
+      op: "Layer",
+      volume: 0,
+      start: true,
+      index: skinLayers,
+      height: 20,
+      settings,
+      sections: Array(2 * skinLayers + 1).fill([square]),
+    });
+  assert.equal(settingsError(defaults), undefined);
+  const expected = layer(defaults);
+  assert.ok(expected.roads.some((r) => r.role === "Infill"));
+  assert.deepEqual(layer({}), expected);
+  for (const infillPattern of infillPatterns) {
+    assert.deepEqual(
+      layer({ infillPattern }),
+      layer({ ...defaults, infillPattern }),
+    );
+  }
+  for (const nozzle of nozzles) {
+    const max = maxLayerHeight(nozzle);
+    for (const layerHeight of [minLayerHeight, max]) {
+      const settings = { ...defaults, nozzle, layerHeight };
+      assert.equal(settingsError(settings), undefined);
+      assert.equal(layer(settings).width, nozzle * 1.125);
+    }
+    for (const layerHeight of [
+      minLayerHeight - layerStep,
+      max + layerStep,
+      minLayerHeight + layerStep / 2,
+    ]) {
+      const settings = { ...defaults, nozzle, layerHeight };
+      assert.ok(settingsError(settings));
+      assert.throws(() => layer(settings), /Invalid layer height/);
+    }
+  }
+});
 
 test("WASM preserves exact vase endpoints across JSON turns", () => {
   const square = [

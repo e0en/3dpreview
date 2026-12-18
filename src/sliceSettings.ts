@@ -1,3 +1,5 @@
+import config from "./slicing.json" with { type: "json" };
+
 export const infillPatterns = [
   "Rectilinear",
   "Grid",
@@ -15,17 +17,20 @@ export type SliceSettings = {
   infillPattern: (typeof infillPatterns)[number];
   infillDensity: number;
 };
-export const nozzles = [0.25, 0.4, 0.6, 0.8];
+export const { nozzles, minLayerHeight, skinLayers } = config;
+const steps = config.heightStepsPerMm;
+export const layerStep = 1 / steps;
+const pattern = infillPatterns.find(
+  (name) => name === config.defaults.infillPattern,
+);
+if (!pattern) throw Error("Invalid default infill pattern.");
 export const defaults: SliceSettings = {
-  nozzle: 0.4,
-  spiralVase: false,
-  layerHeight: 0.2,
-  infillPattern: "Cubic",
-  infillDensity: 15,
+  ...config.defaults,
+  infillPattern: pattern,
 };
 
 export function maxLayerHeight(nozzle: number) {
-  return Math.floor(nozzle * 75) / 100;
+  return Math.floor(nozzle * (config.maxLayerHeightRatio * steps)) / steps;
 }
 
 export function settingsError({
@@ -38,11 +43,11 @@ export function settingsError({
   if (!nozzles.includes(nozzle)) return "Invalid nozzle diameter.";
   const max = maxLayerHeight(nozzle);
   if (
-    layerHeight < 0.05 ||
+    layerHeight < minLayerHeight ||
     layerHeight > max ||
-    Math.round(layerHeight * 100) / 100 !== layerHeight
+    Math.round(layerHeight * steps) / steps !== layerHeight
   )
-    return `Enter a layer height from 0.05 to ${max.toFixed(2)} mm in 0.01 mm steps.`;
+    return `Enter a layer height from ${minLayerHeight} to ${max.toFixed(2)} mm in ${layerStep} mm steps.`;
   if (typeof spiralVase !== "boolean") return "Invalid spiral vase setting.";
   if (!infillPatterns.includes(infillPattern)) return "Invalid infill pattern.";
   if (

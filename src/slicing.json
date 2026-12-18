@@ -1,0 +1,14 @@
+{
+  "defaults": {
+    "nozzle": 0.4,
+    "spiralVase": false,
+    "layerHeight": 0.2,
+    "infillPattern": "Cubic",
+    "infillDensity": 15
+  },
+  "nozzles": [0.25, 0.4, 0.6, 0.8],
+  "minLayerHeight": 0.05,
+  "maxLayerHeightRatio": 0.75,
+  "heightStepsPerMm": 100,
+  "skinLayers": 3
+}

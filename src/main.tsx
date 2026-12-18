@@ -95,6 +95,8 @@ import {
   nozzles,
   infillPatterns,
   maxLayerHeight,
+  minLayerHeight,
+  layerStep,
   settingsError,
   type SliceSettings,
 } from "./sliceSettings";
@@ -562,7 +564,7 @@ function SliceDialog({
   };
   const error = settingsError(settings);
   const densitySlider = Math.min(100, Math.max(0, Number(density)));
-  const slider = Math.min(max, Math.max(0.05, settings.layerHeight));
+  const slider = Math.min(max, Math.max(minLayerHeight, settings.layerHeight));
   useLayoutEffect(() => {
     dialog.current!.showModal();
   }, []);
@@ -609,9 +611,9 @@ function SliceDialog({
           {t("Layer height (mm)")}
           <input
             type="number"
-            min="0.05"
+            min={minLayerHeight}
             max={max}
-            step="0.01"
+            step={layerStep}
             required
             value={height}
             onChange={(e) => setHeight(e.target.value)}
@@ -620,17 +622,19 @@ function SliceDialog({
         <input
           type="range"
           aria-label={t("Adjust layer height")}
-          min="0.05"
+          min={minLayerHeight}
           max={max}
-          step="0.01"
+          step={layerStep}
           value={slider}
           style={{
-            backgroundSize: ((slider - 0.05) / (max - 0.05)) * 100 + "% 100%",
+            backgroundSize:
+              ((slider - minLayerHeight) / (max - minLayerHeight)) * 100 +
+              "% 100%",
           }}
           onChange={(e) => setHeight(Number(e.target.value).toFixed(2))}
         />
         <div className="row">
-          <output>0.05 mm</output>
+          <output>{minLayerHeight} mm</output>
           <output>{max.toFixed(2)} mm</output>
         </div>
         <button
@@ -702,7 +706,7 @@ function SliceDialog({
             onClick={() => {
               setNozzle(defaults.nozzle);
               setPattern(defaults.infillPattern);
-              setSpiralVase(false);
+              setSpiralVase(defaults.spiralVase);
               setDensity(String(defaults.infillDensity));
               setHeight(defaults.layerHeight.toFixed(2));
             }}

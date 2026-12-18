@@ -1,5 +1,5 @@
 //! Shared path preparation for native meshes and browser contour batches.
-use super::{FuzzySkin, Layer, Role, SKINS, spiral, texture};
+use super::{CONFIG, FuzzySkin, Layer, Role, spiral, texture};
 use crate::{Feature, Model, Station};
 use anyhow::Result;
 use glam::{DVec2, DVec3};
@@ -105,7 +105,7 @@ impl Output {
                 w: width,
             };
             if spiral_vase && wall {
-                if i >= SKINS {
+                if i >= CONFIG.skin_layers {
                     let turn = spiral(&self.previous, &mut points, layer.z, layer.height)?;
                     let span: Vec<_> = turn
                         .points

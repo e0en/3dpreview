@@ -16,9 +16,8 @@ use clipper2_rust::{
 };
 use glam::DVec2;
 use serde::{Deserialize, Serialize};
-use std::f64::consts::PI;
+use std::{f64::consts::PI, sync::LazyLock};
 
-const SKINS: usize = 3;
 const PRECISION: i32 = 6;
 pub(crate) type Loops = Vec<Vec<DVec2>>;
 
@@ -44,15 +43,45 @@ pub struct SliceSettings {
     pub infill_pattern: Pattern,
     pub infill_density: u8,
 }
+
+// Read the complete preset separately so partial user settings can use
+// SliceSettings::default() without recursing during deserialization.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Defaults {
+    nozzle: f64,
+    layer_height: f64,
+    spiral_vase: bool,
+    infill_pattern: Pattern,
+    infill_density: u8,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Config {
+    defaults: Defaults,
+    nozzles: Vec<f64>,
+    min_layer_height: f64,
+    max_layer_height_ratio: f64,
+    height_steps_per_mm: f64,
+    skin_layers: usize,
+}
+
+static CONFIG: LazyLock<Config> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../src/slicing.json"))
+        .expect("embedded slice settings")
+});
+
 impl Default for SliceSettings {
     fn default() -> Self {
+        let d = &CONFIG.defaults;
         Self {
-            nozzle: 0.4,
+            nozzle: d.nozzle,
             fuzzy: None,
-            layer_height: 0.2,
-            spiral_vase: false,
-            infill_pattern: Pattern::Cubic,
-            infill_density: 15,
+            layer_height: d.layer_height,
+            spiral_vase: d.spiral_vase,
+            infill_pattern: d.infill_pattern,
+            infill_density: d.infill_density,
         }
     }
 }
@@ -108,13 +137,14 @@ fn inset(p: &PathsD, distance: f64) -> PathsD {
 impl SliceSettings {
     pub fn layer_count(&self, height: f64) -> Result<usize> {
         ensure!(
-            [0.25, 0.4, 0.6, 0.8].contains(&self.nozzle),
+            CONFIG.nozzles.contains(&self.nozzle),
             "Invalid nozzle diameter."
         );
-        let max = (self.nozzle * 75.).floor() / 100.;
+        let steps = CONFIG.height_steps_per_mm;
+        let max = (self.nozzle * (CONFIG.max_layer_height_ratio * steps)).floor() / steps;
         ensure!(
-            (0.05..=max).contains(&self.layer_height)
-                && (self.layer_height * 100.).round() / 100. == self.layer_height,
+            (CONFIG.min_layer_height..=max).contains(&self.layer_height)
+                && (self.layer_height * steps).round() / steps == self.layer_height,
             "Invalid layer height."
         );
         ensure!(self.infill_density <= 100, "Invalid infill density.");
@@ -124,7 +154,7 @@ impl SliceSettings {
         );
         let count = (((height / self.layer_height) - 1e-5).ceil() as usize).max(1);
         ensure!(
-            !self.spiral_vase || count > SKINS,
+            !self.spiral_vase || count > CONFIG.skin_layers,
             "Spiral vase requires one unpainted solid taller than three layers."
         );
         Ok(count)
@@ -168,7 +198,7 @@ impl SliceSettings {
                 });
             }
         }
-        if self.spiral_vase && index >= SKINS {
+        if self.spiral_vase && index >= CONFIG.skin_layers {
             return Ok(layer);
         }
         let inside = inset(section, walls as f64 * (width - overlap) - 0.15 * width);
@@ -209,7 +239,10 @@ impl SliceSettings {
         Ok(layer)
     }
     fn needs_neighbors(&self, index: usize, count: usize) -> bool {
-        !self.spiral_vase && self.infill_density < 100 && index >= SKINS && index + SKINS < count
+        !self.spiral_vase
+            && self.infill_density < 100
+            && index >= CONFIG.skin_layers
+            && index + CONFIG.skin_layers < count
     }
 }
 
@@ -232,7 +265,7 @@ impl Window {
         let reach = if settings.spiral_vase || settings.infill_density == 100 {
             0
         } else {
-            SKINS
+            CONFIG.skin_layers
         };
         let first = index.saturating_sub(reach);
         if self.sections.is_empty() {
