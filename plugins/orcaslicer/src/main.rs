@@ -25,8 +25,8 @@ struct Slice {
     bytes: u64,
 }
 
-// Orca 2.5.4 writes <day>/<project>/Metadata/.<pid>.<serial>.gcode.
-// Only inspect the launcher's private temporary tree, never a client-supplied path.
+// Orca writes <day>/<project>/Metadata/.<pid>.<serial>.gcode.
+// Only inspect the supplied session tree, never a WebSocket-supplied path.
 fn newest(root: &Path) -> Result<Option<Slice>> {
     if !root.exists() {
         return Ok(None);
@@ -133,7 +133,19 @@ impl Session {
     }
 
     fn sync(&mut self, root: &Path) -> Result<Message> {
-        let Some(file) = newest(root)? else {
+        // A user-selected export may be binary or lack Orca's temporary-file footer.
+        let exported = root.is_file();
+        let source = if exported {
+            let meta = root.metadata()?;
+            Some(Slice {
+                path: root.to_owned(),
+                modified: meta.modified()?,
+                bytes: meta.len(),
+            })
+        } else {
+            newest(root)?
+        };
+        let Some(file) = source else {
             self.still = None;
             self.source = None;
             self.model = None;
@@ -147,17 +159,19 @@ impl Session {
         }
         ensure!(file.bytes <= MAX_FILE as u64, "G-code exceeds 256 MiB");
         let mut input = fs::File::open(&file.path)?;
-        // Bambu profiles omit the final layer count. Both formats end with usage stats.
-        input.seek(SeekFrom::Start(file.bytes.saturating_sub(8192)))?;
-        let mut tail = Vec::new();
-        (&mut input).take(8192).read_to_end(&mut tail)?;
-        if !tail
-            .split(|&c| c == b'\n')
-            .any(|line| line.starts_with(b"; filament used [mm] = "))
-        {
-            return Ok(Message::text(r#"{"slicing":true}"#));
+        if !exported {
+            // Bambu profiles omit the final layer count. Both formats end with usage stats.
+            input.seek(SeekFrom::Start(file.bytes.saturating_sub(8192)))?;
+            let mut tail = Vec::new();
+            (&mut input).take(8192).read_to_end(&mut tail)?;
+            if !tail
+                .split(|&c| c == b'\n')
+                .any(|line| line.starts_with(b"; filament used [mm] = "))
+            {
+                return Ok(Message::text(r#"{"slicing":true}"#));
+            }
+            input.rewind()?;
         }
-        input.rewind()?;
         let mut bytes = Vec::with_capacity(file.bytes as usize);
         (&mut input).take(file.bytes + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 != file.bytes || input.metadata()?.modified()? != file.modified {
@@ -239,6 +253,11 @@ fn serve(stream: TcpStream, root: &Path, output: &Path, token: &str) -> Result<(
 }
 
 fn main() -> Result<()> {
+    let mode = std::env::args_os().nth(3);
+    if std::env::args_os().nth(1).as_deref() == Some("--check".as_ref()) {
+        println!("fdm-orca ready");
+        return Ok(());
+    }
     let root = PathBuf::from(
         std::env::args_os()
             .nth(1)
@@ -251,7 +270,7 @@ fn main() -> Result<()> {
     );
     // Flatpak can outlive its main window. The page holds the only writer
     // of this pipe, so even a crashed Orca process releases the renderer.
-    if std::env::args_os().nth(3).as_deref() == Some("--page".as_ref()) {
+    if mode.as_deref() == Some("--page".as_ref()) {
         std::thread::spawn(|| {
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
             std::process::exit(0);
@@ -265,8 +284,10 @@ fn main() -> Result<()> {
     println!("ws://{}{token}", listener.local_addr()?);
     std::io::stdout().flush()?;
     for stream in listener.incoming() {
-        if let Err(e) = serve(stream?, &root, &output, &token) {
-            eprintln!("FDM Preview: {e}");
+        match serve(stream?, &root, &output, &token) {
+            Ok(()) if mode.as_deref() == Some("--file".as_ref()) => break,
+            Ok(()) => {}
+            Err(e) => eprintln!("FDM Preview: {e}"),
         }
     }
     Ok(())
@@ -289,6 +310,9 @@ mod tests {
         let code = "; filament_colour = #26A69A\nM83\n;LAYER_CHANGE\nG0 Z0.2\nG1 X10 E1\n";
         fs::write(&path, code)?;
         assert_eq!(s.sync(&root)?, Message::text(r#"{"slicing":true}"#));
+        let mut standalone = Session::default();
+        standalone.sync(&path)?;
+        assert_eq!(standalone.model.as_ref().unwrap().layers().len(), 1);
         let complete = format!("{code}; filament used [mm] = 1\n; total layers count = 1\n");
         fs::write(&path, &complete)?;
         let reply = s.sync(&root)?;
