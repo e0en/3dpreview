@@ -11,6 +11,16 @@ const SCENE: &str = include_str!("../../src/scene.wgsl");
 const GRID: u32 = 160;
 use crate::layout::{orbitcamera, scene};
 
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NormalDebug {
+    #[default]
+    Off,
+    Bead,
+    Shell,
+    Confidence,
+    Shading,
+}
 #[derive(serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct View {
@@ -36,6 +46,9 @@ pub struct View {
     pub temporal: bool,
     /// Studio (0), softbox (1), or side light (2).
     pub light: usize,
+    pub vfa_um: f32,
+    pub belt_pitch: f32,
+    pub normal_debug: NormalDebug,
     pub temperature: u32,
     pub intensity: u32,
     pub background: Option<Background>,
@@ -66,6 +79,9 @@ impl Default for View {
             tile_size: 4096,
             temporal: false,
             light: 0,
+            vfa_um: 0.,
+            belt_pitch: 2.,
+            normal_debug: NormalDebug::Off,
             temperature: 6500,
             intensity: 100,
             background: None,
@@ -96,6 +112,7 @@ pub struct Renderer {
     normal: RenderPipeline,
     shade: RenderPipeline,
     motion: RenderPipeline,
+    debug_display: OnceLock<RenderPipeline>,
     cutout: RenderPipeline,
     print: ShaderModule,
     accumulate: OnceLock<RenderPipeline>,
@@ -373,7 +390,8 @@ impl Renderer {
             include_str!("../../src/density.wgsl").replace("PATH_STRIDE", "15u")
         ));
         let print = shader(format!(
-            "{SCENE}\n{}\n{}",
+            "{SCENE}\n{}\n{}\n{}",
+            include_str!("../../src/normals.wgsl"),
             include_str!("../../src/print.wgsl"),
             include_str!("../../src/layers.wgsl").replace("COLUMN_WIDTH", "768u")
         ));
@@ -503,6 +521,7 @@ impl Renderer {
             roof,
             normal,
             shade,
+            debug_display: OnceLock::new(),
             cutout,
             print,
             accumulate: OnceLock::new(),
@@ -546,6 +565,13 @@ impl Renderer {
             bg.write(&mut data, v);
         }
         data[scene::LIGHT + 1..scene::LIGHT + 4].copy_from_slice(&ground::light_gain(v)?);
+        ensure!(
+            (0.0..=60.0).contains(&v.vfa_um) && matches!(v.belt_pitch, 1.5 | 2.0),
+            "invalid belt error or pitch"
+        );
+        data[scene::BELT_VFA] = v.vfa_um * 0.001;
+        data[scene::BELT_VFA + 1] = v.belt_pitch;
+        data[scene::NORMAL_DEBUG] = v.normal_debug as u8 as f32;
         let colors = m.colors();
         let fallback = crate::Material {
             roughness: Some(v.roughness),
@@ -886,7 +912,7 @@ impl Renderer {
             *targets = Some(Targets::new(d, size, prepass, v.moving));
         }
         let targets = targets.as_mut().unwrap();
-        if v.moving && v.temporal {
+        if v.moving && v.temporal && v.normal_debug == NormalDebug::Off {
             targets
                 .history
                 .get_or_insert_with(|| History::new(d, size))
@@ -944,6 +970,7 @@ impl Renderer {
                     pass.draw(0..if roof { 4 } else { 18 }, 0..*count);
                 }
                 if pipeline == shade
+                    && v.normal_debug == NormalDebug::Off
                     && let Some((p, groups)) = &floor
                 {
                     pass.set_pipeline(p);
@@ -1106,7 +1133,17 @@ impl Renderer {
             pass.set_bind_group(0, &bindings, &[]);
             pass.draw(0..3, 0..1);
         } else {
-            let output = if floor.is_some() {
+            let output = if v.normal_debug != NormalDebug::Off {
+                self.debug_display.get_or_init(|| {
+                    print_pipeline(
+                        d,
+                        &self.print,
+                        "normalDisplay",
+                        TextureFormat::Rgba8Unorm,
+                        1,
+                    )
+                })
+            } else if floor.is_some() {
                 &self.floor().display
             } else {
                 &self.cutout
@@ -1160,7 +1197,7 @@ impl Renderer {
             } else {
                 pixels[offset..offset + src.len()].copy_from_slice(src);
             }
-            if v.background.is_none() || v.transparent {
+            if v.background.is_none() || v.transparent || v.normal_debug != NormalDebug::Off {
                 straighten_alpha(&mut pixels[offset..offset + src.len()]);
             }
         }
@@ -1468,5 +1505,61 @@ fn tiled_stills_keep_full_frame_camera_and_coverage() -> Result<()> {
             "tile error {error}"
         );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn belt_error_tracks_exterior_normals_and_preserves_coverage() -> Result<()> {
+    let gpu = pollster::block_on(Renderer::new())?;
+    let mut model = Model::default();
+    model.push_path(
+        &[[0., 0., 0.2], [8., 0., 0.2]],
+        0.45,
+        0.2,
+        0,
+        Feature::Other,
+        0,
+    )?;
+    let mut view = View {
+        width: 256,
+        height: 128,
+        elevation: 0.,
+        azimuth: -90.,
+        normal_debug: NormalDebug::Bead,
+        ..Default::default()
+    };
+    let bead = gpu.render(&model, &view)?;
+    view.vfa_um = 60.;
+    assert_eq!(gpu.render(&model, &view)?, bead);
+    // Force the exterior flag even on the first run, whose identifier may be zero.
+    for s in &mut model.segments {
+        s[12] = -s[12].abs();
+    }
+    gpu.clear_cache();
+    for mode in [NormalDebug::Bead, NormalDebug::Shell, NormalDebug::Shading] {
+        view.normal_debug = mode;
+        view.vfa_um = 0.;
+        let plain = gpu.render(&model, &view)?;
+        view.vfa_um = 60.;
+        let bent = gpu.render(&model, &view)?;
+        assert_ne!(plain, bent);
+        assert!(
+            plain
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .eq(bent.iter().skip(3).step_by(4))
+        );
+    }
+    view.normal_debug = NormalDebug::Confidence;
+    let confidence = gpu.render(&model, &view)?;
+    assert!(
+        confidence
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] == p[1] && p[1] == p[2])
+    );
     Ok(())
 }

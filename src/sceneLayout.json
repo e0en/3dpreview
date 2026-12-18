@@ -1,6 +1,6 @@
 {
   "Scene": {
-    "floats": 1620,
+    "floats": 1624,
     "right": 0,
     "up": 4,
     "eye": 8,
@@ -31,7 +31,9 @@
     "light": 1608,
     "halfXY": 1612,
     "oddSample": 1614,
-    "tile": 1616
+    "tile": 1616,
+    "beltVfa": 1620,
+    "normalDebug": 1622
   },
   "Material": { "floats": 8, "tint": 0, "finish": 4 },
   "Medium": {

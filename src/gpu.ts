@@ -22,6 +22,7 @@ import lights from "./studio.json";
 
 import scene from "./scene.wgsl?raw";
 import layersShader from "./layers.wgsl?raw";
+import normalsShader from "./normals.wgsl?raw";
 import shader from "./print.wgsl?raw";
 import {
   backgrounds,
@@ -41,6 +42,16 @@ function setting(name: string, fallback: number, max: number) {
   const value = Number(params.get(name) ?? fallback);
   return Number.isFinite(value) ? Math.max(0, Math.min(max, value)) : fallback;
 }
+const normalDebug = Math.max(
+  0,
+  ["off", "bead", "shell", "confidence", "shading"].indexOf(
+    params.get("normal_debug") ?? "off",
+  ),
+);
+const beltVfa = [
+  setting("vfa_um", 0, 60) * 0.001,
+  params.get("belt_pitch") === "1.5" ? 1.5 : 2,
+];
 const radius = setting("aaw", 0.75, 2);
 const samples = (name: string) =>
   radius ? Math.max(1, Math.round(setting(name, 64, 256))) : 1;
@@ -228,7 +239,10 @@ async function prepareGPU(
   });
   const module = device.createShaderModule({
     code:
-      scene + shader + layersShader.replace("COLUMN_WIDTH", columnWidth + "u"),
+      scene +
+      shader +
+      normalsShader +
+      layersShader.replace("COLUMN_WIDTH", columnWidth + "u"),
   });
   const errors = (await module.getCompilationInfo()).messages.filter(
     (x) => x.type === "error",
@@ -599,7 +613,7 @@ export async function renderer(
       primitive,
       fragment: { module, entryPoint, targets: [{ format }] },
     });
-  const display = displayPipeline("display");
+  const display = displayPipeline(normalDebug ? "normalDisplay" : "display");
 
   const blend: GPUBlendComponent = {
     srcFactor: "constant",
@@ -1028,6 +1042,7 @@ export async function renderer(
     // The banana has its own geometry outside the camera depth prepass.
     let temporal = false;
     if (
+      !normalDebug &&
       motion.prepareTemporal &&
       !exporting &&
       !v.banana &&
@@ -1194,6 +1209,8 @@ export async function renderer(
 
     u.set([softness, ...lightGain(v)], s.light);
     u[s.oddSample] = sample % 2;
+    u.set(beltVfa, s.beltVfa);
+    u[s.normalDebug] = normalDebug;
     u[s.pan + 2] = v.hidden;
     u[s.pan + 3] = offscreen?.size ? 1 : Math.max(1, scale / devicePixelRatio);
     u.set(
@@ -1441,7 +1458,7 @@ export async function renderer(
         pass.setIndexBuffer(banana.indices, "uint16");
         pass.drawIndexed(banana.indices.size / 2);
       }
-      if (!transparent) {
+      if (!normalDebug && !transparent) {
         pass.setPipeline(floors[Number(temporal)].get());
         pass.draw(3);
       }
@@ -1488,7 +1505,7 @@ export async function renderer(
       output.setPipeline(
         temporal
           ? orbit.get()
-          : transparent
+          : transparent && !normalDebug
             ? (cutout ??= displayPipeline("cutout"))
             : display,
       );
