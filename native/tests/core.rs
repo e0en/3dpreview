@@ -89,7 +89,7 @@ fn web_segment_parity() -> Result<()> {
     let model = Model::from_gcode(SAMPLE.as_bytes())?;
     let output=std::process::Command::new("node")
         .args(["--input-type=module","-e",r#"
-        import {parse} from '../src/path.ts';
+        import {parse} from './tests/bridge.mjs';
         const m=parse(new TextEncoder().encode(process.argv[1]));
         for(const c of m.chunks) process.stdout.write(Buffer.from(c.buffer,c.byteOffset,c.byteLength));
         "#,SAMPLE]).output()?;

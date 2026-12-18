@@ -1,5 +1,5 @@
 use super::{Triangle, mesh::MAX_FACES};
-use crate::Station;
+
 use anyhow::{Context, Result, ensure};
 use glam::DVec3;
 
@@ -9,7 +9,7 @@ pub(super) enum Encoding {
     Prusa2,
     Bambu,
 }
-pub(super) struct Face([DVec3; 3], u8);
+pub(crate) struct Face(pub(crate) [DVec3; 3], pub(crate) u8);
 const INVALID: &str = "Invalid 3MF paint data.";
 
 pub(super) fn decode(
@@ -24,7 +24,7 @@ pub(super) fn decode(
     // The last child is encoded first, starting at the rightmost digit.
     let mut stack = vec![(triangle.map(DVec3::from_array), 0)];
     while let Some((p, depth)) = stack.pop() {
-        ensure!(depth <= 32 && out.len() < MAX_FACES, INVALID);
+        ensure!(depth <= 32 && out.len() < MAX_FACES * 2, INVALID);
         let token = nibble()?;
         let side = token >> 2;
         let split = token & 3;
@@ -153,40 +153,13 @@ impl Paint {
             }
         }
     }
-    pub(super) fn runs(
-        &self,
-        path: &[Station],
-        base: u8,
-        min_z: f64,
-        closed: bool,
-    ) -> Vec<(u8, Vec<Station>)> {
-        let mut runs: Vec<(u8, Vec<Station>)> = vec![];
-        for pair in path.windows(2) {
-            let [a, b] = [pair[0], pair[1]];
-            let steps = (a.distance(b.p) / 0.2).ceil().max(1.) as usize;
-            for i in 0..steps {
-                let mut hit = ((2. * a.w).max(3. * a.h).powi(2), base);
-                let mut p = a.p.lerp(b.p, (i as f64 + 0.5) / steps as f64);
-                p.z += min_z - a.h / 2.;
-                self.nearest(p, &mut hit);
-                if runs.last().is_none_or(|r| r.0 != hit.1) {
-                    let start = Station {
-                        p: a.p.lerp(b.p, i as f64 / steps as f64),
-                        ..a
-                    };
-                    if i != 0 {
-                        runs.last_mut().unwrap().1.push(start);
-                    }
-                    runs.push((hit.1, vec![start]));
-                }
-            }
-            runs.last_mut().unwrap().1.push(b);
-        }
-        if closed && runs.len() > 1 && runs[0].0 == runs.last().unwrap().0 {
-            let first = runs.remove(0);
-            runs.last_mut().unwrap().1.extend_from_slice(&first.1[1..]);
-        }
-        runs
+}
+
+impl super::output::Lookup for Paint {
+    fn lookup(&self, p: DVec3, depth: f64, base: u8) -> u8 {
+        let mut hit = (depth * depth, base);
+        self.nearest(p, &mut hit);
+        hit.1
     }
 }
 

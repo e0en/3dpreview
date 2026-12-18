@@ -1,5 +1,5 @@
-use super::{Role, SKINS, SliceSettings, Window, paths, spiral, texture};
-use crate::{Feature, Model, Station};
+use super::{SliceSettings, Window, paths};
+use crate::Model;
 use anyhow::{Result, ensure};
 use clipper2_rust::{FillRule, PathsD, union_subjects_d};
 use glam::{DVec2, DVec3};
@@ -139,28 +139,6 @@ impl<'a> Planes<'a> {
     }
 }
 
-// Leave room for the rounded caps. Imported G-code already includes the
-// slicer's extrusion stops, so only generated open spans need this inset.
-fn reserve(points: &mut Vec<DVec2>, width: f64) {
-    let length: f64 = points.windows(2).map(|p| p[0].distance(p[1])).sum();
-    let inset = length.min(width) / 3.;
-    for _ in 0..2 {
-        let mut remaining = inset;
-        let mut i = 0;
-        while i + 1 < points.len() {
-            let d = points[i].distance(points[i + 1]);
-            if remaining < d {
-                points[i] = points[i].lerp(points[i + 1], remaining / d);
-                break;
-            }
-            remaining -= d;
-            i += 1;
-        }
-        points.drain(..i);
-        points.reverse();
-    }
-}
-
 pub(super) struct Volume<'a> {
     pub meshes: Vec<&'a [Triangle]>,
     pub fuzzy: Option<super::FuzzySkin>,
@@ -238,11 +216,8 @@ impl Model {
             })
             .collect();
         let mut model = self;
-        let mut previous = vec![];
-        let mut distance = 0.;
-        let mut seed = 1;
+        let mut output = super::output::Output::default();
         for i in 0..count {
-            let mut first = true;
             for (planes, window, tool, paint, fuzzy) in &mut stacks {
                 let layer = window.layer(settings, i, extent.z, |j| {
                     let lower = j as f64 * settings.layer_height;
@@ -259,77 +234,18 @@ impl Model {
                     Ok(paths)
                 })?;
 
-                for road in layer.roads {
-                    let mut points = road.points;
-                    let wall = matches!(road.role, Role::Outer | Role::Inner);
-                    let closed = wall || road.role == Role::Ring;
-                    let dense = matches!(road.role, Role::Dense | Role::Top);
-                    let width = if dense { layer.skin_width } else { layer.width };
-                    let station = |p: DVec2, z| Station {
-                        p: p.extend(z),
-                        h: layer.height,
-                        w: width,
-                    };
-                    if settings.spiral_vase && wall {
-                        if i >= SKINS {
-                            let turn = spiral(&previous, &mut points, layer.z, layer.height)?;
-                            let span: Vec<_> = turn
-                                .points
-                                .into_iter()
-                                .zip(turn.spiral_z)
-                                .map(|(p, z)| station(p, z))
-                                .collect();
-                            model.sweep(
-                                &span,
-                                *tool,
-                                Feature::Other,
-                                Some(true),
-                                Some(&mut distance),
-                            )?;
-                            previous = points;
-                            continue;
-                        }
-                        previous = points.clone();
-                    } else if i > 0
-                        && wall
-                        && let Some(fuzzy) = fuzzy
-                        && (road.role == Role::Outer || fuzzy.all)
-                    {
-                        points = texture(&points, fuzzy.spacing, fuzzy.thickness, &mut seed)?;
-                    }
-                    points.dedup_by(|a, b| a.distance(*b) < 0.0001);
-                    if points.len() < 2 {
-                        continue;
-                    }
-                    if closed {
-                        points.push(points[0]);
-                    } else {
-                        reserve(&mut points, width);
-                    }
-                    points.dedup_by(|a, b| a.distance(*b) < 0.0001);
-                    if points.len() < 2 {
-                        continue;
-                    }
-                    let feature = if closed {
-                        Feature::Wall
-                    } else if road.role == Role::Top {
-                        Feature::Skin
-                    } else {
-                        Feature::Other
-                    };
-                    let span: Vec<_> = points.into_iter().map(|p| station(p, layer.z)).collect();
-                    if let Some(paint) = paint
-                        && (wall || dense)
-                    {
-                        for (id, run) in paint.runs(&span, *tool, min.z, closed) {
-                            model.deposit(&run, id, feature, first)?;
-                            first = false;
-                        }
-                    } else {
-                        model.deposit(&span, *tool, feature, first)?;
-                        first = false;
-                    }
-                }
+                output.layer(
+                    &mut model,
+                    layer,
+                    super::output::Source {
+                        tool: *tool,
+                        min_z: min.z,
+                        spiral: settings.spiral_vase,
+                        index: i,
+                        paint: paint.as_ref().map(|p| p as &dyn super::output::Lookup),
+                    },
+                    *fuzzy,
+                )?;
             }
         }
         ensure!(

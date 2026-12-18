@@ -117,7 +117,6 @@ execFileSync("tar", [
   "assets/flecks.svg",
   "assets/watermark.svg",
   "assets/oak-veneer.jpg",
-  "assets/saxes-LICENSE",
   "assets/OCCT_LGPL_EXCEPTION.txt",
   "src/materials.json",
   "src/colormix.json",

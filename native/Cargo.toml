@@ -9,6 +9,11 @@ publish = false
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+earcutr = "0.5"
+roxmltree = "0.21"
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+crc32fast = "1"
+flate2 = "1"
 anyhow = "1"
 clipper2-rust = "2.0.4"
 glam = { version = "0.30", features = ["serde"] }
@@ -19,14 +24,9 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 bytemuck = "1"
-crc32fast = "1"
-earcutr = "0.5"
-flate2 = "1"
 png = "0.18"
 pollster = "0.4"
-roxmltree = "0.21"
 wgpu = "26"
-zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.dev]
 debug = 0

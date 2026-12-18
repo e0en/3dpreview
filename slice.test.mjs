@@ -1,8 +1,12 @@
+import {
+  parse,
+  projectPalette,
+  surfacePaint,
+  colorMixMedium,
+} from "./native/tests/bridge.mjs";
 import { unpackPixels } from "./src/png.ts";
 import { defaults } from "./src/sliceSettings.ts";
-import { Matrix4 } from "three";
-import { painted, surfacePaint } from "./src/paint.ts";
-import { projectPalette, spectrumSettings } from "./src/palette.ts";
+const spectrumSettings = "Metadata/Prusa_Slicer_full_spectrum.json";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
@@ -14,7 +18,6 @@ import {
   detectColorMix,
   importedMaterial,
   mixingProfile,
-  colorMixMedium,
   material,
   restoreMaterial,
   shaderFeatures,
@@ -24,13 +27,7 @@ import {
 } from "./src/material.ts";
 import { autoPngSamples, wallPrepassHeight } from "./src/quality.ts";
 import { memoryWarning } from "./src/memory.ts";
-import {
-  checkFileSize,
-  parse,
-  read,
-  rotationBounds,
-  stride,
-} from "./src/path.ts";
+import { checkFileSize, rotationBounds, stride } from "./src/path.ts";
 import { preview } from "vite";
 import {
   fps,
@@ -196,37 +193,6 @@ test("open roads keep the same end rings across travel and tool changes", () => 
   assert.equal(swap[4 * stride], Math.fround(10 - 0.45 / 2));
 });
 
-test("the first vertex of a painted loop does not interrupt an extrusion", () => {
-  const paths = [
-    ...painted(
-      {
-        points: [
-          [0, 0],
-          [2, 0],
-          [2, 2],
-          [0, 2],
-        ],
-        closed: true,
-        z: 0.2,
-        height: 0.2,
-        width: 0.45,
-        tool: 0,
-      },
-      (x) => Number(x > 1),
-      0,
-    ),
-  ];
-  assert.equal(paths.length, 2);
-  const left = paths.find((p) => p.tool === 0);
-  assert.deepEqual(left.points, [
-    [1, 2],
-    [0, 2],
-    [0, 0],
-    [1, 0],
-  ]);
-  assert.ok(paths.every((p) => !p.closed));
-});
-
 test("paint lookup includes faces beyond four million decoded triangles", () => {
   let code = "8";
   for (let depth = 0; depth < 6; depth++) code = code.repeat(4) + "3";
@@ -234,7 +200,6 @@ test("paint lookup includes faces beyond four million decoded triangles", () => 
     vertices: [],
     faces: [],
     paint: [],
-    transform: new Matrix4(),
   };
   for (let i = 0; i < 1024; i++) {
     const x = i % 32;
@@ -243,7 +208,7 @@ test("paint lookup includes faces beyond four million decoded triangles", () => 
     surface.faces.push(3 * i, 3 * i + 1, 3 * i + 2);
     surface.paint.push(code);
   }
-  const paint = surfacePaint([surface], 0);
+  const paint = surfacePaint(surface);
   assert.equal(paint(31.1, 31.2, 0, 0.1), 1);
   assert.equal(paint(31.1, 31.2, 1, 0.1), 0);
 });
@@ -297,18 +262,17 @@ test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => 
     vertices: [0, 0, 0, 1, 0, 0, 0, 1, 0],
     faces: [0, 1, 2],
     paint: ["09EC"],
-    transform: new Matrix4(),
     paintEncoding: "prusa-v2",
   };
-  const paint = surfacePaint([surface], 0);
+  const paint = surfacePaint(surface);
   const tool = paint(0.2, 0.2, 0, 1);
   assert.equal(tool, 25);
   assert.throws(
-    () => surfacePaint([{ ...surface, paint: ["0EC"] }], 0),
+    () => surfacePaint({ ...surface, paint: ["0EC"] }),
     /paint data/,
   );
   assert.equal(
-    surfacePaint([{ ...surface, paint: ["EC"], paintEncoding: undefined }], 0)(
+    surfacePaint({ ...surface, paint: ["EC"], paintEncoding: undefined })(
       0.2,
       0.2,
       0,
@@ -348,7 +312,7 @@ test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => 
           }),
         ),
       }),
-    /paint data/,
+    /virtual filament/,
   );
 });
 
@@ -434,7 +398,7 @@ test("ColorMix coefficients remain finite for opaque and transparent swatches", 
   }
   const white = colorMixMedium("#FFFFFF", 50);
   assert.ok(white.absorption.every((k) => k === 0));
-  assert.deepEqual(white.scattering, [1, 1, 1]);
+  assert.deepEqual([...white.scattering], [1, 1, 1]);
 });
 
 test("ColorMix coefficients reproduce the swatch and 1 mm transmission", () => {
@@ -634,7 +598,13 @@ test("loading reports high memory use once at a quarter of device RAM", () => {
 
 test("8T deck and roof corners use only their assigned tools", async () => {
   const name = "benchy-indx-8t.bgcode";
-  const { model } = await read(readFileSync("public/" + name), name);
+  const model = parse(
+    readFileSync("public/" + name),
+    undefined,
+    undefined,
+    undefined,
+    name,
+  );
   const deck = new Set(),
     roof = new Set();
   for (const chunk of model.chunks) {

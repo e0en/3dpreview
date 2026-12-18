@@ -4,15 +4,16 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, Deserialize)]
 pub(crate) struct Mixing {
-    spectrum: HashMap<u8, Alternating>,
+    pub(crate) spectrum: HashMap<u8, Alternating>,
     pub stacks: HashMap<u8, Vec<(u8, f64)>>,
 }
-#[derive(Default)]
-struct Alternating {
+#[derive(Default, serde::Serialize, Deserialize)]
+pub(crate) struct Alternating {
     parts: Vec<(u8, f64)>,
     balance: Vec<f64>,
+    #[serde(default)]
     last: Option<f64>,
     selected: usize,
 }
@@ -190,28 +191,41 @@ impl Model {
     }
 }
 
-// Match the browser's ring sampling, including the end of open paths.
-pub(crate) fn bead_profile(segments: &[[f32; 15]]) -> [f32; 2] {
-    let mut heights = vec![];
-    let mut aspects = vec![];
-    let mut ring = 0usize;
-    let mut sample = |w, h| {
-        if ring.is_multiple_of(64) && h > 0. {
-            heights.push(h);
-            aspects.push(w / h);
-        }
-        ring += 1;
-    };
-    for (i, s) in segments.iter().enumerate() {
-        sample(s[6], s[7]);
-        if segments.get(i + 1).is_none_or(|next| next[12] != s[12]) {
-            sample(s[13], s[14]);
+// Include the last ring of each open path even when a run spans multiple buffers.
+#[derive(Default)]
+pub(crate) struct Beads {
+    ring: usize,
+    heights: Vec<f64>,
+    aspects: Vec<f64>,
+}
+impl Beads {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn from_segments(segments: &[[f32; 15]]) -> Self {
+        let mut beads = Self::default();
+        beads.add(segments, f32::NAN);
+        beads
+    }
+    pub fn add(&mut self, segments: &[[f32; 15]], next_run: f32) {
+        let mut sample = |w: f32, h: f32| {
+            if self.ring.is_multiple_of(64) && h > 0. {
+                self.heights.push(h as f64);
+                self.aspects.push(w as f64 / h as f64);
+            }
+            self.ring += 1;
+        };
+        for (i, s) in segments.iter().enumerate() {
+            sample(s[6], s[7]);
+            if segments.get(i + 1).map_or(next_run, |next| next[12]) != s[12] {
+                sample(s[13], s[14]);
+            }
         }
     }
-    fn median(mut a: Vec<f32>) -> f32 {
-        a.sort_unstable_by(f32::total_cmp);
-        (a[a.len() / 2] + a[(a.len() - 1) / 2]) * 0.5
+    pub fn profile(self) -> [f64; 2] {
+        fn median(mut a: Vec<f64>) -> f64 {
+            a.sort_unstable_by(f64::total_cmp);
+            (a[a.len() / 2] + a[(a.len() - 1) / 2]) * 0.5
+        }
+        let height = median(self.heights);
+        [height * median(self.aspects), height]
     }
-    let h = median(heights);
-    [h * median(aspects), h]
 }

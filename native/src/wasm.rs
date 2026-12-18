@@ -4,15 +4,141 @@ use super::{
     Model, material,
     slice::{self, Loops, SliceSettings},
 };
+use crate::mixing::{Alternating, Mixing};
+use crate::slice::output::{self, Lookup, Output};
 use glam::DVec2;
+use std::collections::HashMap;
+
+#[derive(serde::Deserialize)]
+struct Volume {
+    tool: u8,
+    paint: bool,
+    fuzzy: Option<slice::FuzzySkin>,
+}
+struct Surface(usize);
+impl Lookup for Surface {
+    fn lookup(&self, p: glam::DVec3, depth: f64, _: u8) -> u8 {
+        unsafe { paint(self.0, p.x, p.y, p.z, depth) }
+    }
+}
+
+#[derive(Default)]
+struct Batch {
+    output: Output,
+    volumes: Vec<Volume>,
+    min_z: f64,
+    wait_seed: bool,
+    pending: Vec<(usize, usize, slice::Layer)>,
+}
+impl Batch {
+    fn emit(
+        &mut self,
+        model: &mut Model,
+        volume: usize,
+        index: usize,
+        layer: slice::Layer,
+        spiral: bool,
+    ) -> anyhow::Result<()> {
+        let v = self
+            .volumes
+            .get(volume)
+            .ok_or_else(|| anyhow::anyhow!("Missing volume."))?;
+        let surface = Surface(volume);
+        self.output.layer(
+            model,
+            layer,
+            output::Source {
+                tool: v.tool,
+                index,
+                min_z: self.min_z,
+                spiral,
+                paint: v.paint.then_some(&surface as &dyn Lookup),
+            },
+            if self.wait_seed { None } else { v.fuzzy },
+        )?;
+        if !spiral && model.segments.len() >= 65536 {
+            drain(model);
+        }
+        Ok(())
+    }
+}
+
 use std::cell::RefCell;
 #[derive(Default)]
 struct Job {
     input: Vec<u8>,
     model: Model,
+    batch: Batch,
     metadata: Vec<u8>,
     medium: [f64; 8],
+    stack: [f32; 3],
+    parts: Vec<[f64; 9]>,
+    sample: Vec<[f32; 15]>,
+    beads: crate::mixing::Beads,
+    profile: [f64; 2],
     windows: std::collections::HashMap<usize, crate::slice::Window>,
+}
+// JS supplies bytes synchronously and copies completed roads before Rust
+// reuses the allocation. No typed view survives a WebAssembly memory growth.
+#[link(wasm_import_module = "host")]
+unsafe extern "C" {
+    fn paint(volume: usize, x: f64, y: f64, z: f64, depth: f64) -> u8;
+    fn read(dst: *mut u8, len: usize, position: usize) -> usize;
+    fn output(src: *const f32, segments: usize);
+}
+struct Source {
+    position: usize,
+    len: usize,
+}
+impl std::io::Seek for Source {
+    fn seek(&mut self, seek: std::io::SeekFrom) -> std::io::Result<u64> {
+        use std::io::SeekFrom::*;
+        let next = match seek {
+            Start(n) => usize::try_from(n).ok(),
+            Current(n) => self.position.checked_add_signed(
+                isize::try_from(n).map_err(|_| std::io::ErrorKind::InvalidInput)?,
+            ),
+            End(n) => self.len.checked_add_signed(
+                isize::try_from(n).map_err(|_| std::io::ErrorKind::InvalidInput)?,
+            ),
+        }
+        .ok_or(std::io::ErrorKind::InvalidInput)?;
+        self.position = next;
+        Ok(next as u64)
+    }
+}
+impl std::io::Read for Source {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = unsafe { read(buf.as_mut_ptr(), buf.len(), self.position) };
+        self.position += n;
+        Ok(n)
+    }
+}
+fn drain(model: &mut Model) {
+    if !model.segments.is_empty() {
+        unsafe { output(model.segments.as_ptr().cast(), model.segments.len()) }
+        model.emitted += model.segments.len();
+        model.segments.clear();
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn stream(binary: bool, len: usize, archive: bool) -> usize {
+    JOB.with_borrow_mut(|job| {
+        let reader = std::io::BufReader::with_capacity(256 * 1024, Source { position: 0, len });
+        if archive {
+            return job.archive(reader);
+        }
+        let mut settings = HashMap::new();
+        let result = if binary {
+            crate::bgcode::parse(reader, Default::default(), drain).map(|(m, meta)| {
+                settings = meta;
+                m
+            })
+        } else {
+            crate::gcode::parse_stream(reader, Default::default(), drain)
+        };
+        job.finish(result, settings)
+    })
 }
 thread_local! {static JOB:RefCell<Job>=RefCell::default();}
 #[unsafe(no_mangle)]
@@ -22,37 +148,63 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
         job.input.as_mut_ptr()
     })
 }
-#[unsafe(no_mangle)]
-pub extern "C" fn parse() -> usize {
-    JOB.with_borrow_mut(|job| {
-        let result = Model::from_gcode(job.input.as_slice());
-        job.input = Vec::new();
+impl Job {
+    fn archive(&mut self, reader: impl std::io::Read + std::io::Seek) -> usize {
+        let result = (|| -> anyhow::Result<_> {
+            let mut zip = zip::ZipArchive::new(reader)?;
+            let names = crate::container::plates(&zip);
+            let selected = std::str::from_utf8(&self.input)?;
+            let name = if selected.is_empty() && names.len() == 1 {
+                &names[0]
+            } else if selected.is_empty() {
+                return Ok(Err(names));
+            } else {
+                anyhow::ensure!(
+                    names.iter().any(|n| n == selected),
+                    "Invalid plate selection."
+                );
+                selected
+            };
+            let (model, mut settings) = crate::container::plate_model(&mut zip, name, drain)?;
+            settings.insert("plate".into(), name.to_owned());
+            Ok(Ok((model, settings)))
+        })();
+        match result {
+            Ok(Ok((model, settings))) => self.finish(Ok(model), settings),
+            Ok(Err(plates)) => {
+                self.metadata = serde_json::json!({"plates":plates})
+                    .to_string()
+                    .into_bytes();
+                self.metadata.len()
+            }
+            Err(e) => self.finish(Err(e), HashMap::new()),
+        }
+    }
+    fn finish(
+        &mut self,
+        result: anyhow::Result<Model>,
+        settings: HashMap<String, String>,
+    ) -> usize {
         let meta = match result {
-            Ok(m) => {
-                let data = serde_json::json!({
-                    "layers": m.layers,
+            Ok(mut m) => {
+                drain(&mut m);
+                serde_json::json!({
+                    "settings":settings,"layers": m.layers,
                     "tools": m.tools,
                     "low": m.low.to_array(),
                     "high": m.high.to_array(),
-                    "filament": m.palette.filament,
-                    "extruder": m.palette.extruder
-                });
-                job.model = m;
-                data
+                    "colors":m.colors()
+                })
             }
             Err(e) => serde_json::json!({"error":e.to_string()}),
         };
-        job.metadata = meta.to_string().into_bytes();
-        job.metadata.len()
-    })
+        self.metadata = meta.to_string().into_bytes();
+        self.metadata.len()
+    }
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn metadata() -> *const u8 {
     JOB.with_borrow(|job| job.metadata.as_ptr())
-}
-#[unsafe(no_mangle)]
-pub extern "C" fn segments() -> *const [f32; 15] {
-    JOB.with_borrow(|job| job.model.segments.as_ptr())
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn medium(rgb: u32, clear: f64, reference: f64, scatter: f64) -> *const f64 {
@@ -64,21 +216,38 @@ pub extern "C" fn medium(rgb: u32, clear: f64, reference: f64, scatter: f64) -> 
 }
 
 #[derive(serde::Deserialize)]
-#[serde(tag = "op")]
+#[serde(tag = "op", content = "data")]
 enum Operation {
+    Begin {
+        volumes: Vec<Volume>,
+        min_z: f64,
+        tools: Vec<u8>,
+        mixing: Mixing,
+        wait_seed: bool,
+        wait_mix: bool,
+    },
+    Seed {
+        seed: u32,
+    },
+    Apply {},
+    Planned {
+        spiral: bool,
+        volume: usize,
+        index: usize,
+        layer: slice::Layer,
+    },
+    End {
+        spectrum: Option<HashMap<u8, Alternating>>,
+    },
     Layer {
+        #[serde(default)]
+        emit: bool,
         volume: usize,
         start: bool,
         settings: SliceSettings,
         index: usize,
         height: f64,
         sections: Vec<Loops>,
-    },
-    Texture {
-        points: Vec<DVec2>,
-        spacing: f64,
-        thickness: f64,
-        seed: u32,
     },
     Spiral {
         previous: Vec<DVec2>,
@@ -91,7 +260,66 @@ impl Job {
     fn slice(&mut self) -> anyhow::Result<Vec<u8>> {
         let input: Operation = serde_json::from_slice(&self.input)?;
         Ok(match input {
+            Operation::Begin {
+                volumes,
+                min_z,
+                tools,
+                mixing,
+                wait_seed,
+                wait_mix,
+            } => {
+                self.model = Model {
+                    tools,
+                    mixing,
+                    ..Default::default()
+                };
+                self.batch = Batch {
+                    volumes,
+                    min_z,
+                    wait_seed,
+                    ..Default::default()
+                };
+                self.batch.output.defer = wait_mix;
+                vec![]
+            }
+            Operation::Seed { seed } => {
+                self.batch.output.seed = seed;
+                for (volume, index, layer) in &mut self.batch.pending {
+                    if let Some(fuzzy) = self.batch.volumes[*volume].fuzzy {
+                        self.batch.output.texture(layer, *index, fuzzy)?;
+                    }
+                }
+                serde_json::to_vec(&self.batch.output.seed)?
+            }
+            Operation::Apply {} => {
+                for (volume, index, layer) in std::mem::take(&mut self.batch.pending) {
+                    self.batch
+                        .emit(&mut self.model, volume, index, layer, false)?;
+                }
+                vec![]
+            }
+            Operation::Planned {
+                index,
+                layer,
+                spiral,
+                volume,
+            } => {
+                self.batch
+                    .emit(&mut self.model, volume, index, layer, spiral)?;
+                vec![]
+            }
+            Operation::End { spectrum } => {
+                if let Some(mixes) = spectrum {
+                    self.model.mixing.spectrum = mixes;
+                    self.batch.output.flush(&mut self.model)?;
+                }
+                drain(&mut self.model);
+                serde_json::to_vec(
+                    &serde_json::json!({"layers":self.model.layers,"tools":self.model.tools,"spectrum":self.model.mixing.spectrum}),
+                )?
+            }
             Operation::Layer {
+                emit,
                 volume,
                 start,
                 settings,
@@ -111,16 +339,22 @@ impl Job {
                     Ok(slice::paths(&section))
                 })?;
                 anyhow::ensure!(sections.next().is_none(), "Unexpected slice contour.");
-                serde_json::to_vec(&layer)?
-            }
-            Operation::Texture {
-                points,
-                spacing,
-                thickness,
-                mut seed,
-            } => {
-                let textured = slice::texture(&points, spacing, thickness, &mut seed)?;
-                serde_json::to_vec(&(textured, seed))?
+                if emit {
+                    if self.batch.wait_seed {
+                        self.batch.pending.push((volume, index, layer));
+                    } else {
+                        self.batch.emit(
+                            &mut self.model,
+                            volume,
+                            index,
+                            layer,
+                            settings.spiral_vase,
+                        )?;
+                    }
+                    vec![]
+                } else {
+                    serde_json::to_vec(&layer)?
+                }
             }
             Operation::Spiral {
                 previous,
@@ -143,5 +377,149 @@ pub extern "C" fn slice() -> usize {
                 .into_bytes()
         });
         job.metadata.len()
+    })
+}
+
+// Manifold and the browser's spatial index consume packed Float32 vertices.
+// Transfer geometry separately from the small project description.
+#[link(wasm_import_module = "host")]
+unsafe extern "C" {
+    fn geometry(volume: usize, xyz: *const f32, count: usize, tools: *const u8);
+}
+
+fn send_mesh(volume: usize, faces: &[slice::Triangle], tools: Option<&[u8]>) {
+    let points: Vec<_> = faces
+        .iter()
+        .map(|t| t.map(|p| p.map(|x| x as f32)))
+        .collect();
+    unsafe {
+        geometry(
+            volume,
+            points.as_ptr().cast(),
+            faces.len(),
+            tools.map_or(std::ptr::null(), <[u8]>::as_ptr),
+        )
+    }
+}
+fn import(bytes: &[u8], kind: u32, mtl: &[u8]) -> anyhow::Result<serde_json::Value> {
+    use serde_json::json;
+    match kind {
+        0 => {
+            let faces =
+                slice::import::stl(bytes).map_err(|e| anyhow::anyhow!("Invalid STL mesh. {e}"))?;
+            send_mesh(0, &faces, None);
+            Ok(json!({"volumes":[{"tool":0}]}))
+        }
+        1 => {
+            let obj = slice::import::obj(bytes, mtl)?;
+            send_mesh(0, &obj.faces, None);
+            if obj.colors.len() > 1 {
+                send_mesh(0, &obj.faces, Some(&obj.tools));
+            }
+            Ok(json!({"volumes":[{"tool":0}],"colors":obj.colors}))
+        }
+        2 => {
+            let (model, groups) = slice::project::read(bytes)?;
+            let mut volumes = vec![];
+            for (i, g) in groups.into_iter().enumerate() {
+                volumes.push(json!({"tool":g.tool,"fuzzy":g.fuzzy}));
+                for faces in g.meshes {
+                    send_mesh(i, &faces, None);
+                }
+                if !g.paint.is_empty() {
+                    let mut points = Vec::with_capacity(g.paint.len());
+                    let mut tools = Vec::with_capacity(g.paint.len());
+                    for face in g.paint {
+                        points.push(face.0.map(|p| p.as_vec3().to_array()));
+                        tools.push(face.1);
+                    }
+                    unsafe { geometry(i, points.as_ptr().cast(), points.len(), tools.as_ptr()) }
+                }
+            }
+            Ok(json!({"volumes":volumes,"colors":model.colors(),"mixing":model.mixing}))
+        }
+        _ => anyhow::bail!("Unknown mesh type."),
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn mesh(kind: u32, len: usize) -> usize {
+    JOB.with_borrow_mut(|job| {
+        let (bytes, mtl) = job.input.split_at(len);
+        let result =
+            import(bytes, kind, mtl).unwrap_or_else(|e| serde_json::json!({"error":e.to_string()}));
+        job.input = vec![];
+        job.metadata = result.to_string().into_bytes();
+        job.metadata.len()
+    })
+}
+
+// The host packs one Float32 XYZ triple per vertex followed by welded u32 indices.
+#[unsafe(no_mangle)]
+pub extern "C" fn repair(vertices: usize, vase: bool, project: bool) -> usize {
+    JOB.with_borrow_mut(|job| {
+        let (points, indices) = job.input.split_at(vertices * 12);
+        let points = points
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|p| {
+                glam::DVec3::from_array(std::array::from_fn(|i| {
+                    f32::from_le_bytes(p.as_chunks::<4>().0[i]) as f64
+                }))
+            })
+            .collect();
+        let faces = indices
+            .as_chunks::<12>()
+            .0
+            .iter()
+            .map(|p| std::array::from_fn(|i| u32::from_le_bytes(p.as_chunks::<4>().0[i])))
+            .collect();
+        job.input = vec![];
+        let result = match slice::repair::repair(points, faces, vase, project) {
+            Ok((mesh, kind)) => {
+                send_mesh(0, &mesh, None);
+                serde_json::json!({"kind":kind})
+            }
+            Err(e) => serde_json::json!({"error":e.to_string()}),
+        };
+        job.metadata = result.to_string().into_bytes();
+        job.metadata.len()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sample(n: usize) -> *mut [f32; 15] {
+    JOB.with_borrow_mut(|j| {
+        j.sample.resize(n, [0.; 15]);
+        j.sample.as_mut_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn rings(next: f32) {
+    JOB.with_borrow_mut(|j| j.beads.add(&j.sample, next))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn profile() -> *const f64 {
+    JOB.with_borrow_mut(|j| {
+        j.profile = std::mem::take(&mut j.beads).profile();
+        j.profile.as_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn parts(n: usize) -> *mut [f64; 9] {
+    JOB.with_borrow_mut(|j| {
+        j.parts.resize(n, [0.; 9]);
+        j.parts.as_mut_ptr()
+    })
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn stack() -> *const f32 {
+    JOB.with_borrow_mut(|j| {
+        j.stack = material::stack(
+            j.parts
+                .iter()
+                .map(|p| (p[0], std::array::from_fn(|i| p[i + 1] as f32))),
+        );
+        j.stack.as_ptr()
     })
 }

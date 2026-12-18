@@ -227,7 +227,7 @@ export async function renderer(
     { device, ctx, format, module, uniforms, volume, canvasUsage },
     probe,
     oakImage,
-    colorMixMedium,
+    { colorMixMedium, stackColor },
   ] = await Promise.all([
     prepareGPU(canvas, onError),
     fetch(studioURL).then((response) => {
@@ -1091,17 +1091,7 @@ export async function renderer(
       for (const [id, parts] of model.sublayers) {
         const slots = parts.map((p) => tools.indexOf(p.tool));
         if (slots.includes(-1)) continue;
-        for (let c = 0; c < 3; c++) {
-          let k = 0,
-            scatter = 0;
-          for (const [i, { ratio }] of parts.entries()) {
-            const offset = media + slots[i] * 8 + c;
-            k += ratio * u[offset];
-            scatter += ratio * u[offset + 4];
-          }
-          const den = k + scatter + Math.sqrt(k * (k + 2 * scatter));
-          u[stacks + (id + 1) * 4 + c] = den ? scatter / den : 1;
-        }
+        u.set(stackColor(u, media, slots, parts), stacks + (id + 1) * 4);
       }
     }
     if (temporal) {

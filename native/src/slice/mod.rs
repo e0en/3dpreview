@@ -1,16 +1,14 @@
 //! Preview slicing in millimetres. The web worker supplies repaired contours
 //! and the native importer intersects triangles directly.
 mod infill;
-#[cfg(not(target_arch = "wasm32"))]
 mod mesh;
-#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod output;
 pub use mesh::Triangle;
-#[cfg(not(target_arch = "wasm32"))]
-mod import;
-#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod import;
 mod paint;
-#[cfg(not(target_arch = "wasm32"))]
-mod project;
+pub(crate) mod project;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod repair;
 use anyhow::{Result, ensure};
 use clipper2_rust::{
     EndType, FillRule, JoinType, PathsD, PointD, difference_d, inflate_paths_d, intersect_d,
@@ -59,7 +57,7 @@ impl Default for SliceSettings {
     }
 }
 
-#[derive(Clone, Copy, Serialize, PartialEq)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub(crate) enum Role {
     Outer,
     Inner,
@@ -68,12 +66,12 @@ pub(crate) enum Role {
     Dense,
     Top,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Road {
     pub points: Vec<DVec2>,
     pub role: Role,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Layer {
     pub z: f64,
@@ -261,7 +259,7 @@ impl Window {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Turn {
     pub points: Vec<DVec2>,
@@ -347,7 +345,7 @@ pub(crate) fn texture(
     Ok(out)
 }
 
-#[derive(Clone, Copy, Deserialize, Debug)]
+#[derive(Clone, Copy, Deserialize, Serialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct FuzzySkin {
     pub spacing: f64,

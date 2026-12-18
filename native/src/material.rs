@@ -34,3 +34,20 @@ pub(crate) fn medium(rgb: [u8; 3], clear: f64, reference: f64, scatter: f64) -> 
     out[7] = if reference > 0. { scatter } else { 0. };
     out
 }
+
+// Each physical medium uses the same eight floats as the WGSL scene buffer.
+pub(crate) fn stack(parts: impl Iterator<Item = (f64, [f32; 8])>) -> [f32; 3] {
+    let mut absorption = [0.; 3];
+    let mut scatter = [0.; 3];
+    for (ratio, medium) in parts {
+        for c in 0..3 {
+            absorption[c] += ratio * medium[c] as f64;
+            scatter[c] += ratio * medium[4 + c] as f64;
+        }
+    }
+    std::array::from_fn(|c| {
+        let (k, s) = (absorption[c], scatter[c]);
+        let den = k + s + (k * (k + 2. * s)).sqrt();
+        if den > 0. { (s / den) as f32 } else { 1. }
+    })
+}

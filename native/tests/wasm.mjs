@@ -2,49 +2,78 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { openBgcode } from "@chestnutlabs/gcode-bgcode";
-import { parse } from "../../src/path.ts";
-import { colorMix, colorMixMedium } from "../../src/material.ts";
+import { binary, parse } from "./bridge.mjs";
+import { instantiate } from "../../src/bridge.ts";
+import { createHash } from "node:crypto";
+import { colorMix, rgb } from "../../src/material.ts";
 
-const binary = readFileSync(
-  new URL(
-    "../target/wasm32-unknown-unknown/release/fdm_preview.wasm",
-    import.meta.url,
-  ),
-);
-const {
-  instance: { exports: core },
-} = await WebAssembly.instantiate(binary);
-test("WASM matches web paths for the eight-tool Benchy", async () => {
-  const { gcode } = await openBgcode(
-    readFileSync(
-      new URL("../../public/benchy-indx-8t.bgcode", import.meta.url),
-    ),
+const core = instantiate(binary);
+test("streamed BGCode and independently decoded G-code match the original Benchy segments", async () => {
+  const bytes = readFileSync(
+    new URL("../../public/benchy-indx-8t.bgcode", import.meta.url),
   );
-  const m = parse(gcode);
-  const p = core.input(gcode.length);
-  new Uint8Array(core.memory.buffer, p, gcode.length).set(gcode);
-  const length = core.parse();
-  const meta = JSON.parse(
-    new TextDecoder().decode(
-      new Uint8Array(core.memory.buffer, core.metadata(), length),
-    ),
+  const { gcode } = await openBgcode(bytes);
+  const a = parse(gcode);
+  const b = parse(bytes, undefined, undefined, 0, "8t.bgcode");
+  assert.deepEqual(a.layers, b.layers);
+  assert.deepEqual(a.tools, b.tools);
+  for (const model of [a, b]) {
+    assert.ok(model.chunks.length > 1);
+    const digest = createHash("sha256");
+    for (const chunk of model.chunks) digest.update(chunk);
+    assert.equal(
+      digest.digest("hex"),
+      "261c9b6998189c580d8b40f77b7819dfbf69b094cfccd68ab26df03f1514844d",
+    );
+  }
+  bytes[bytes.length - 1] ^= 1;
+  assert.throws(
+    () => parse(bytes, undefined, undefined, 0, "bad.bgcode"),
+    /checksum/,
   );
-  assert.deepEqual(meta.layers, m.layers);
-  assert.deepEqual(meta.tools, m.tools);
-  const data = new Float32Array(
-    core.memory.buffer,
-    core.segments(),
-    meta.layers.at(-1) * 15,
-  );
-  let i = 0;
-  for (const chunk of m.chunks)
-    for (const value of chunk) {
-      if (!(Math.abs(data[i] - value) < 1e-5))
-        assert.fail("segment mismatch at field " + i);
-      i++;
-    }
-  assert.equal(i, data.length);
 });
+
+test("a G-code command crossing the read buffer keeps tool, origin and extrusion state", () => {
+  const prefix = "M83\nT2\nG0 X10 Z0.2\nG92 X0\n;";
+  const suffix = "\nG1X1.25Y-.5E1\nG1X2E1";
+  const split = prefix + " ".repeat(256 * 1024 - prefix.length - 6) + suffix;
+  const encode = (text) => new TextEncoder().encode(text);
+  const model = parse(encode(split));
+  assert.deepEqual(model, parse(encode(prefix + suffix)));
+  assert.deepEqual(model.tools, [2]);
+  assert.equal(model.chunks[0][3 * 15 + 3], 11.25);
+});
+
+// Independent reference for the Rust implementation.
+// Invert a 1 mm Kubelka–Munk slab once per slot. Use the linear swatch as
+// thick-layer reflectance and its relative tint for the transmitted light.
+function colorMixMedium(color, clear, reference = 0, scatter = 1) {
+  const pigment = rgb(color).map((c) =>
+    c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4,
+  );
+  const peak = Math.max(...pigment, 1e-6);
+  const absorption = [];
+  const scattering = [];
+  // Match desktop bodyAlbedo at the catalogued transmission. Moving the
+  // transparency slider changes optical depth without changing the dye.
+  const k = reference > 0 && reference < 100 ? -Math.log(reference / 100) : 0;
+  for (const channel of pigment) {
+    const dye = Math.max(1e-6, channel / peak);
+    const albedo = k ? (channel * k) / (k - Math.log(dye)) : channel;
+    // A clipped display channel does not imply zero spectral transmission.
+    const t = Math.max(1e-6, (clear / 100) * (k ? dye : Math.max(0.04, dye)));
+    // Match desktop materialMedium. Scattering changes the reflected
+    // fraction only for light that can travel through the pigment.
+    const odds = scatter + t * (1 - albedo) * (1 - scatter);
+    const r = Math.min(1, (scatter * albedo) / odds);
+    const u = 1 - r * r;
+    const b = Math.log(Math.max(1, (u + Math.hypot(u, 2 * r * t)) / (2 * t)));
+    absorption.push((b * (1 - r)) / (1 + r));
+    scattering.push(u < 0.001 ? 1 / t - 1 : (2 * r * b) / u);
+  }
+  return { absorption, scattering };
+}
+
 test("WASM matches the optical coefficients of the web presets", () => {
   for (const {
     optics: { color, reference, scatter },
@@ -70,8 +99,8 @@ test("WASM matches the optical coefficients of the web presets", () => {
   }
 });
 
-function slice(request) {
-  const bytes = new TextEncoder().encode(JSON.stringify(request));
+function slice({ op, ...data }) {
+  const bytes = new TextEncoder().encode(JSON.stringify({ op, data }));
   const p = core.input(bytes.length);
   new Uint8Array(core.memory.buffer, p, bytes.length).set(bytes);
   const len = core.slice();

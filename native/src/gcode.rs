@@ -76,11 +76,58 @@ impl Path {
     }
 }
 
-pub(super) fn parse(mut input: impl BufRead, palette: crate::Palette) -> Result<Model> {
+// Scan compact words like X1.2Y-.5E3 without treating E as an exponent.
+// Each accepted substring starts and ends at an ASCII byte boundary.
+fn fields(cmd: &str) -> impl Iterator<Item = (u8, &str)> {
+    let bytes = cmd.as_bytes();
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i < bytes.len() {
+            let axis = bytes[i];
+            i += 1;
+            if !matches!(axis, b'X' | b'Y' | b'Z' | b'E' | b'I' | b'J' | b'R') {
+                continue;
+            }
+            while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                i += 1;
+            }
+            let start = i;
+            if matches!(bytes.get(i), Some(b'+' | b'-')) {
+                i += 1;
+            }
+            let digits = i;
+            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+            if bytes.get(i) == Some(&b'.') {
+                i += 1;
+                while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                    i += 1;
+                }
+                if i == digits + 1 {
+                    continue;
+                }
+            }
+            if i > digits {
+                return Some((axis, &cmd[start..i]));
+            }
+        }
+        None
+    })
+}
+
+pub(super) fn parse(input: impl BufRead, palette: crate::Palette) -> Result<Model> {
+    parse_stream(input, palette, |_| {})
+}
+
+pub(super) fn parse_stream(
+    mut input: impl BufRead,
+    palette: crate::Palette,
+    mut drain: impl FnMut(&mut Model),
+) -> Result<Model> {
     let change = Regex::new(
         r"^(?:T|M1020[[:space:]]+S|M621[[:space:]]+S|MMU_CHANGE_TOOL[[:space:]]+TOOL=|ACTIVATE_EXTRUDER[[:space:]]+EXTRUDER=EXTRUDER)(-?[0-9]+)A?(?:[[:space:]]|\*|$)",
     )?;
-    let field = Regex::new(r"([XYZEIJR])[[:space:]]*([+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+))")?;
     let mut path = Path {
         model: Model {
             palette,
@@ -98,11 +145,14 @@ pub(super) fn parse(mut input: impl BufRead, palette: crate::Palette) -> Result<
     let (mut flush, mut wipe, mut skip, mut stopped) = (false, false, false, false);
     let mut line = Vec::new();
     loop {
+        if path.model.segments.len() >= 65536 {
+            drain(&mut path.model);
+        }
         line.clear();
         if input.by_ref().take(1048577).read_until(b'\n', &mut line)? == 0 {
             break;
         }
-        ensure!(line.len() <= 1048576, "G-code line too long");
+        ensure!(line.len() <= 1048576, "G-code line too long.");
         if let Some(comment) = String::from_utf8_lossy(&line)
             .trim_start()
             .strip_prefix(';')
@@ -183,7 +233,9 @@ pub(super) fn parse(mut input: impl BufRead, palette: crate::Palette) -> Result<
             s.trim_start_matches(|c: char| c.is_ascii_digit())
                 .trim_start()
         });
-        if let Some(c) = change.captures(cmd) {
+        if !cmd.starts_with('G')
+            && let Some(c) = change.captures(cmd)
+        {
             path.finish()?;
             path.tool = c[1].parse().unwrap_or(255);
             continue;
@@ -210,16 +262,16 @@ pub(super) fn parse(mut input: impl BufRead, palette: crate::Palette) -> Result<
             _ => continue,
         }
         let (mut q, mut next_e, mut ij, mut r) = (p, e, DVec2::ZERO, 0.);
-        for c in field.captures_iter(cmd) {
-            let n = c[2].parse::<f64>().context("invalid coordinate")?;
-            ensure!(n.abs() <= 1e9, "invalid coordinate");
-            match &c[1] {
-                "E" => next_e = if relative_e && op != "G92" { e + n } else { n },
-                "I" => ij.x = n,
-                "J" => ij.y = n,
-                "R" => r = n,
+        for (axis, number) in fields(&cmd[op.len()..]) {
+            let n = number.parse::<f64>().context("Invalid coordinate.")?;
+            ensure!(n.abs() <= 1e9, "Invalid coordinate.");
+            match axis {
+                b'E' => next_e = if relative_e && op != "G92" { e + n } else { n },
+                b'I' => ij.x = n,
+                b'J' => ij.y = n,
+                b'R' => r = n,
                 axis => {
-                    let k = (axis.as_bytes()[0] - b'X') as usize;
+                    let k = (axis - b'X') as usize;
                     if op == "G92" {
                         origin[k] = p[k] - n
                     } else {
@@ -248,8 +300,8 @@ pub(super) fn parse(mut input: impl BufRead, palette: crate::Palette) -> Result<
     }
     path.finish()?;
     ensure!(
-        !path.model.segments.is_empty(),
-        "no printable extrusion paths"
+        !path.model.layers.is_empty(),
+        "No extrusion paths found. Choose a sliced G-code file."
     );
     Ok(path.model)
 }

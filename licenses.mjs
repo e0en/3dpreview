@@ -10,7 +10,6 @@ const libraries = [
   "mediabunny",
   "three",
   "three-mesh-bvh",
-  "xmlchars",
   "@chestnutlabs/gcode-bgcode",
   "@chestnutlabs/gcode-containers",
   "@chestnutlabs/toolpath-core",
@@ -18,7 +17,6 @@ const libraries = [
 const licenses = libraries.map(
   (n) => n + "\n" + readFileSync("node_modules/" + n + "/LICENSE", "utf8"),
 );
-licenses.push("saxes\n" + readFileSync("assets/saxes-LICENSE", "utf8"));
 for (const lib of ["occt-import-js", "occt"])
   licenses.push(
     lib +

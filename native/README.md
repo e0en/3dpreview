@@ -111,4 +111,4 @@ Keep one handle per serial caller. Create it with `fdm_create`, load a file with
 
 ## Verify
 
-From `native/`, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`. Run `cargo test -- --include-ignored` with Node.js, the web dependencies and a GPU for browser parity, padded readback, layer visibility and mixed-color rendering. From the web root, install the Rust target using `rustup target add wasm32-unknown-unknown` and run `npm test` for the browser build, WASM parity tests and offline Chromium tests.
+From `native/`, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`. Build the WASM module with `npm run core` from the web root first, then run `cargo test -- --include-ignored` from `native/` with Node.js, the web dependencies and a GPU for browser parity, padded readback, layer visibility and mixed-color rendering. From the web root, install the Rust target using `rustup target add wasm32-unknown-unknown` and run `npm test` for the browser build, WASM parity tests and offline Chromium tests.

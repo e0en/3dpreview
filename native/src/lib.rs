@@ -1,5 +1,5 @@
 //! Native FDM preview. Distances are in millimetres.
-#[cfg(not(target_arch = "wasm32"))]
+mod bgcode;
 mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
@@ -7,7 +7,6 @@ mod ffi;
 mod finish;
 mod gcode;
 mod material;
-#[cfg(not(target_arch = "wasm32"))]
 mod mixing;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -50,10 +49,10 @@ impl Feature {
 pub struct Model {
     // path() in print.wgsl and deposit() in density.wgsl share this layout.
     segments: Vec<[f32; 15]>,
+    emitted: usize,
     layers: Vec<usize>,
     tools: Vec<u8>,
     palette: Palette,
-    #[cfg(not(target_arch = "wasm32"))]
     mixing: mixing::Mixing,
     low: DVec3,
     high: DVec3,

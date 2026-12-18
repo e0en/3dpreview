@@ -350,26 +350,19 @@ impl Renderer {
             }
         }
         if !m.mixing.stacks.is_empty() {
-            data[FRAME..FRAME + 2].copy_from_slice(&crate::mixing::bead_profile(&m.segments));
+            data[FRAME..FRAME + 2].copy_from_slice(
+                &crate::mixing::Beads::from_segments(&m.segments)
+                    .profile()
+                    .map(|x| x as f32),
+            );
             for (&id, parts) in &m.mixing.stacks {
-                let mut absorption = [0.; 3];
-                let mut scatter = [0.; 3];
-                for &(tool, ratio) in parts {
-                    let Some(slot) = m.tools.iter().position(|&t| t == tool) else {
-                        continue;
-                    };
+                let color = crate::material::stack(parts.iter().filter_map(|&(tool, ratio)| {
+                    let slot = m.tools.iter().position(|&t| t == tool)?;
                     let offset = MATERIALS + 256 + slot * 8;
-                    for c in 0..3 {
-                        absorption[c] += ratio * data[offset + c] as f64;
-                        scatter[c] += ratio * data[offset + 4 + c] as f64;
-                    }
-                }
+                    Some((ratio, data[offset..offset + 8].try_into().unwrap()))
+                }));
                 let offset = MATERIALS + 512 + (id as usize + 1) * 4;
-                for c in 0..3 {
-                    let (k, s) = (absorption[c], scatter[c]);
-                    let den = k + s + (k * (k + 2. * s)).sqrt();
-                    data[offset + c] = if den > 0. { (s / den) as f32 } else { 1. };
-                }
+                data[offset..offset + 3].copy_from_slice(&color);
             }
         }
         Ok(self.device.create_buffer_init(&util::BufferInitDescriptor {

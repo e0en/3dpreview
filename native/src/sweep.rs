@@ -34,7 +34,7 @@ impl Station {
     }
 }
 
-// Match seam.ts. The restart recess and stop ridge are sampled by distance,
+// The restart recess and stop ridge are sampled by distance,
 // independent of how the slicer splits the wall into moves.
 fn seam(path: &[Station]) -> Option<Vec<Station>> {
     let a = path[0];
@@ -171,7 +171,7 @@ impl Model {
         let slot = match self.tools.iter().position(|&t| t == tool) {
             Some(i) => i,
             None => {
-                ensure!(self.tools.len() < 32, "at most 32 filaments");
+                ensure!(self.tools.len() < 32, "Up to 32 filaments are supported.");
                 self.tools.push(tool);
                 self.tools.len() - 1
             }
@@ -186,7 +186,8 @@ impl Model {
         let mut previous = None::<Station>;
         let mut along = spiral.as_deref().copied().unwrap_or(0.);
         let continuing = along > 0.;
-        let run = if continuing { self.run - 1 } else { self.run };
+        let mut last_end = None;
+        let mut run = if continuing { self.run - 1 } else { self.run };
         let emit = |b: Station| {
             let Some(a) = previous.replace(b) else { return };
             if a.distance(b.p) < 0.0001 {
@@ -195,13 +196,18 @@ impl Model {
             let d = b.p - a.p;
             let angle = d.y.atan2(d.x);
             let mut incoming = angle as f32;
-            if continuing || self.segments.len() > start {
+            if last_end.is_some_and(|point| point != a.p) {
+                // A skipped short move separates two otherwise adjacent sweeps.
+                run += 1;
+                along = 0.;
+            } else if continuing || self.segments.len() > start {
                 let prior = self.segments.last_mut().unwrap();
                 incoming = bisector(prior[10], angle);
                 prior[10] = incoming;
             }
+            last_end = Some(b.p);
             let top = path[0].p.z.max(b.p.z);
-            if self.segments.is_empty()
+            if self.emitted == 0 && self.segments.is_empty()
                 || marker.map_or(top > self.level + 0.5 * path[0].h, |next| {
                     next && self.segments.len() == start
                 })
@@ -211,7 +217,7 @@ impl Model {
             }
             let low = (a.p - DVec3::Z * a.h).min(b.p - DVec3::Z * b.h);
             let high = a.p.max(b.p);
-            if self.segments.is_empty() {
+            if self.emitted == 0 && self.segments.is_empty() {
                 self.low = low;
                 self.high = high;
             }
@@ -236,7 +242,7 @@ impl Model {
                 b.w as f32,
                 b.h as f32,
             ]);
-            *self.layers.last_mut().unwrap() = self.segments.len();
+            *self.layers.last_mut().unwrap() = self.emitted + self.segments.len();
             along += d.length();
         };
         if let Some(distance) = spiral {
@@ -257,4 +263,24 @@ impl Model {
         self.run = run + 1;
         Ok(())
     }
+}
+
+#[test]
+fn skipped_submicron_move_breaks_continuity() -> Result<()> {
+    let mut model = Model::default();
+    let path = [(0., 0.), (1., 0.), (1.00001, 0.), (1., 2.)].map(|(x, y)| Station {
+        p: DVec3::new(x, y, 0.2),
+        w: 0.45,
+        h: 0.2,
+    });
+    model.append(&path, 0, Feature::Other, None)?;
+    let pair = model
+        .segments()
+        .windows(2)
+        .find(|s| s[0][12] != s[1][12])
+        .unwrap();
+    assert_eq!(pair[1][11], 0.);
+    assert_eq!(pair[0][10], 0.);
+    assert!(pair[1][9] > 1.5);
+    Ok(())
 }

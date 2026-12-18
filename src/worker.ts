@@ -1,4 +1,4 @@
-import { parseCore } from "./core.ts";
+import { parseCore, reuseModule } from "./core.ts";
 import { memoryWarning } from "./memory.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
 import { read, checkFileSize, rotationBounds } from "./path.ts";
@@ -27,6 +27,7 @@ self.onmessage = async ({
 }) => {
   try {
     if ("range" in data) {
+      if (data.module) reuseModule(data.module);
       const { sliceRange } = await import("./slice.ts");
       const model = await sliceRange(data);
       self.postMessage(

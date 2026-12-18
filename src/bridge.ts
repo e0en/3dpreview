@@ -1,0 +1,274 @@
+import { detectColorMix } from "./material.ts";
+import { chunkSize, stride, type Model, type ReportMemory } from "./path.ts";
+import { Palette } from "./palette.ts";
+
+type Core = {
+  memory: WebAssembly.Memory;
+  input(length: number): number;
+  repair(vertices: number, vase: boolean, project: boolean): number;
+  mesh(kind: number, len: number): number;
+  stream(binary: boolean, len: number, archive: boolean): number;
+  slice(): number;
+  metadata(): number;
+
+  parts(count: number): number;
+  stack(): number;
+  sample(count: number): number;
+  rings(next: number): void;
+  profile(): number;
+  medium(
+    color: number,
+    clear: number,
+    reference: number,
+    scatter: number,
+  ): number;
+};
+
+type Geometry = {
+  meshes: Float32Array[];
+  positions?: Float32Array;
+  tools?: Uint8Array;
+};
+type Description = {
+  colors?: string[];
+  volumes: {
+    tool: number;
+    fuzzy?: { spacing: number; thickness: number; all: boolean };
+  }[];
+  mixing?: import("./palette.ts").Mixing;
+};
+
+export function instantiate(
+  module: WebAssembly.Module,
+  source?: Uint8Array,
+  emit?: (chunk: Float32Array) => void,
+  paint?: (
+    volume: number,
+    x: number,
+    y: number,
+    z: number,
+    depth: number,
+  ) => number,
+  groups: Geometry[] = [],
+) {
+  const host = {
+    geometry(index: number, ptr: number, count: number, tools: number) {
+      const g = (groups[index] ??= { meshes: [] });
+      const positions = new Float32Array(
+        core.memory.buffer,
+        ptr,
+        9 * count,
+      ).slice();
+      if (tools) {
+        g.positions = positions;
+        g.tools = new Uint8Array(core.memory.buffer, tools, count).slice();
+      } else g.meshes.push(positions);
+    },
+    paint: paint ?? (() => 0),
+    read(ptr: number, length: number, position: number): number {
+      const bytes = source!.subarray(position, position + length);
+      new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes);
+
+      return bytes.length;
+    },
+    output(ptr: number, count: number) {
+      for (let i = 0; i < count; i += chunkSize)
+        emit!(
+          new Float32Array(
+            core.memory.buffer,
+            ptr + i * stride * 4,
+            Math.min(count - i, chunkSize) * stride,
+          ).slice(),
+        );
+    },
+  };
+  const instance = new WebAssembly.Instance(module, { host });
+  const core = instance.exports as unknown as Core;
+  return core;
+}
+
+export function parseStream(
+  module: WebAssembly.Module,
+  bytes: Uint8Array,
+  name: string,
+  plate?: string,
+  report?: ReportMemory,
+  sourceBytes = bytes.length,
+): { model: Model } | { plates: string[] } {
+  const chunks: Float32Array[] = [];
+  let used = sourceBytes;
+  const core = instantiate(module, bytes, (chunk) => {
+    chunks.push(chunk);
+    used += chunk.byteLength;
+    report?.(used + core.memory.buffer.byteLength);
+  });
+  const archive = /\.3mf$/i.test(name);
+  if (archive && plate) {
+    const encoded = new TextEncoder().encode(plate);
+    const ptr = core.input(encoded.length);
+    new Uint8Array(core.memory.buffer, ptr, encoded.length).set(encoded);
+  }
+  const size = core.stream(/\.bgcode$/i.test(name), bytes.length, archive);
+  const meta = JSON.parse(
+    new TextDecoder().decode(
+      new Uint8Array(core.memory.buffer, core.metadata(), size),
+    ),
+  );
+  if (meta.error) throw Error(meta.error);
+  if (meta.plates) return { plates: meta.plates };
+  const palette = Palette.fromMesh(meta.colors);
+  const { layers, tools, low, high } = meta;
+  const colors = palette.colors;
+  const model: Model = { layers, tools, low, high, chunks, colors };
+  const binaryName = meta.settings.plate
+    ? name + " " + meta.settings.plate
+    : name;
+  if (/\.bgcode$/i.test(binaryName))
+    model.colorMix = detectColorMix(tools, colors, binaryName, meta.settings);
+  return { model };
+}
+
+// Worker-local memory is reused across calls. Copy the JSON before the next
+// call can grow Wasm memory or replace the output buffer.
+export function slicer(
+  module: WebAssembly.Module,
+  paint: (
+    volume: number,
+    x: number,
+    y: number,
+    z: number,
+    depth: number,
+  ) => number,
+) {
+  let chunks: Float32Array[] = [];
+  let report: ReportMemory | undefined;
+  let used = 0;
+  const groups: Geometry[] = [];
+  const core = instantiate(
+    module,
+    undefined,
+    (chunk) => {
+      chunks.push(chunk);
+      used += chunk.byteLength;
+      report?.(used + core.memory.buffer.byteLength);
+    },
+    paint,
+    groups,
+  );
+  const encode = new TextEncoder(),
+    decode = new TextDecoder();
+  function send<T = void>({
+    op,
+    ...data
+  }: {
+    op: string;
+    [key: string]: unknown;
+  }): T {
+    const bytes = encode.encode(JSON.stringify({ op, data }));
+    const ptr = core.input(bytes.length);
+    new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes);
+    const length = core.slice();
+    return result<T>(length);
+  }
+  function result<T>(length: number): T {
+    if (!length) return undefined as T;
+    const result = JSON.parse(
+      decode.decode(
+        new Uint8Array(core.memory.buffer, core.metadata(), length),
+      ),
+    );
+    if (result.error) throw Error(result.error);
+    return result;
+  }
+  return {
+    module,
+    send,
+    beadProfile(chunks: Float32Array[]): [number, number] {
+      for (const [i, chunk] of chunks.entries()) {
+        const ptr = core.sample(chunk.length / stride);
+        new Float32Array(core.memory.buffer, ptr, chunk.length).set(chunk);
+        core.rings(chunks[i + 1]?.[12] ?? NaN);
+      }
+      const ptr = core.profile();
+      const [width, height] = new Float64Array(core.memory.buffer, ptr, 2);
+      return [width, height];
+    },
+    repair(
+      vertices: Float32Array,
+      indices: Uint32Array,
+      vase: boolean,
+      project: boolean,
+    ) {
+      const ptr = core.input(vertices.byteLength + indices.byteLength);
+      new Float32Array(core.memory.buffer, ptr, vertices.length).set(vertices);
+      new Uint32Array(
+        core.memory.buffer,
+        ptr + vertices.byteLength,
+        indices.length,
+      ).set(indices);
+      const { kind } = result<{ kind: Model["repair"] }>(
+        core.repair(vertices.length / 3, vase, project),
+      );
+      return { kind, positions: groups.pop()!.meshes[0] };
+    },
+    geometry(bytes: Uint8Array, kind: number, mtl: string) {
+      const library = encode.encode(mtl);
+      const ptr = core.input(bytes.length + library.length);
+      const input = new Uint8Array(
+        core.memory.buffer,
+        ptr,
+        bytes.length + library.length,
+      );
+      input.set(bytes);
+      input.set(library, bytes.length);
+      const description = result<Description>(core.mesh(kind, bytes.length));
+      return { ...description, groups: groups.splice(0) };
+    },
+    reset(callback?: ReportMemory, base = 0) {
+      chunks = [];
+      report = callback;
+      used = base;
+    },
+    take() {
+      const result = chunks;
+      chunks = [];
+      return result;
+    },
+  };
+}
+
+export function optics(module: WebAssembly.Module) {
+  const core = instantiate(module);
+  return {
+    colorMixMedium(color: string, clear: number, reference = 0, scatter = 1) {
+      const offset = core.medium(
+        Number.parseInt(color.slice(1), 16),
+        clear,
+        reference,
+        scatter,
+      );
+      const data = new Float64Array(core.memory.buffer, offset, 8);
+      return { absorption: data.slice(0, 3), scattering: data.slice(4, 7) };
+    },
+    stackColor(
+      data: Float32Array,
+      media: number,
+      slots: number[],
+      parts: { ratio: number }[],
+    ) {
+      const ptr = core.parts(parts.length);
+      const values = new Float64Array(
+        core.memory.buffer,
+        ptr,
+        parts.length * 9,
+      );
+      for (const [i, slot] of slots.entries()) {
+        values[i * 9] = parts[i].ratio;
+        const offset = media + slot * 8;
+        values.set(data.subarray(offset, offset + 8), i * 9 + 1);
+      }
+      const result = core.stack();
+      return new Float32Array(core.memory.buffer, result, 3);
+    },
+  };
+}

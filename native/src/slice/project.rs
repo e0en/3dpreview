@@ -42,14 +42,14 @@ fn fuzzy(defaults: &Options, object: Option<&Options>) -> Option<super::FuzzySki
 }
 
 #[derive(Default)]
-struct Group {
-    tool: u8,
-    fuzzy: Option<super::FuzzySkin>,
-    meshes: Vec<Vec<Triangle>>,
-    paint: Vec<Face>,
+pub(crate) struct Group {
+    pub tool: u8,
+    pub fuzzy: Option<super::FuzzySkin>,
+    pub meshes: Vec<Vec<Triangle>>,
+    pub paint: Vec<Face>,
 }
 
-type Key = (String, u32);
+type Key = (String, String);
 struct Instance {
     key: Key,
     transform: DAffine3,
@@ -66,7 +66,7 @@ fn instance(node: Node, file: &str) -> Result<Instance> {
     let id = node
         .attribute("objectid")
         .context("Missing 3MF object id.")?
-        .parse()?;
+        .to_owned();
     let path = node
         .attributes()
         .find(|a| a.name() == "path")
@@ -78,7 +78,10 @@ fn instance(node: Node, file: &str) -> Result<Instance> {
             .split_whitespace()
             .map(str::parse)
             .collect::<Result<Vec<f64>, _>>()?;
-        ensure!(v.len() == 12, "Invalid 3MF transform.");
+        ensure!(
+            v.len() == 12 && v.iter().all(|n| n.is_finite()),
+            "Invalid 3MF transform."
+        );
         DAffine3::from_cols_array(v.as_slice().try_into()?)
     } else {
         DAffine3::IDENTITY
@@ -148,6 +151,20 @@ fn object(node: Node, file: &str, materials: &Materials, prusa2: bool) -> Result
 }
 
 pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
+    let (model, mut groups) = read(bytes)?;
+    let refs: Vec<_> = groups
+        .iter_mut()
+        .map(|g| Volume {
+            meshes: g.meshes.iter().map(Vec::as_slice).collect(),
+            tool: g.tool,
+            fuzzy: g.fuzzy,
+            paint: (!g.paint.is_empty()).then(|| Paint::new(std::mem::take(&mut g.paint))),
+        })
+        .collect();
+    model.slice_volumes(&refs, settings)
+}
+
+pub(crate) fn read(bytes: &[u8]) -> Result<(Model, Vec<Group>)> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
     let mut budget = 400u64 << 20;
     let mut objects = HashMap::new();
@@ -159,12 +176,13 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
     let mut spectrum = None;
     let mut mixing = crate::mixing::Mixing::default();
     let mut defaults = Options::new();
-    let mut overrides = HashMap::<u32, Options>::new();
-    let mut ranges = HashMap::<u32, Vec<(usize, usize, u8)>>::new();
-    let mut tools = HashMap::<(Option<u32>, u32), u8>::new();
+    let mut overrides = HashMap::<String, Options>::new();
+    let mut ranges = HashMap::<String, Vec<(usize, usize, u8)>>::new();
+    let mut tools = HashMap::<(Option<String>, String), u8>::new();
     let mut faces = 0;
+    let mut entries = vec![];
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
+        let entry = zip.by_index_raw(i)?;
         let file = entry.name().to_ascii_lowercase();
         if !file.ends_with(".model")
             && !matches!(
@@ -178,6 +196,14 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
         {
             continue;
         }
+        budget = budget
+            .checked_sub(entry.size())
+            .context("Unpacked 3MF exceeds 400 MiB.")?;
+        entries.push((i, file));
+    }
+    budget = 400u64 << 20;
+    for (i, file) in entries {
+        let mut entry = zip.by_index(i)?;
         let mut text = String::new();
         let limit = if file.ends_with(".model") {
             budget
@@ -221,16 +247,15 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                     let id = |tag: &str| {
                         n.ancestors()
                             .find(|a| a.has_tag_name(tag))?
-                            .attribute("id")?
-                            .parse::<u32>()
-                            .ok()
+                            .attribute("id")
+                            .map(str::to_owned)
                     };
                     if let Some(obj) = id("object") {
                         let key = n.attribute("key").unwrap_or("");
                         let value = n.attribute("value").unwrap_or("");
                         if key.starts_with("fuzzy_skin") && n.attribute("type") == Some("object") {
                             overrides
-                                .entry(obj)
+                                .entry(obj.clone())
                                 .or_default()
                                 .insert(key.into(), value.into());
                         }
@@ -255,7 +280,7 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                             ranges.entry(obj).or_default().push((first, end, tool));
                             continue;
                         }
-                        let key = id("part").map_or((None, obj), |part| (Some(obj), part));
+                        let key = id("part").map_or((None, obj.clone()), |part| (Some(obj), part));
                         tools.insert(key, tool);
                     }
                 }
@@ -297,7 +322,7 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                     let id = node
                         .attribute("id")
                         .context("Missing 3MF object id.")?
-                        .parse()?;
+                        .to_owned();
                     let part = object(node, &file, &materials, prusa2)?;
                     faces += part.faces.len();
                     ensure!(
@@ -309,7 +334,10 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                     .children()
                     .filter(|n| n.has_tag_name("build"))
                     .flat_map(|n| n.children())
-                    .filter(|n| n.has_tag_name("item") && n.attribute("printable") != Some("0"))
+                    .filter(|n| {
+                        n.has_tag_name("item")
+                            && !matches!(n.attribute("printable"), Some("0" | "false"))
+                    })
                 {
                     let scale = match root.attribute("unit").unwrap_or("millimeter") {
                         "millimeter" => 1.,
@@ -367,7 +395,7 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
         let part = objects.get(&item.key).context("Missing 3MF object.")?;
         let matrix = parent * item.transform;
         let tool = tools
-            .get(&(parent_id, item.key.1))
+            .get(&(parent_id, item.key.1.clone()))
             .copied()
             .or(part.tool)
             .unwrap_or(inherited);
@@ -376,7 +404,14 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
             "Too many 3MF instances."
         );
         for child in part.children.iter().rev() {
-            pending.push((child, matrix, Some(item.key.1), tool, depth + 1, fuzzy));
+            pending.push((
+                child,
+                matrix,
+                Some(item.key.1.clone()),
+                tool,
+                depth + 1,
+                fuzzy,
+            ));
         }
         if !part.faces.is_empty() {
             total += part.faces.len();
@@ -416,22 +451,22 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
                     } else {
                         Encoding::Standard
                     };
-                    let mut faces = vec![];
+                    let faces = &mut group.paint;
+                    let base = faces.len();
                     for (i, &t) in triangles.iter().enumerate() {
                         match part.paint.get(&(start + i)) {
                             Some(Color::Code(code)) => {
-                                paint::decode(code, t, encoding, tool, &mut faces)?
+                                paint::decode(code, t, encoding, tool, faces)?
                             }
                             Some(Color::Tool(id)) => faces.push(Face::new(t, *id)),
                             None => faces.push(Face::new(t, tool)),
                         }
                         ensure!(
-                            painted + faces.len() <= MAX_FACES,
+                            painted + faces.len() - base <= MAX_FACES * 2,
                             "Too many painted faces."
                         );
                     }
-                    painted += faces.len();
-                    group.paint.extend(faces);
+                    painted += faces.len() - base;
                 }
                 group.meshes.push(triangles);
                 Ok(())
@@ -451,15 +486,6 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
             add(cursor, part.faces.len(), tool)?;
         }
     }
-    let refs: Vec<_> = groups
-        .iter_mut()
-        .map(|g| Volume {
-            meshes: g.meshes.iter().map(Vec::as_slice).collect(),
-            tool: g.tool,
-            fuzzy: g.fuzzy,
-            paint: (!g.paint.is_empty()).then(|| Paint::new(std::mem::take(&mut g.paint))),
-        })
-        .collect();
     let mut model = Model {
         palette,
         mixing,
@@ -473,5 +499,5 @@ pub(super) fn slice(bytes: &[u8], settings: SliceSettings) -> Result<Model> {
             model.tools = tools;
         }
     }
-    model.slice_volumes(&refs, settings)
+    Ok((model, groups))
 }

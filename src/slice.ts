@@ -1,71 +1,18 @@
 import init, { type SimplePolygon } from "manifold-3d";
 import wasm from "manifold-3d/manifold.wasm?url";
-import {
-  beadProfile,
-  NoPrintablePaths,
-  parse,
-  stride,
-  type Model,
-  type PrintPath,
-  type ReportMemory,
-} from "./path.ts";
-import { painted, restorePaint, type PaintData, type Paint } from "./paint.ts";
-import { Palette, physicalTool } from "./palette.ts";
+import { stride, type Model, type ReportMemory } from "./path.ts";
+import { restorePaint, type PaintData, type Paint } from "./paint.ts";
+import { Palette, type Spectrum } from "./palette.ts";
 import { solid, type Volume } from "./solid.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
+import { begin, finish } from "./batch.ts";
 import { loadSlicer } from "./core.ts";
 
-const slice = await loadSlicer();
+const paints: Paint[] = [];
+const core = await loadSlicer((volume, x, y, z, depth) =>
+  paints[volume]!(x, y, z, depth),
+);
 const skins = 3;
-
-// The previous turn determines the next seam. Keep one continuous stream
-// through parse so that distance and ring angles span worker boundaries.
-function* spiralPaths(roads: Iterable<PrintPath>) {
-  let previous: SimplePolygon | undefined;
-  let turns = 0;
-  for (const road of roads) {
-    if (!road.closed) {
-      yield road;
-      continue;
-    }
-    if (turns++ < skins) {
-      previous = road.points;
-      yield road;
-    } else {
-      const [loop, turn] = slice<
-        [SimplePolygon, Pick<PrintPath, "points" | "spiralZ">]
-      >({
-        op: "Spiral",
-        previous,
-        current: road.points,
-        z: road.z,
-        height: road.height,
-      });
-      previous = loop;
-      yield { ...road, ...turn, closed: false };
-    }
-  }
-}
-
-// Keep the same texture on repeated previews, with fresh offsets each layer.
-function wallTexture(seed = 1) {
-  function apply(
-    points: SimplePolygon,
-    { spacing, thickness }: NonNullable<Volume["fuzzy"]>,
-  ) {
-    const [loop, next] = slice<[SimplePolygon, number]>({
-      op: "Texture",
-      points,
-      spacing,
-      thickness,
-      seed,
-    });
-    seed = next;
-    return loop;
-  }
-  return { apply, seed: () => seed };
-}
-
 type Stack = Omit<Volume, "body"> & {
   section: (layer: number) => SimplePolygon[];
 };
@@ -77,6 +24,7 @@ type Layers = {
 };
 type LayerRange = { start: number; end: number };
 export type LayerTask = Layers & {
+  module?: WebAssembly.Module;
   range: LayerRange;
   volumes: {
     tool: number;
@@ -110,39 +58,16 @@ function sections(
   };
 }
 
-type Road = PrintPath & Pick<Volume, "paint" | "fuzzy">;
-
-function* finishPaths(
-  roads: Iterable<Road>,
-  minZ: number,
-  texture?: ReturnType<typeof wallTexture>,
-) {
-  for (const road of roads) {
-    if (texture && road.fuzzy)
-      road.points = texture.apply(road.points, road.fuzzy);
-    if (road.paint) yield* painted(road, road.paint, minZ);
-    else yield road;
-  }
-}
-
-type Layer = {
-  z: number;
-  height: number;
-  width: number;
-  skinWidth: number;
-  roads: {
-    points: SimplePolygon;
-    role: "Outer" | "Inner" | "Ring" | "Infill" | "Dense" | "Top";
-  }[];
-};
-
+type Planned = { index: number; layer: object };
 // Send each contour once. Rust retains a sliding window for exposed skins.
-function* paths(
+function plan(
   volumes: Stack[],
   { min, max, count, settings }: Layers,
   { start, end }: LayerRange,
   progress?: (layer: number) => void,
-): Generator<Road> {
+  collect = false,
+) {
+  const planned: Planned[] = [];
   const { spiralVase, infillDensity } = settings;
   if (
     spiralVase &&
@@ -156,10 +81,11 @@ function* paths(
   for (let i = start; i < end; i++) {
     if ((i - start) % 10 === 0) progress?.(i - start + 1);
     const stop = Math.min(count, i + reach + 1);
-    for (const [volume, { section, tool, paint, fuzzy }] of volumes.entries()) {
+    for (const [volume, { section }] of volumes.entries()) {
       const sections = [];
       for (let j = first; j < stop; j++) sections.push(section(j));
-      const { z, height, width, skinWidth, roads } = slice<Layer>({
+      const layer = core.send<object>({
+        emit: !collect,
         op: "Layer",
         settings,
         index: i,
@@ -168,30 +94,11 @@ function* paths(
         start: i === start,
         sections,
       });
-      for (const { role, points } of roads) {
-        const wall = role === "Outer" || role === "Inner";
-        const dense = role === "Dense" || role === "Top";
-        yield {
-          points,
-          z,
-          height,
-          width: dense ? skinWidth : width,
-          closed: wall || role === "Ring",
-          skin: role === "Top",
-          tool,
-          paint: wall || dense ? paint : undefined,
-          fuzzy:
-            !spiralVase &&
-            i > 0 &&
-            wall &&
-            (role === "Outer" || fuzzy?.mode === "all")
-              ? fuzzy
-              : undefined,
-        };
-      }
+      if (collect) planned.push({ index: i, layer });
     }
     first = stop;
   }
+  return planned;
 }
 
 // Each batch starts a new extrusion run and numbers its segments from zero.
@@ -244,7 +151,7 @@ function receive<T>(port: MessagePort) {
 }
 
 // Each layer worker belongs to one model. Its paint trees are sent only once.
-const paints: Paint[] = [];
+
 export async function sliceRange({
   volumes,
   range,
@@ -265,38 +172,23 @@ export async function sliceRange({
       section: (i: number) => contours[i - first],
     };
   });
-  let roads: Iterable<Road> = paths(stacks, layers, range);
-  if (layers.settings.spiralVase) return Array.from(roads);
-  if (random) {
-    // Compute geometry concurrently. Only the random sequence must advance in layer order.
-    roads = Array.from(roads);
-    const seed = await receive<number>(random);
-    const texture = wallTexture(seed);
-    for (const road of roads)
-      if (road.fuzzy) road.points = texture.apply(road.points, road.fuzzy);
-    random.postMessage(texture.seed());
-    random.close();
-  }
+  if (layers.settings.spiralVase)
+    return plan(stacks, layers, range, undefined, true);
   const palette = Object.assign(new Palette(), sublayers);
-  let finished: Iterable<PrintPath> = finishPaths(roads, layers.min[2]);
-  if (spectrum) {
-    // Resolve paint in parallel before waiting for the fractional shares.
-    finished = Array.from(finished);
-    const state = await receive<Palette["mixes"]>(spectrum);
-    for (const path of finished) {
-      if (!palette.sublayers.has(path.tool))
-        path.tool = physicalTool(state, path.tool, path.z);
-    }
-    spectrum.postMessage(state);
-    spectrum.close();
+  begin(core, stacks, layers.min[2], palette, !!random, !!spectrum);
+  plan(stacks, layers, range);
+  if (random) {
+    const seed = await receive<number>(random);
+    random.postMessage(core.send<number>({ op: "Seed", seed }));
+    random.close();
+    core.send({ op: "Apply" });
   }
-  try {
-    return parse(finished, palette);
-  } catch (error) {
-    // A gap between disconnected shells can span an entire batch.
-    if (error instanceof NoPrintablePaths) return null;
-    throw error;
-  }
+  return finish(
+    core,
+    palette,
+    spectrum ? await receive<Spectrum>(spectrum) : undefined,
+    spectrum,
+  );
 }
 
 async function parallelLayers(
@@ -323,7 +215,7 @@ async function parallelLayers(
   }
   const pool: Worker[] = [];
   const parts: (Model | null)[] = [];
-  const vase: PrintPath[][] = [];
+  const vase: Planned[][] = [];
   let next = 0,
     completed = 0,
     pathBytes = 0;
@@ -332,7 +224,9 @@ async function parallelLayers(
   const spiral = layers.settings.spiralVase;
   const texture = !spiral && stacks.some((s) => s.fuzzy) ? chain(1) : undefined;
   const spectrum =
-    !spiral && palette.mixes.size ? chain(palette.mixes) : undefined;
+    !spiral && palette.mixes.size
+      ? chain(Object.fromEntries(palette.mixes))
+      : undefined;
   const sublayers =
     !spiral && palette.sublayers.size
       ? { sublayers: palette.sublayers, colors: palette.colors }
@@ -367,7 +261,7 @@ async function parallelLayers(
     while (next < batches) {
       const index = next++;
       const range = { start: boundary(index), end: boundary(index + 1) };
-      const part = await new Promise<Model | null | PrintPath[]>(
+      const part = await new Promise<Model | null | Planned[]>(
         (resolve, reject) => {
           worker.onerror = worker.onmessageerror = () =>
             reject(Error("Layer worker failed"));
@@ -375,6 +269,7 @@ async function parallelLayers(
             data.error ? reject(Error(data.error)) : resolve(data.model);
           const ports: MessagePort[] = [];
           const task: LayerTask = {
+            module: initial ? core.module : undefined,
             ...layers,
             range,
             volumes: volumes(range, initial),
@@ -404,11 +299,17 @@ async function parallelLayers(
   } finally {
     for (const worker of pool) worker.terminate();
   }
-  if (spiral) return parse(spiralPaths(vase.flat()), palette, report);
+  if (spiral) {
+    begin(core, stacks, layers.min[2], palette, false, false, report);
+    for (const batch of vase)
+      for (const record of batch)
+        core.send({ op: "Planned", volume: 0, spiral: true, ...record });
+    return finish(core, palette) ?? undefined;
+  }
   const printed = parts.filter((part) => part !== null);
   if (!printed.length) return;
   const model = joinLayers(printed);
-  if (model.sublayers) model.beadProfile = beadProfile(model.chunks);
+
   return model;
 }
 
@@ -427,6 +328,7 @@ export async function sliceModel(
   const api = await init({ locateFile: () => wasm });
   api.setup();
   const { volumes, palette, repair } = await solid(
+    core,
     api,
     bytes,
     name,
@@ -487,20 +389,17 @@ export async function sliceModel(
         update,
         (bytes) => report?.(workingBytes + bytes),
       );
-      if (model) model.colors = palette.resolve();
+      if (model) model.colors = palette.colors;
     }
   }
   if (!model) {
-    const roads = paths(stacks, layers, { start: 0, end: count }, update);
-    model = parse(
-      settings.spiralVase
-        ? spiralPaths(roads)
-        : finishPaths(roads, min[2], wallTexture()),
-      palette,
-      report,
-      meshBytes,
-    );
+    stacks.forEach((v, i) => (paints[i] = v.paint));
+    begin(core, stacks, min[2], palette, false, false, report, meshBytes);
+    plan(stacks, layers, { start: 0, end: count }, update);
+    model = finish(core, palette) ?? undefined;
+    if (!model) throw Error("No printable paths. The model may be too thin.");
   }
+  if (model.sublayers) model.beadProfile = core.beadProfile(model.chunks);
   if (palette.mixes.size) model.colorMix = "spectrum";
   model.sliceSettings = settings;
   model.repair = repair;
