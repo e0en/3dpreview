@@ -323,6 +323,7 @@ strong {
   }
 }
 aside {
+  text-rendering: geometricPrecision;
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--line);
@@ -391,6 +392,7 @@ nav [aria-pressed="true"]:after {
 .presets button,
 .surfaces button {
   font-size: 11px;
+  line-height: 13px;
   letter-spacing: -0.15px;
 }
 .lights button:hover,
@@ -742,9 +744,9 @@ hr {
   padding: 0;
   background: transparent;
   text-align: center;
-  font:
-    600 12px ui-monospace,
-    monospace;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   border: none;
   outline: none;
 }
