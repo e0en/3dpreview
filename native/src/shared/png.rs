@@ -17,6 +17,22 @@ pub fn encode(
         width > 0 && height > 0 && expected == Some(rgba.len()),
         "Invalid RGBA8 buffer for {width}×{height} PNG"
     );
+    let mut writer = writer(output, width, height, pixels_per_meter)?;
+    let mut stream = writer.stream_writer_with_size(CHUNK_SIZE)?;
+    stream.write_all(rgba)?;
+    stream.finish()?;
+    writer.finish()?;
+    Ok(())
+}
+
+const CHUNK_SIZE: usize = 64 * 1024;
+
+fn writer<W: Write>(
+    output: W,
+    width: u32,
+    height: u32,
+    pixels_per_meter: Option<(u32, u32)>,
+) -> Result<png::Writer<W>> {
     let mut encoder = Encoder::new(output, width, height);
     encoder.set_color(ColorType::Rgba);
     encoder.set_depth(BitDepth::Eight);
@@ -31,19 +47,28 @@ pub fn encode(
         yppu,
         unit: Unit::Meter,
     }));
-    // Stream IDAT chunks so a file export never buffers the entire PNG.
-    let mut writer = encoder.write_header()?;
-    let mut stream = writer.stream_writer_with_size(64 * 1024)?;
-    stream.write_all(rgba)?;
-    stream.finish()?;
-    writer.finish()?;
-    Ok(())
+    Ok(encoder.write_header()?)
+}
+
+pub type Stream<W> = png::StreamWriter<'static, W>;
+
+/// Feed top-down RGBA rows in order, then call finish to check completeness.
+pub fn stream<W: Write>(output: W, width: u32, height: u32) -> Result<Stream<W>> {
+    Ok(writer(output, width, height, None)?.into_stream_writer_with_size(CHUNK_SIZE)?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{self, Cursor};
+
+    #[test]
+    fn stream_rejects_missing_rows() -> Result<()> {
+        let mut partial = stream(io::sink(), 1, 3)?;
+        partial.write_all(&[0; 8])?;
+        assert!(partial.finish().is_err());
+        Ok(())
+    }
 
     #[test]
     fn preserves_rows_channels_hidden_color_and_density() -> Result<()> {
