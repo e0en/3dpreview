@@ -22,6 +22,7 @@ type Core = CameraCore & {
   slice(): number;
   metadata(): number;
   lighting(): number;
+  encode_png(width: number, height: number): number;
   png_tiles(width: number, height: number): number;
   sample_weight(sample: number): number;
   jitter(sample: number, radius: number, vertical: boolean): number;
@@ -113,6 +114,23 @@ export function instantiate(
   const instance = new WebAssembly.Instance(module, { host });
   const core = instance.exports as unknown as Core;
   return core;
+}
+
+export function encodePng(
+  module: WebAssembly.Module,
+  { width, height, data }: Pick<ImageData, "width" | "height" | "data">,
+) {
+  const core = instantiate(module);
+  const ptr = core.input(data.byteLength);
+  new Uint8Array(core.memory.buffer, ptr, data.byteLength).set(data);
+  const length = core.encode_png(width, height);
+  if (!length) throw Error("Export failed.");
+  return new Blob(
+    [new Uint8Array(core.memory.buffer, core.metadata(), length)],
+    {
+      type: "image/png",
+    },
+  );
 }
 
 export function parseStream(

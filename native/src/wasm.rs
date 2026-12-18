@@ -145,6 +145,16 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
         job.input.as_mut_ptr()
     })
 }
+#[unsafe(no_mangle)]
+pub extern "C" fn encode_png(width: u32, height: u32) -> usize {
+    JOB.with_borrow_mut(|job| {
+        job.metadata.clear();
+        if fdm_core::png::encode(&mut job.metadata, width, height, &job.input, None).is_err() {
+            return 0;
+        }
+        job.metadata.len()
+    })
+}
 impl Job {
     fn archive(&mut self, reader: impl std::io::Read + std::io::Seek) -> usize {
         let result = (|| -> anyhow::Result<_> {

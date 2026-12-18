@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import sharp from "sharp";
 import { openBgcode } from "@chestnutlabs/gcode-bgcode";
 import { binary, parse } from "./bridge.mjs";
 import { packLighting } from "../../src/probe.ts";
-import { slicer, renderCore, instantiate, requests } from "../../src/bridge.ts";
+import {
+  slicer,
+  renderCore,
+  instantiate,
+  requests,
+  encodePng,
+} from "../../src/bridge.ts";
 import {
   defaults,
   infillPatterns,
@@ -318,6 +325,26 @@ test("still AA exposes centered offsets and linear weights through WASM", () => 
   assert.equal(jitter(2, 0.75, false), -0.375);
   assert.equal(jitter(2, 0.5, false), -0.25);
   for (let i = 0; i < 256; i++) assert.equal(sampleWeight(i), 1 / (i + 1));
+});
+
+test("PNG export preserves straight RGBA, including hidden colors and odd rows", async () => {
+  const data = new Uint8ClampedArray([
+    220, 30, 10, 255, 20, 240, 80, 127, 40, 0, 160, 0, 255, 255, 255, 1, 0, 0,
+    0, 255, 64, 32, 16, 64,
+  ]);
+  const blob = encodePng(binary, { width: 3, height: 2, data });
+  assert.equal(blob.type, "image/png");
+  const { data: decoded, info } = await sharp(
+    Buffer.from(await blob.arrayBuffer()),
+  )
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height, info.channels], [3, 2, 4]);
+  assert.deepEqual(decoded, Buffer.from(data));
+  assert.throws(
+    () => encodePng(binary, { width: 4, height: 2, data }),
+    /Export failed/,
+  );
 });
 
 test("4K PNG tiles crop the shared halo at each seam", () => {

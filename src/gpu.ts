@@ -1,6 +1,6 @@
 import { checkpoints } from "./convergence";
 import convergence from "./convergence.wgsl?raw";
-import { loadRenderCore } from "./core";
+import { compileCore, loadRenderCore } from "./core";
 import { unpackPixels } from "./png";
 
 import watermarkURL from "../assets/watermark.svg?url";
@@ -187,18 +187,41 @@ async function readPixels(
     buffer.destroy();
   }
 }
-async function exportPng(device: GPUDevice, texture: GPUTexture) {
+async function exportPng(
+  device: GPUDevice,
+  texture: GPUTexture,
+  signal?: AbortSignal,
+) {
   const ctx = pngCanvas(texture.width, texture.height);
   await readPixels(device, texture, ctx);
-  return finishPng(ctx);
+  return finishPng(ctx, signal);
 }
-async function finishPng(ctx: CanvasRenderingContext2D) {
-  const image = ctx.canvas;
-  await icon.decode();
+async function finishPng(ctx: CanvasRenderingContext2D, signal?: AbortSignal) {
+  const [module] = await Promise.all([compileCore(), icon.decode()]);
+  signal?.throwIfAborted();
   watermark(ctx);
-  return new Promise<Blob>((resolve, reject) =>
-    image.toBlob((b) => (b ? resolve(b) : reject(Error("Export failed.")))),
-  );
+  const { width, height } = ctx.canvas;
+  const png = ctx.getImageData(0, 0, width, height);
+  ctx.canvas.width = 0;
+  // Keep compression off the UI thread and release the full-size Wasm heap on exit.
+  const worker = new Worker(new URL("./worker.ts", import.meta.url), {
+    type: "module",
+  });
+  let abort: () => void;
+  try {
+    return await new Promise<Blob>((resolve, reject) => {
+      abort = () => reject(signal?.reason);
+      signal?.addEventListener("abort", abort);
+      worker.onerror = worker.onmessageerror = () =>
+        reject(Error("Export failed."));
+      worker.onmessage = ({ data }) =>
+        data.blob ? resolve(data.blob) : reject(Error(data.error));
+      worker.postMessage({ module, png }, [png.data.buffer]);
+    });
+  } finally {
+    signal?.removeEventListener("abort", abort!);
+    worker.terminate();
+  }
 }
 
 // 768² columns of 12 packed u32 layers fit in the density grid’s 160³ pairs.
@@ -867,7 +890,7 @@ export async function renderer(
         if (id !== generation) throw Error("Export interrupted");
       }
       progress.signal.throwIfAborted();
-      return finishPng(image);
+      return finishPng(image, progress.signal);
     } finally {
       target.context.unconfigure();
       resetSamples();
@@ -907,7 +930,7 @@ export async function renderer(
       pass.draw(3);
       pass.end();
       device.queue.submit([cmd.finish()]);
-      return exportPng(device, ctx.getCurrentTexture());
+      return exportPng(device, ctx.getCurrentTexture(), progress?.signal);
     }
     const png =
       exporting && (typeof exporting === "boolean" || !exporting.output);
@@ -978,6 +1001,7 @@ export async function renderer(
             ? exporting.context
             : ctx
           ).getCurrentTexture(),
+          progress?.signal,
         );
       }
     }

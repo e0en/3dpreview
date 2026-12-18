@@ -1,3 +1,4 @@
+import { encodePng } from "./bridge.ts";
 import { parseCore, reuseModule, loadSlicer } from "./core.ts";
 import { memoryWarning } from "./memory.ts";
 import type { SliceSettings } from "./sliceSettings.ts";
@@ -16,6 +17,7 @@ self.onmessage = async ({
   data,
 }: {
   data:
+    | { png: ImageData; module: WebAssembly.Module }
     | import("./slice.ts").LayerTask
     | {
         sharedCore?: boolean;
@@ -27,6 +29,10 @@ self.onmessage = async ({
       };
 }) => {
   try {
+    if ("png" in data) {
+      self.postMessage({ blob: encodePng(data.module, data.png) });
+      return;
+    }
     if ("range" in data) {
       if (data.module) reuseModule(data.module);
       const { sliceRange } = await import("./slice.ts");
