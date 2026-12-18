@@ -124,6 +124,7 @@ execFileSync("tar", [
   "native/Cargo.lock",
   "native/src",
   "native/tests",
+  "native/examples",
   "native/include",
   "native/THIRD_PARTY.txt",
   "native/README.md",

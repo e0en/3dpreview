@@ -1,8 +1,8 @@
 # Native FDM preview
 
-Slice STL, OBJ, STEP and 3MF models or render existing G-code and BGCode to a transparent PNG. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
+Slice STL, OBJ, STEP and 3MF models or render existing G-code and BGCode to a PNG with a transparent or shaded background. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
 
-The desktop viewer supplies the Rust modules, ColorMix calibration and compatibility tests in `src/shared/`. Update the directory as a unit. The shared code handles G-code and BGCode, filament metadata, color and optics, bead sampling, corner rounding and the orthographic orbit camera.
+The desktop viewer supplies the `fdm-core` crate, ColorMix calibration and compatibility tests in `src/shared/`. Update the directory as a unit. The shared code handles G-code and BGCode, filament metadata, color and optics, bead sampling, corner rounding and the orthographic orbit camera.
 
 Inline G-code colors override BGCode block defaults. For sliced 3MF files, mixed filaments use the project or plate colors for physical spools. Other filaments use project colors as defaults.
 
@@ -10,7 +10,7 @@ G-code uses millimetres and the XY plane. Specify arcs with either I/J offsets o
 
 ## Build and run
 
-Use stable Rust with Cargo, Node.js 24 and npm. From the web repository root, install the web dependencies once and generate the lighting assets. Rerun `node studio.mjs` after changing the studio lights.
+Use stable Rust with Cargo, Node.js 24 and npm. From the web repository root, install the web dependencies once and generate the lighting assets. Rerun `node studio.mjs` after changing the studio lights or oak texture. Both the browser and the native renderer need the generated assets.
 
 ```sh
 npm ci
@@ -29,6 +29,22 @@ fdm-preview [--model-only] [--mtl FILE] [--view VIEW.json] [--plate ENTRY | --sl
 The default is 1024 × 768 with all layers visible. A positive layer count shows the first N layers. The output path must be new. The input stays unchanged. Use the process exit status to detect errors. The default view uses 4× MSAA and the Studio lighting preset. It writes straight-alpha RGBA without the web watermark. Label shared images as renders.
 
 `--model-only` hides support, purge tower, skirt and brim paths identified by slicer feature comments. The camera still frames the whole print.
+
+## Still images
+
+For a 4K still with studio lighting, run these commands from `native/` after the release build.
+
+```sh
+echo '{"background":"studio","samples":16,"temperature":6500,"intensity":100}' > target/still.json
+./target/release/fdm-preview --view target/still.json ../public/benchy.bgcode benchy.png 3840 2160
+```
+
+Check the floor reflection and the hull across the center of the image. The command replaces the settings file and requires a new output path. Native PNGs have no watermark.
+
+- `background` accepts `studio`, `ivory`, `sage`, `slate`, `charcoal`, `mat`, `glass`, `stone`, `oak` or `{"custom":[100,115,245]}`. Set `"transparent":true` to keep the selected floor's effect on the model and omit the floor from the image. Omitting the background retains the original transparent render.
+- `temperature` ranges from 2500 to 10500 K and `intensity` from 0 to 200 percent.
+- `samples` ranges from 1 to 256 and defaults to 1. Each still sample uses 4× MSAA. Native and browser exports use the same centered Halton sequence and average linear HDR before display conversion. Motion uses one sample without accumulation.
+- `tile_size` defaults to 2048 pixels per side before border padding. It accepts 256 through the device texture limit. Smaller tiles reduce GPU memory use and repeat geometry processing. The complete RGBA output must fit in host memory. Each axis is limited to 32768 pixels and the total to 268435456 pixels.
 
 ## Preview slicing
 
@@ -146,3 +162,5 @@ Keep one handle per serial caller. Create it with `fdm_create`, load a file with
 ## Verify
 
 From `native/`, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`. Build the WASM module with `npm run core` from the web root first, then run `cargo test -- --include-ignored` from `native/` with Node.js, the web dependencies and a GPU for browser parity, padded readback, layer visibility and mixed-color rendering. From the web root, install the Rust target using `rustup target add wasm32-unknown-unknown` and run `npm test` for the browser build, WASM parity tests and offline Chromium tests.
+
+For repeatable timing, run `cargo run --release --locked --example measure -- ../public/benchy.bgcode '{"width":800,"height":600}'` from `native/`. Add `"moving":true` to measure interaction. The command reports renderer initialization, first frame, median parse time from five runs and median and p95 frame times over 35 camera poses. It includes GPU readback, skips PNG compression and writes no images.
