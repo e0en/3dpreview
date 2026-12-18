@@ -40,8 +40,6 @@ import {
   fps,
   framePose,
   videoSize,
-  cameraFrame,
-  fitZoom,
   standardSizes,
   aspectLabel,
 } from "./src/turntable.ts";
@@ -337,10 +335,11 @@ test("ColorMix survives saved materials and includes opaque black", () => {
   }
 });
 
-import { optics } from "./src/bridge.ts";
+import { renderCore } from "./src/bridge.ts";
 import { writeMaterials } from "./src/sceneUniforms.ts";
 import layouts from "./src/sceneLayout.json" with { type: "json" };
-const rendererCore = optics(binary);
+const rendererCore = renderCore(binary);
+const { cameraFrame, fitZoom } = rendererCore;
 function packed(model, slot, material) {
   const s = layouts.Scene;
   const u = new Float32Array(s.floats);

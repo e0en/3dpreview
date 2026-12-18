@@ -290,35 +290,22 @@ impl Renderer {
         m: &Model,
         v: &View,
     ) -> Result<[f32; scene::FLOATS]> {
-        let [x, y, z] = ((m.high + m.low) * 0.5).as_vec3().to_array();
-        let extent = (m.high - m.low).as_vec3().max(glam::Vec3::ONE);
-        let span = extent.max_element();
-        let (sa, ca) = v.azimuth.to_radians().sin_cos();
-        let (se, ce) = v.elevation.to_radians().sin_cos();
-        let (w, h) = (v.width as f32, v.height as f32);
-        let half = span * if h < 380. { 0.91 } else { 0.772 };
-        let mut vector =
-            |offset: usize, value: [f32; 4]| data[offset..offset + 4].copy_from_slice(&value);
-        vector(scene::RIGHT, [-sa, ca, 0., half * (w / h).max(1.)]);
-        vector(scene::UP, [-ca * se, -sa * se, ce, half * (h / w).max(1.)]);
-        vector(scene::EYE, [ca * ce, sa * ce, se, span * 5.]);
-        vector(scene::CENTER, [x, y, z, (span + 4.) / (GRID - 6) as f32]);
-        vector(
-            scene::PAN,
-            [
-                0.,
-                0.,
-                v.hidden.iter().fold(0, |mask, f| mask | f.mask()) as f32,
-                1.,
-            ],
+        let size = [v.width as f64, v.height as f64];
+        let frame = crate::camera::frame(size, size, [0., 0.], 1.);
+        let columns = (v.blend || m.mixing.active()) && m.tools.len() > 1;
+        crate::camera::write(
+            &mut data,
+            [v.azimuth as f64, v.elevation as f64],
+            frame,
+            m.low,
+            m.high,
+            GRID,
+            if columns { 768 } else { 0 },
         );
-        vector(scene::BACKGROUND, [0.9, 0.9, 0.9, 0.]);
-        vector(scene::SIZE, [w, h, extent.z * 0.5, GRID as f32]);
-        data[scene::HALF_XY..scene::HALF_XY + 2].copy_from_slice(&[extent.x / 2., extent.y / 2.]);
-        if (v.blend || m.mixing.active()) && m.tools.len() > 1 {
-            data[scene::COLUMN_EXTENT] = (extent.x.max(extent.y) + 2.).max(768. * 0.08);
-            data[scene::COLUMN_STEP] = (extent.z / 262142.).max(0.001);
-        }
+        data[scene::PAN + 2] = v.hidden.iter().fold(0, |mask, f| mask | f.mask()) as f32;
+        data[scene::PAN + 3] = 1.;
+        data[scene::BACKGROUND..scene::BACKGROUND + 4].copy_from_slice(&[0.9, 0.9, 0.9, 0.]);
+        data[scene::SIZE..scene::SIZE + 2].copy_from_slice(&size.map(|v| v as f32));
         let colors = m.colors();
         let fallback = crate::Material {
             roughness: Some(v.roughness),
@@ -728,8 +715,10 @@ fn scene_layout_matches_wgsl() {
 
 #[test]
 #[ignore = "requires Node.js and npm run core"]
-fn web_scene_material_parity() -> Result<()> {
+fn web_scene_camera_and_material_parity() -> Result<()> {
     let mut model = Model {
+        low: glam::DVec3::new(-3., 2., 0.),
+        high: glam::DVec3::new(8., 19., 4.),
         tools: (0..32).collect(),
         segments: vec![[1.; 15]],
         ..Default::default()
@@ -751,7 +740,7 @@ fn web_scene_material_parity() -> Result<()> {
     let native = Renderer::scene_data([0.; scene::FLOATS], &model, &view)?;
     let output = std::process::Command::new("node").args(["--input-type=module","-e",r#"
         import { binary } from './tests/bridge.mjs';
-        import { optics } from '../src/bridge.ts';
+        import { renderCore } from '../src/bridge.ts';
         import { material, presets } from '../src/material.ts';
         import { writeMaterials } from '../src/sceneUniforms.ts';
         import layout from '../src/sceneLayout.json' with {type:'json'};
@@ -759,7 +748,9 @@ fn web_scene_material_parity() -> Result<()> {
         const materials = tools.map(i => material(i === 31 ? presets.clear.id : presets.marble.id, '#2080e0'));
         const sublayers = [[254, [{tool:0, ratio:0.25}, {tool:31, ratio:0.75}]]];
         const data = new Float32Array(layout.Scene.floats);
-        writeMaterials(data, {tools, sublayers}, {materials, blend:true}, optics(binary));
+        const core = renderCore(binary);
+        core.writeCamera(data, {az:-60,el:22,zoom:1,x:0,y:0}, [-3,2,0], [8,19,4], 1024,768,160,768);
+        writeMaterials(data, {tools, sublayers}, {materials, blend:true}, core);
         process.stdout.write(Buffer.from(data.buffer));
     "#]).output()?;
     ensure!(
@@ -775,8 +766,14 @@ fn web_scene_material_parity() -> Result<()> {
         .0
         .iter()
         .enumerate()
-        .take(scene::BEAD_PROFILE)
-        .skip(scene::INCLUSIONS)
+        .filter(|(i, _)| {
+            *i < scene::PAN + 2
+                || (scene::SIZE + 2..scene::DIRECTIONS).contains(i)
+                || (scene::INCLUSIONS..scene::BEAD_PROFILE).contains(i)
+                || (scene::COLUMN_EXTENT..scene::BANANA).contains(i)
+                || *i == scene::TRANSMITTING
+                || (scene::HALF_XY..scene::ODD_SAMPLE).contains(i)
+        })
     {
         let web = f32::from_ne_bytes(*bytes);
         assert!(

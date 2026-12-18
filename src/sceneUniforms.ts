@@ -1,7 +1,7 @@
 import layouts from "./sceneLayout.json" with { type: "json" };
 import { presets, type View } from "./material.ts";
 import type { Model } from "./path.ts";
-import type { optics } from "./bridge.ts";
+import type { renderCore } from "./bridge.ts";
 
 const keys = new Map(Object.entries(presets).map(([key, p]) => [p.id, key]));
 
@@ -9,7 +9,7 @@ export function writeMaterials(
   u: Float32Array,
   model: Pick<Model, "tools" | "colors" | "colorMix" | "sublayers">,
   v: Pick<View, "materials" | "blend">,
-  core: ReturnType<typeof optics>,
+  core: ReturnType<typeof renderCore>,
 ) {
   const { tools, colors, colorMix, sublayers } = model;
   const slots = v.materials.map(

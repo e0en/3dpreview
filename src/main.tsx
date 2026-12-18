@@ -53,7 +53,6 @@ import { previewFrames } from "./previewFrames";
 import { TouchCamera } from "./touch";
 import {
   aspectLabel,
-  fitZoom,
   fps,
   turnAngle,
   videoSize,
@@ -721,10 +720,11 @@ function SliceDialog({
 }
 
 function initialCamera(
+  fitZoom: Awaited<ReturnType<typeof renderer>>["fitZoom"] | undefined,
   model: Model | undefined,
   canvas: HTMLCanvasElement | null,
 ) {
-  if (!model || !canvas) return camera;
+  if (!model || !canvas || !fitZoom) return camera;
   const { low, high } = model;
   const width = high[0] - low[0],
     depth = high[1] - low[1];
@@ -819,7 +819,9 @@ function App() {
     banana: false,
   }));
   function home(banana = state.banana) {
-    return banana ? camera : initialCamera(model, canvas.current);
+    return banana
+      ? camera
+      : initialCamera(gpu.current?.fitZoom, model, canvas.current);
   }
   const [slot, select] = useState(0),
     [scene, showScene] = useState(false),
@@ -1200,7 +1202,7 @@ function App() {
       }
     }
     setPlate(path ?? "");
-    const cam = initialCamera(m, canvas.current);
+    const cam = initialCamera(gpu.current?.fitZoom, m, canvas.current);
     set((s) => ({
       ...s,
       cam,

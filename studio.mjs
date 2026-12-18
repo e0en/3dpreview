@@ -167,13 +167,13 @@ const packed = packLighting(
   new Uint16Array(raw.buffer, raw.byteOffset, raw.length / 2),
 );
 if (process.argv.includes("--verify")) {
-  const { optics } = await import("./src/bridge.ts");
+  const { renderCore } = await import("./src/bridge.ts");
   const module = new WebAssembly.Module(
     readFileSync(
       "native/target/wasm32-unknown-unknown/release/fdm_preview.wasm",
     ),
   );
-  if (!raw.equals(Buffer.from(optics(module).unpackLighting(packed))))
+  if (!raw.equals(Buffer.from(renderCore(module).unpackLighting(packed))))
     throw Error("Studio lighting failed to round-trip");
 }
 writeFileSync("src/studio.bin", gzipSync(packed, { level: 9 }));

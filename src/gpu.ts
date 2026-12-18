@@ -1,8 +1,8 @@
 import { checkpoints } from "./convergence";
 import convergence from "./convergence.wgsl?raw";
-import { loadMedium } from "./core";
+import { loadRenderCore } from "./core";
 import { unpackPixels } from "./png";
-import { cameraFrame } from "./turntable";
+
 import watermarkURL from "../assets/watermark.svg?url";
 import { bananaMesh } from "./banana";
 import oakURL from "./oak-veneer.webp?url";
@@ -255,7 +255,7 @@ export async function renderer(
     { device, ctx, format, module, uniforms, volume, canvasUsage, compare },
     packedLighting,
     oakImage,
-    optics,
+    renderCore,
   ] = await Promise.all([
     prepareGPU(canvas, onError),
     fetch(studioURL).then((response) => {
@@ -268,9 +268,9 @@ export async function renderer(
     fetch(oakURL)
       .then((response) => response.blob())
       .then((blob) => createImageBitmap(blob)),
-    loadMedium(),
+    loadRenderCore(),
   ]);
-  const probe = optics.unpackLighting(new Uint8Array(packedLighting));
+  const probe = renderCore.unpackLighting(new Uint8Array(packedLighting));
   const layout = device.createBindGroupLayout({
     entries: [
       {
@@ -1048,50 +1048,27 @@ export async function renderer(
         high[i] = Math.max(high[i], placement[i] + banana.high[i]);
       }
     }
-    const center = low.map((x, i) => (high[i] + x) / 2);
-    const [dx, dy, dz] = high.map((x, i) => Math.max(1, x - low[i]));
-    const { az, el } = v.cam;
-    const a = (az * Math.PI) / 180,
-      b = (el * Math.PI) / 180;
-    const ca = Math.cos(a),
-      sa = Math.sin(a),
-      ce = Math.cos(b),
-      se = Math.sin(b);
-    const span = Math.max(dx, dy, dz);
-    const { halfWidth, halfHeight, x, y } = cameraFrame(
-      v.cam,
-      w,
-      h,
-      offscreen?.size?.width,
-      offscreen?.size?.height,
-    );
     const sides = 8;
     const u = new Float32Array(s.floats);
-
-    if (model.beadProfile) u.set(model.beadProfile, s.beadProfile);
     const useColumns = v.blend && model.tools.length > 1;
-    if (useColumns) {
-      u[s.columnExtent] = Math.max(dx + 2, dy + 2, columnWidth * 0.08);
-      u[s.columnStep] = Math.max(0.001, dz / 262142);
-    }
+    const { x, y } = renderCore.writeCamera(
+      u,
+      v.cam,
+      low,
+      high,
+      w,
+      h,
+      gridSize,
+      useColumns ? columnWidth : 0,
+      offscreen?.size,
+    );
+    if (model.beadProfile) u.set(model.beadProfile, s.beadProfile);
     u.set(placement, s.banana);
 
     u.set([softness, ...lightGain(v)], s.light);
-    u.set([dx / 2, dy / 2], s.halfXY);
     u[s.oddSample] = sample % 2;
-    u.set([-sa, ca, 0, span * halfWidth], s.right);
-    u.set([-ca * se, -sa * se, ce, span * halfHeight], s.up);
-    u.set([ca * ce, sa * ce, se, span * 5], s.eye);
-    u.set([...center, (span + 4) / (gridSize - 6)], s.center);
-    u.set(
-      [
-        x,
-        y,
-        v.hidden,
-        offscreen?.size ? 1 : Math.max(1, scale / devicePixelRatio),
-      ],
-      s.pan,
-    );
+    u[s.pan + 2] = v.hidden;
+    u[s.pan + 3] = offscreen?.size ? 1 : Math.max(1, scale / devicePixelRatio);
     u.set(
       [
         ...rgb(backgrounds[v.bg].color ?? v.customColor),
@@ -1099,14 +1076,14 @@ export async function renderer(
       ],
       s.background,
     );
-    u.set([width, height, dz / 2, gridSize], s.size);
+    u.set([width, height], s.size);
     const extras = [...floorRGB, rw, rh];
     for (let i = 0; i < s.directionsCount; i++) {
       const offset = s.directions + i * s.directionsStride;
       u.set(directions.slice(3 * i, 3 * i + 3), offset);
       u[offset + 3] = extras[i];
     }
-    const transmitting = writeMaterials(u, model, v, optics);
+    const transmitting = writeMaterials(u, model, v, renderCore);
     if (temporal) {
       if (!history.length) {
         const frames = [0, 1].map(() =>
@@ -1405,6 +1382,7 @@ export async function renderer(
     }
   }
   return {
+    fitZoom: renderCore.fitZoom,
     stopRefinement() {
       if (!refining) return;
       resetSamples();

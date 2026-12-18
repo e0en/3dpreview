@@ -4,7 +4,7 @@ import test from "node:test";
 import { openBgcode } from "@chestnutlabs/gcode-bgcode";
 import { binary, parse } from "./bridge.mjs";
 import { packLighting } from "../../src/probe.ts";
-import { slicer, optics, instantiate, requests } from "../../src/bridge.ts";
+import { slicer, renderCore, instantiate, requests } from "../../src/bridge.ts";
 import {
   defaults,
   infillPatterns,
@@ -266,7 +266,7 @@ test("WASM preserves exact vase endpoints across JSON turns", () => {
 });
 
 test("lighting restores wrapping channels across adjacent texels", () => {
-  const { unpackLighting } = optics(binary);
+  const { unpackLighting } = renderCore(binary);
   const words = Uint16Array.of(65535, 3, 16, 0, 1, 0, 8, 65535);
   assert.deepEqual(new Uint16Array(unpackLighting(packLighting(words))), words);
   assert.throws(() => unpackLighting(new Uint8Array(7)), /Truncated/);

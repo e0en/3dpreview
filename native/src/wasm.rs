@@ -69,6 +69,7 @@ struct Job {
     metadata: Vec<u8>,
     medium: [f64; medium::FLOATS],
     scene: Vec<f32>,
+    frame: [f64; 4],
     sample: Vec<[f32; 15]>,
     beads: crate::mixing::Beads,
     profile: [f64; 2],
@@ -629,5 +630,49 @@ pub extern "C" fn lighting() -> *const u8 {
         };
         job.input = decoded;
         job.input.as_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn camera_frame(
+    w: f64,
+    h: f64,
+    width: f64,
+    height: f64,
+    x: f64,
+    y: f64,
+    zoom: f64,
+) -> *const f64 {
+    JOB.with_borrow_mut(|job| {
+        job.frame = crate::camera::frame([w, h], [width, height], [x, y], zoom);
+        job.frame.as_ptr()
+    })
+}
+// Use scalar arguments to avoid serializing JSON on every animation frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn camera(
+    az: f64,
+    el: f64,
+    lx: f64,
+    ly: f64,
+    lz: f64,
+    hx: f64,
+    hy: f64,
+    hz: f64,
+    grid: u32,
+    columns: u32,
+) -> *const f32 {
+    JOB.with_borrow_mut(|job| {
+        job.scene.resize(scene::FLOATS, 0.);
+        crate::camera::write(
+            &mut job.scene,
+            [az, el],
+            job.frame,
+            DVec3::new(lx, ly, lz),
+            DVec3::new(hx, hy, hz),
+            grid,
+            columns,
+        );
+        job.scene.as_ptr()
     })
 }

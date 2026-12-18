@@ -1,5 +1,5 @@
 import url from "../native/target/wasm32-unknown-unknown/release/fdm_preview.wasm?url";
-import { optics, parseStream, slicer } from "./bridge.ts";
+import { renderCore, parseStream, slicer } from "./bridge.ts";
 import type { ReportMemory } from "./path.ts";
 
 let cached: Promise<WebAssembly.Module> | undefined;
@@ -17,8 +17,8 @@ async function loadModule() {
     ? WebAssembly.compileStreaming(response)
     : WebAssembly.compile(await response.arrayBuffer());
 }
-export async function loadMedium() {
-  return optics(await compileCore());
+export async function loadRenderCore() {
+  return renderCore(await compileCore());
 }
 
 export async function parseCore(

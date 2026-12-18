@@ -1,7 +1,7 @@
 // Exercise the worker's actual binary interface without a browser or Vite.
 import { zipSync, strToU8 } from "fflate";
 import { readFileSync } from "node:fs";
-import { parseStream, slicer, optics } from "../../src/bridge.ts";
+import { parseStream, slicer, renderCore } from "../../src/bridge.ts";
 import { begin, finish } from "../../src/batch.ts";
 import { Palette } from "../../src/palette.ts";
 
@@ -103,4 +103,4 @@ export function surfacePaint({ vertices, faces, paint, paintEncoding }) {
     worker.send({ op: "Lookup", volume: 0, point: [x, y, z], depth, base: 0 });
 }
 
-export const { colorMixMedium } = optics(binary);
+export const { colorMixMedium } = renderCore(binary);

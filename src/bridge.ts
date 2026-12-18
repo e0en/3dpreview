@@ -1,5 +1,5 @@
 import layouts from "./sceneLayout.json" with { type: "json" };
-import { detectColorMix } from "./material.ts";
+import { detectColorMix, type View } from "./material.ts";
 import { chunkSize, stride, type Model, type ReportMemory } from "./path.ts";
 import { Palette } from "./palette.ts";
 
@@ -12,6 +12,27 @@ type Core = {
   slice(): number;
   metadata(): number;
   lighting(): number;
+  camera_frame(
+    w: number,
+    h: number,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    zoom: number,
+  ): number;
+  camera(
+    az: number,
+    el: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    hx: number,
+    hy: number,
+    hz: number,
+    grid: number,
+    columns: number,
+  ): number;
   surface(volume: number): void;
 
   sample(count: number): number;
@@ -245,14 +266,80 @@ export function requests(core: Core) {
   }
   return { encode, send, result };
 }
-export function optics(module: WebAssembly.Module) {
+export function renderCore(module: WebAssembly.Module) {
   const { Scene: scene, Medium: medium } = layouts;
 
   const core = instantiate(module);
   const { send } = requests(core);
   let cachedKey: string | undefined;
   let cached: Float32Array;
+
+  function cameraFrame(
+    { x, y, zoom }: Pick<View["cam"], "x" | "y" | "zoom">,
+    w: number,
+    h: number,
+    width = w,
+    height = h,
+  ) {
+    const ptr = core.camera_frame(w, h, width, height, x, y, zoom);
+    const [halfWidth, halfHeight, panX, panY] = new Float64Array(
+      core.memory.buffer,
+      ptr,
+      4,
+    );
+    return { halfWidth, halfHeight, x: panX, y: panY };
+  }
+  function fitZoom({ low, high, framing }: Model, w: number, h: number) {
+    if (!framing || !w || !h) return 1;
+    const span = Math.max(1, ...high.map((v, i) => v - low[i]));
+    const frame = cameraFrame({ x: 0, y: 0, zoom: 1 }, w, h);
+    const fill = h < 450 ? 0.76 : 0.82;
+    const zoom =
+      fill *
+      2 *
+      span *
+      Math.min(
+        frame.halfWidth / framing.width,
+        frame.halfHeight / framing.height,
+      );
+    return Math.min(15, Math.max(0.25, zoom));
+  }
+
   return {
+    cameraFrame,
+    fitZoom,
+    writeCamera(
+      u: Float32Array,
+      cam: View["cam"],
+      low: number[],
+      high: number[],
+      w: number,
+      h: number,
+      grid: number,
+      columns: number,
+      output?: { width: number; height: number },
+    ) {
+      const { x, y } = cameraFrame(cam, w, h, output?.width, output?.height);
+      const ptr = core.camera(
+        cam.az,
+        cam.el,
+        low[0],
+        low[1],
+        low[2],
+        high[0],
+        high[1],
+        high[2],
+        grid,
+        columns,
+      );
+      const data = new Float32Array(core.memory.buffer, ptr, scene.floats);
+      u.set(data.subarray(scene.right, scene.pan + 2), scene.right);
+      u.set(data.subarray(scene.size + 2, scene.size + 4), scene.size + 2);
+      u.set(data.subarray(scene.halfXY, scene.halfXY + 2), scene.halfXY);
+      u[scene.columnExtent] = data[scene.columnExtent];
+      u[scene.columnStep] = data[scene.columnStep];
+      return { x, y };
+    },
     unpackLighting(bytes: Uint8Array) {
       const ptr = core.input(bytes.length);
       new Uint8Array(core.memory.buffer, ptr, bytes.length).set(bytes);
