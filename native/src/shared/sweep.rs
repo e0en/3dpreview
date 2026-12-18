@@ -14,6 +14,7 @@ pub enum Profile {
 }
 
 /// Signed progress from the incoming trim through the apex to the outgoing trim.
+#[inline]
 pub fn bend_fraction(step: usize, steps: usize) -> f64 {
     if steps == 0 {
         0.
@@ -24,6 +25,7 @@ pub fn bend_fraction(step: usize, steps: usize) -> f64 {
 
 // The compact representation scales width and height. Detailed meshes apply
 // the same transform to all eight points, preserving asymmetric deformation.
+#[inline]
 pub fn cap_transform(outward: DVec2, width: f64, angle: f64) -> (DVec2, f64) {
     (outward * (0.5 * width * angle.sin()), angle.cos())
 }
@@ -87,9 +89,11 @@ impl Station {
         ring
     }
 
+    #[inline]
     pub fn distance(self, p: DVec3) -> f64 {
         (self.p - p).truncate().length()
     }
+    #[inline]
     fn mix(self, b: Self, t: f64) -> Self {
         Self {
             p: self.p + (b.p - self.p) * t,
@@ -97,6 +101,7 @@ impl Station {
             h: self.h + (b.h - self.h) * t,
         }
     }
+    #[inline]
     fn cap(self, b: Self, angle: f64) -> Self {
         let axis = (self.p - b.p).truncate().normalize();
         let (offset, scale) = cap_transform(axis, self.w, angle);
@@ -107,6 +112,7 @@ impl Station {
             w: self.w * scale,
         }
     }
+    #[inline]
     fn collar(self, b: Self) -> Self {
         self.mix(b, bend::collar_fraction(self.w, self.distance(b.p)))
     }
@@ -221,6 +227,7 @@ pub fn rounded(path: &[Station], feature: Profile, mut emit: impl FnMut(Station)
     }
 }
 
+#[inline]
 pub fn bisector(a: f32, b: f64) -> f32 {
     let turn = b - a as f64;
     if turn.cos() < -0.999999 {
