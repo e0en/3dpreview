@@ -2,7 +2,9 @@
 
 Slice STL, OBJ, STEP and 3MF models or render existing G-code and BGCode to a transparent PNG. Slicers can also submit extrusion paths through Rust or the C ABI. The native and browser renderers share WGSL shaders, material profiles, G-code processing and optical coefficients.
 
-The `src/shared/` directory contains the G-code parser, BGCode decoder, filament metadata parser and compatibility tests vendored from the desktop viewer. Update these files together from the desktop source. Inline G-code colors override BGCode block defaults. For sliced 3MF files, mixed filaments use the project or plate colors for physical spools. Other filaments use project colors as defaults.
+The desktop viewer supplies the Rust modules, ColorMix calibration and compatibility tests in `src/shared/`. Update the directory as a unit. The shared code handles G-code and BGCode, filament metadata, color and optics, bead sampling, corner rounding and the orthographic orbit camera.
+
+Inline G-code colors override BGCode block defaults. For sliced 3MF files, mixed filaments use the project or plate colors for physical spools. Other filaments use project colors as defaults.
 
 G-code uses millimetres and the XY plane. Specify arcs with either I/J offsets or a signed R. Negative R selects the longer arc. Use I/J for full circles. The parser targets 0.03 mm chord error and caps each arc at 65,536 segments.
 
