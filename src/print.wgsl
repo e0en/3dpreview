@@ -562,6 +562,7 @@ override useCarbon:bool = true;
     covered+=sector.a*(1.-vis);
   }
   let floorInfluence=smoothstep(-.173648,0.,s.eye.z);
+  let floorRGB=vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
   // Integrate the lower hemisphere with four cosine-weighted table samples.
   if(floorInfluence>0. && n.z<.995){
     let angles=array(vec2f(.85,.53),vec2f(-.53,.85),vec2f(-.85,-.53),vec2f(.53,-.85));
@@ -583,7 +584,7 @@ override useCarbon:bool = true;
       weight+=cosine;
     }
     let form=floorInfluence*.5*(1.-n.z)/max(.001,weight);
-    diffuse+=form*bounce;
+    diffuse+=form*bounce*floorRGB;
     covered+=form*blocked;
   }
   diffuse+=vec3f(.8*(1.-floorInfluence)*max(-shell.z,0.)*facing);
@@ -607,7 +608,7 @@ override useCarbon:bool = true;
     body=mix(body,roofColor(f.world.xy,f.section.x,f.dim.y,f.section.y,f.slot,body),weight);
   }
   var pigment=body.rgb;
-  diffuse+=covered*pigment*.5*vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
+  diffuse+=covered*pigment*.5*floorRGB;
   if(useParticles && m.finish.z>0.){pigment=shadeParticles(pigment,f,n,vec3f(1),false);}
   var col=pigment*diffuse;
   let rough=min(1.,sqrt(m.tint.w*m.tint.w+select(0.,.06,fiber)));
@@ -617,7 +618,9 @@ override useCarbon:bool = true;
   let width=sqrt(rough*rough+.020*(1.-detail));
   let reflectionSpread=select(0.,spread,length(across)>.001);
   let reflected=surfaceReflection(origin,n,axis,width,reflectionSpread,f.slot,false);
-  let reflectance=clamp(.04*dfg.x+dfg.y,0.,1.);
+  const plasticIOR=1.55;
+  const dielectricF0=(plasticIOR-1.)/(plasticIOR+1.);
+  let reflectance=clamp(dielectricF0*dielectricF0*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
     col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,(bits&8u)!=0u,mixedWall);
   }
