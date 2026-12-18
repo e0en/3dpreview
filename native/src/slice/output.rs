@@ -113,7 +113,13 @@ impl Output {
                         .zip(turn.spiral_z)
                         .map(|(p, z)| station(p, z))
                         .collect();
-                    model.sweep(&span, tool, Feature::Other, true, Some(&mut self.distance))?;
+                    model.sweep(
+                        &span,
+                        tool,
+                        Feature::OuterSpan,
+                        true,
+                        Some(&mut self.distance),
+                    )?;
                     self.previous = points;
                     continue;
                 }
@@ -130,7 +136,9 @@ impl Output {
             if points.len() < 2 {
                 continue;
             }
-            let feature = if closed {
+            let feature = if road.role == Role::Outer {
+                Feature::Outer
+            } else if closed {
                 Feature::Wall
             } else if road.role == Role::Top {
                 Feature::Skin
@@ -148,7 +156,13 @@ impl Output {
                         model,
                         run,
                         id,
-                        if split { Feature::Other } else { feature },
+                        if split && feature == Feature::Outer {
+                            Feature::OuterSpan
+                        } else if split {
+                            Feature::Other
+                        } else {
+                            feature
+                        },
                         i,
                     )?;
                 }

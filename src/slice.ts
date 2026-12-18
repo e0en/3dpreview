@@ -107,12 +107,14 @@ function joinLayers(parts: Model[]) {
       return model.tools.push(tool) - 1;
     });
     const segments = model.layers.at(-1)!;
-    const runs = model.chunks.at(-1)!.at(12 - stride)! + 1;
+    const runs = Math.abs(model.chunks.at(-1)!.at(12 - stride)!) + 1;
     for (const chunk of part.chunks) {
       for (let i = 0; i < chunk.length; i += stride) {
         const slot = chunk[i + 8] & 31;
         chunk[i + 8] += slots[slot] - slot;
-        chunk[i + 12] += runs;
+        // The sign marks exterior paths, even for run -0.
+        const run = chunk[i + 12];
+        chunk[i + 12] = run < 0 || Object.is(run, -0) ? run - runs : run + runs;
       }
       model.chunks.push(chunk);
     }

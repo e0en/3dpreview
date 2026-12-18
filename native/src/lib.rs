@@ -4,7 +4,7 @@ mod camera;
 mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
-use fdm_core::{bend, color, filament, optics};
+use fdm_core::{color, filament, optics};
 use filament::Palette;
 mod finish;
 mod gcode;
@@ -44,6 +44,9 @@ pub enum Feature {
     #[default]
     Other,
     Wall,
+    Outer,
+    // An open part of a painted wall must not gain a seam at a color boundary.
+    OuterSpan,
     Skin,
     Support,
     Tower,

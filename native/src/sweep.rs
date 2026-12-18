@@ -1,6 +1,6 @@
 use super::{Feature, Model};
-use crate::bend::{self, CAP_ANGLES, STEP};
 use anyhow::{Result, ensure};
+use fdm_core::bend::{self, CAP_ANGLES, STEP};
 use glam::DVec3;
 use std::f64::consts::PI;
 
@@ -111,7 +111,7 @@ fn rounded(path: &[Station], feature: Feature, mut emit: impl FnMut(Station)) {
         let radius = corner.trim;
         let steps = match feature {
             Feature::Skin if corner.angle < PI => corner.surface_steps(),
-            Feature::Wall
+            Feature::Wall | Feature::Outer
                 if (STEP..=2. * PI / 3.).contains(&corner.angle) && radius >= 0.5 * p.w =>
             {
                 Some(corner.steps(1))
@@ -180,7 +180,7 @@ impl Model {
             }
         };
         let role = feature.mask() as usize;
-        let closed = if feature == Feature::Wall {
+        let closed = if matches!(feature, Feature::Wall | Feature::Outer) && spiral.is_none() {
             seam(path)
         } else {
             None
@@ -235,7 +235,12 @@ impl Model {
                 incoming,
                 angle as f32,
                 along as f32,
-                run as f32,
+                // Preserve the run ID magnitude, including zero, for particle coordinates.
+                if matches!(feature, Feature::Outer | Feature::OuterSpan) {
+                    -(run as f32)
+                } else {
+                    run as f32
+                },
                 b.w as f32,
                 b.h as f32,
             ]);
@@ -279,5 +284,18 @@ fn skipped_submicron_move_breaks_continuity() -> Result<()> {
     assert_eq!(pair[1][11], 0.);
     assert_eq!(pair[0][10], 0.);
     assert!(pair[1][9] > 1.5);
+    Ok(())
+}
+
+#[test]
+fn outer_run_sign_survives_zero_and_inner_wall_switches() -> Result<()> {
+    let m = Model::from_gcode(&b"M83\n;TYPE:External perimeter\nG1 X10 E1\nG0 Y1\n;TYPE:Perimeter\nG1 X0 E1\nG0 Y2\n;TYPE:Outer wall\nG1 X10 E1"[..])?;
+    for (i, path) in m.segments().chunks(7).enumerate() {
+        assert!(
+            path.iter()
+                .all(|s| s[12].abs() == i as f32 && s[12].is_sign_negative() == (i != 1))
+        );
+    }
+    assert_eq!(m.segments().len(), 21);
     Ok(())
 }

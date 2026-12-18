@@ -48,7 +48,8 @@ impl Path {
                 Role::Brim => Feature::Brim,
                 Role::Tower => Feature::Tower,
                 Role::Support => Feature::Support,
-                Role::Outer | Role::Wall => Feature::Wall,
+                Role::Outer => Feature::Outer,
+                Role::Wall => Feature::Wall,
                 Role::Solid | Role::Skin => Feature::Skin,
                 _ => Feature::Other,
             };
