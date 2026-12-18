@@ -222,7 +222,7 @@ async function prepareGPU(
   });
   const [volume, compare] = await Promise.all([
     densityGrid(device, scene, uniforms),
-    !params.has("aa") && liveSamples > 8
+    !params.has("aa") && liveSamples > 4
       ? device.createComputePipelineAsync({
           layout: "auto",
           compute: {
@@ -811,9 +811,9 @@ export async function renderer(
       for (let sample = 1; sample < total; sample++) {
         // Bound GPU backlog so input and export cancellation stay responsive.
         if (!png || (auto && sample === 2) || sample % 4 === 0) {
-          if (!png && compare && sample === 4)
+          if (!png && compare && sample === 2)
             check = checkpoints(device, compare, ctx.getCurrentTexture());
-          if (check && (sample === 8 || sample === 16 || sample === 32)) {
+          if (check && [4, 8, 16, 32].includes(sample)) {
             const more = await check.needsMore(
               ctx.getCurrentTexture(),
               sample < 32,

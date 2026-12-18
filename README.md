@@ -49,7 +49,7 @@ For the standalone renderer, Rust library and C ABI, see [Native FDM preview](na
 
 ## Still rendering
 
-At rest, the viewer compares the 4- and 8-sample images in 32 × 32 pixel tiles. It stops at 8 samples if the image is stable and repeats the check at 16 and 32 before going to 64. A tile triggers more sampling if any RGB channel changes by at least 5 out of 255 at 224 pixels, or by at least 9 at 52 pixels. If the first 16 samples take less than 350 ms, the viewer waits out the remaining time to allow for further input.
+At rest, the viewer compares the 2- and 4-sample images in 32 × 32 pixel tiles. It stops at 4 samples if the image is stable and repeats the check at 8, 16 and 32 before going to 64. A tile triggers more sampling if any RGB channel changes by at least 5 out of 255 at 224 pixels, or by at least 9 at 52 pixels. If the first 16 samples take less than 350 ms, the viewer waits out the remaining time to allow for further input.
 
 **Save PNG → Quality** defaults to **Automatic**. At original size with the scene background, it reuses the current preview once at least 16 samples are ready. Otherwise it times the first two samples at the output size and chooses 4–64 samples, aiming for about one second of rendering. Choose 1×, 4×, 16× or 64× for a fixed count. Higher counts reduce moiré on fine layers.
 
