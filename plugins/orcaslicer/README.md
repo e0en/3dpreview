@@ -1,6 +1,12 @@
 # 3DPreview for OrcaSlicer
 
-Preview the last sliced plate inside OrcaSlicer. WebGL 2 handles camera movement on supported systems. The native Rust and wgpu renderer produces the first frame, refined stills and export frames. The page reads extrusion paths and filament colors from the G-code announced by OrcaSlicer. Preview settings only affect the image. The plugin never sends commands to a printer.
+![Eight-color 3DBenchy rendered in 3DPreview with a navy hull, teal cabin and red roof](../../docs/orcaslicer/hero.webp)
+
+*An eight-color 3DBenchy rendered from sliced G-code and saved with 3DPreview.*
+
+Preview a print in OrcaSlicer as soon as you slice the plate. You can inspect the layers, try different filament finishes and save a render without exporting G-code. Preview settings only affect the image. The plugin never sends commands to a printer.
+
+[Install from Plugin Hub](#install-from-orca-cloud-plugin-hub) · [Single-color walkthrough](#single-color-walkthrough) · [Multicolor walkthrough](#multicolor-walkthrough) · [Manual installation](#optional-manual-installation)
 
 ## Install from Orca Cloud Plugin Hub
 
@@ -12,25 +18,55 @@ Use OrcaSlicer 2.5.4 or later with cloud plugin support on Linux x64, Windows x6
 
 When you first open the preview, OrcaSlicer may ask for permission to run the bundled renderer, `fdm-orca` (`fdm-orca.exe` on Windows). It reads the sliced G-code locally. Review the command and approve it if you trust the plugin. No separate Python installation is needed.
 
-### macOS security warnings
+On a Mac, see [macOS security warnings](#macos-security-warnings) if the renderer is blocked. If the tab still shows a startup error after you approve the command, save your project, restart OrcaSlicer and slice again.
 
-The bundled `fdm-orca` renderer has an ad hoc signature. It has no Apple Developer ID signature or Apple notarization. macOS may block it even after you grant permission in OrcaSlicer.
+## Single-color walkthrough
 
-If macOS cannot verify the developer, check that you installed 3DPreview from the Plugin Hub listing above or this project's GitHub release. For a manual download, verify the wheel using the matching `.whl.sha256` file in the same directory.
+### 1. Load your model
 
-```sh
-shasum -a 256 -c fdm_preview-0.9.3-cp312-cp312-macosx_12_0_universal2.whl.sha256
-```
+Drag an STL file into **Prepare**. Choose your printer, filament color and process preset. This 3DBenchy uses orange PLA and a 0.20 mm layer height.
 
-Stop if the checksum fails or macOS reports malware or damage. If you trust the release and the only warning concerns the unidentified developer, follow [Apple's instructions](https://support.apple.com/102445). After the blocked launch, look for **System Settings → Privacy & Security → Open Anyway** for `fdm-orca`, confirm **Open** and reopen **3DPreview**. Managed Macs may restrict this option. Keep Gatekeeper enabled.
+![OrcaSlicer Prepare tab with an orange 3DBenchy on the build plate](../../docs/orcaslicer/single-prepare.webp)
+
+### 2. Slice the plate
+
+Click **Slice plate** at the top right. When slicing finishes, check the toolpaths in **Preview**. This model has 240 layers.
+
+![OrcaSlicer Preview tab showing the sliced toolpaths for all 240 layers of 3DBenchy](../../docs/orcaslicer/single-slice.webp)
+
+### 3. Open 3DPreview
+
+Click **3DPreview** in the top bar. Widen the window if the tab is missing. **Latest slice** shows the same model with its filament color and layer lines. If you change the model or print settings, slice again to update the render.
+
+![3DPreview tab rendering the same orange 3DBenchy from the latest slice](../../docs/orcaslicer/single-preview.webp)
+
+## Multicolor walkthrough
+
+### 1. Check the filament assignments
+
+Open a painted 3MF in **Prepare** with a compatible printer profile. This example uses eight filaments on a Prusa CORE One INDX. Look for the navy hull, teal cabin and red roof.
+
+![Multicolor 3DBenchy in Prepare with eight filament slots on a Prusa CORE One INDX](../../docs/orcaslicer/multi-prepare.webp)
+
+### 2. Check the slice by filament
+
+Click **Slice plate**. In **Preview**, select **Filament** from the color scheme menu. The legend shows how much of each filament the print uses.
+
+![OrcaSlicer Filament view showing all eight colors and their individual material usage](../../docs/orcaslicer/multi-slice.webp)
+
+### 3. Try a different finish
+
+Open **3DPreview → Filament**. In this slice, OrcaSlicer lists filaments 1–8 and 3DPreview labels the tools T0–T7. Select **T5** for the red roof, then try **Matte** or **Glossy**. The other colors stay the same.
+
+![3DPreview showing tools T0 through T7 with the red roof filament T5 selected](../../docs/orcaslicer/multi-preview.webp)
+
+Choose **Save PNG → Download** to save a render like the one at the top. To change the actual print colors, edit the filament assignments in **Prepare** and slice again.
 
 ## Preview a plate
 
-1. In **Prepare**, choose a printer and filament, load the model and click **Slice plate**.
-2. Open **3DPreview** in the top bar. Widen the window if the tab is missing. Bambu profiles can have an extra Calibration tab.
-3. Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Move **Layer** to inspect infill. Use **Play turntable** for continuous rotation or **Fit view** to reset the camera.
-4. In **Filament**, select the G-code tool and adjust its color and finish. The initial finish is PLA. In **Scene**, adjust the lighting, choose a background or surface, and toggle supports, the wipe tower and the skirt or brim individually.
-5. Choose **Save PNG** to set the resolution, quality and transparent background. Choose **Export video** for a turntable, layer timelapse or both. Video encoding requires an available WebCodecs encoder. **Download** writes a watermarked file to `~/Pictures/FDM Preview` by default. Label shared images as renders.
+- Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Move **Layer** to inspect infill. Use **Play turntable** for continuous rotation or **Fit view** to reset the camera.
+- In **Filament**, select the G-code tool and adjust its color and finish. The initial finish is PLA. In **Scene**, adjust the lighting, choose a background or surface, and toggle supports, the wipe tower and the skirt or brim individually.
+- Choose **Save PNG** to set the resolution, quality and transparent background. Choose **Export video** for a turntable, layer timelapse or both. Video encoding requires an available WebCodecs encoder. **Download** writes a watermarked file to `~/Pictures/FDM Preview` by default. Label shared images as renders.
 
 **Latest slice** follows successful G-code generation while the plugin is active. Reslice if you activated the plugin after slicing. The page checks the renderer for new events every 1.5 seconds. The wheel does not scan project directories. Closing a project clears the preview.
 
@@ -50,7 +86,21 @@ If you prefer a local installation, download one wheel from [GitHub Releases](ht
 
 In **Plugins**, open the arrow beside **Browse plugins** or **Install plugin**. Choose **Install local plugin**, select the intact wheel and activate **fdm-preview**.
 
+### macOS security warnings
+
+The bundled `fdm-orca` renderer has an ad hoc signature. It has no Apple Developer ID signature or Apple notarization. macOS may block it even after you grant permission in OrcaSlicer.
+
+If macOS cannot verify the developer, check that you installed 3DPreview from the Plugin Hub listing above or this project's GitHub release. For a manual download, verify the wheel using the matching `.whl.sha256` file in the same directory.
+
+```sh
+shasum -a 256 -c fdm_preview-0.9.3-cp312-cp312-macosx_12_0_universal2.whl.sha256
+```
+
+Stop if the checksum fails or macOS reports malware or damage. If you trust the release and the only warning concerns the unidentified developer, follow [Apple's instructions](https://support.apple.com/102445). After the blocked launch, look for **System Settings → Privacy & Security → Open Anyway** for `fdm-orca`, confirm **Open** and reopen **3DPreview**. Managed Macs may restrict this option. Keep Gatekeeper enabled.
+
 ## Integration limits
+
+WebGL 2 handles camera movement on supported systems. The native Rust and wgpu renderer produces the first frame, refined stills and export frames.
 
 - In-app testing covers the OrcaSlicer 2.5.4 Linux x64 Flatpak. Windows and macOS packages passed native CI checks. Their embedded web views, permission prompts and hardware rendering still need testing in OrcaSlicer.
 - The page uses a session-specific loopback WebSocket. The renderer reads up to 256 MiB of G-code.
