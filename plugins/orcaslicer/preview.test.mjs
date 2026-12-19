@@ -11,9 +11,12 @@ import { binary } from "../../native/tests/bridge.mjs";
 import { parseStream, renderCore, slicer } from "../../src/bridge.ts";
 import { initialCamera, dimensions } from "../../src/framing.ts";
 
+// Software Vulkan on hosted runners refines each sample on the CPU.
+const softwareVulkan = process.env.ORCA_SOFTWARE_VULKAN === "1";
+
 test(
   "offline page renders a slice, changes scene and saves straight alpha without WebGPU",
-  { timeout: 60000 },
+  { timeout: softwareVulkan ? 1_800_000 : 60_000 },
   async (t) => {
     const dir = await mkdtemp(resolve("build/orca-test-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
@@ -44,6 +47,7 @@ test(
       locale: "en",
       viewport: { width: 1050, height: 680 },
     });
+    if (softwareVulkan) page.setDefaultTimeout(360_000);
     await page.addInitScript(() =>
       Object.defineProperty(navigator, "gpu", { value: undefined }),
     );
@@ -70,7 +74,15 @@ test(
       }),
     );
     await page.goto(pathToFileURL(file).href);
-    const finished = () => page.getByText(/^(4|8|16|32|64) \/ \1$/).waitFor();
+    const finished = async () => {
+      try {
+        await page.getByText(/^(4|8|16|32|64) \/ \1$/).waitFor();
+      } catch (error) {
+        t.diagnostic(await page.locator("body").innerText());
+        t.diagnostic(JSON.stringify({ errors, lastFrame: frames.at(-1) }));
+        throw error;
+      }
+    };
     await finished();
     assert.equal(frames.at(-1).background, "studio");
     assert.equal(frames.at(-1).layers, 240);

@@ -2,9 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from verify_wheel import release_version, verify
-
 from build import TAG, VERSION, WINDOWS_TAG, pack_wheel
+from verify_wheel import release_version, verify
 
 
 class Release(unittest.TestCase):
