@@ -276,8 +276,10 @@ const labels: Record<string, string> = {
     "STL, OBJ, STEP, 3MF, G-code, BGCode 파일을 열 수 있습니다. 슬라이싱 설정에서 노즐 직경, 레이어 높이, 인필을 조절하거나 화병 모드를 켜세요. 다색 출력물은 필라멘트 탭에서 툴별로 색상과 질감을 바꿀 수 있습니다.",
   "Technical details": "기술 정보",
   "Cannot load studio lighting.": "스튜디오 조명 데이터를 불러올 수 없습니다.",
-  "Starting WebGPU…": "WebGPU 시작 중…",
-  "Reading paths…": "출력 경로 읽는 중…",
+  "Preparing preview…": "미리보기 준비 중…",
+  "Loading demo model…": "예제 모델 불러오는 중…",
+  "Opening file…": "파일 여는 중…",
+  "Drawing preview…": "미리보기 그리는 중…",
   "Preparing model…": "모델 준비 중…",
   "WebGPU could not render this scene.":
     "WebGPU에서 장면을 렌더링하지 못했습니다.",

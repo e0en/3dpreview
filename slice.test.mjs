@@ -905,6 +905,34 @@ test(
     });
     t.after(() => browser.close());
     await t.test(
+      "the startup indicator paints before the app and stylesheet arrive",
+      async (t) => {
+        const page = await browser.newPage({ serviceWorkers: "block" });
+        t.after(() => page.close());
+        const { promise, resolve } = Promise.withResolvers();
+        await page.route(/\.(css|js)$/, async (route) => {
+          await promise;
+          await route.continue();
+        });
+        try {
+          await page.goto(server.resolvedUrls.local[0], {
+            waitUntil: "commit",
+          });
+          await page.locator("#startup").waitFor({ timeout: 5000 });
+          await page.waitForFunction(
+            () => performance.getEntriesByName("first-contentful-paint").length,
+            undefined,
+            { timeout: 5000 },
+          );
+          assert.equal(await page.locator("canvas").count(), 0);
+        } finally {
+          resolve();
+        }
+        await page.locator("canvas").first().waitFor();
+        assert.equal(await page.locator("#startup").count(), 0);
+      },
+    );
+    await t.test(
       "the demo and textures download while WebGPU starts",
       async (t) => {
         const page = await browser.newPage({
@@ -941,7 +969,7 @@ test(
           page.waitForResponse("**/assets/oak-*.webp"),
           page.goto(server.resolvedUrls.local[0] + "?demo=benchy-indx-8t"),
         ]);
-        await page.getByText("Starting WebGPU…").waitFor();
+        await page.getByText("Preparing preview…").waitFor();
         await page.waitForFunction(() => window.demoParsed);
         assert.equal(coreRequests.length, 1);
         const chooser = page.waitForEvent("filechooser");
@@ -963,7 +991,7 @@ test(
           () => performance.getEntriesByType("navigation")[0].type === "reload",
         );
         assert.equal(page.url(), url);
-        await page.getByText("Starting WebGPU…").waitFor();
+        await page.getByText("Preparing preview…").waitFor();
       },
     );
     await t.test("demo links open the selected model offline", async () => {
@@ -3058,6 +3086,12 @@ test("WebGPU preview scheduling", async (t) => {
     };
     GPUQueue.prototype.submit = () => window.multisampleCounts.push(targets);
     GPUQueue.prototype.onSubmittedWorkDone = async () => {
+      if (location.hash === "#first-frame" && window.configured) {
+        window.firstFramePending ??= new Promise((resolve) => {
+          window.presentFirst = resolve;
+        });
+        await window.firstFramePending;
+      }
       if (location.hash === "#slow-notifications") {
         elapsed += 100;
         return;
@@ -3407,6 +3441,21 @@ test("WebGPU preview scheduling", async (t) => {
         for (let i = y; i < y + height; i++) coverage[i]++;
       }
       assert.deepEqual(coverage, Array(480).fill(1));
+    },
+  );
+  await t.test(
+    "loading waits for the first visible frame even at one sample",
+    async () => {
+      await page.goto(url + "&aa=1&shadowRows=0#first-frame");
+      await page.waitForFunction(() => !!window.presentFirst);
+      const spinner = page.locator(".status .lucide-loader-circle");
+      assert.ok(await spinner.isVisible());
+      assert.equal(
+        await page.locator(".status").innerText(),
+        "Drawing preview…",
+      );
+      await page.evaluate(() => window.presentFirst());
+      await spinner.waitFor({ state: "detached" });
     },
   );
   await t.test(

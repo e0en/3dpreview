@@ -61,9 +61,48 @@
     <link rel="apple-touch-icon" href="/icon-maskable.png" />
     <meta name="apple-mobile-web-app-title" content="Print Preview" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      #startup {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+        background: #eee;
+        color: #212124;
+        font:
+          700 20px system-ui,
+          sans-serif;
+        letter-spacing: -0.5px;
+      }
+      #startup::before {
+        content: "";
+        width: 22px;
+        height: 22px;
+        border: 3px solid #f05a32;
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: startup-spin 0.9s linear infinite;
+      }
+      @keyframes startup-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (scripting: none) {
+        #startup {
+          display: none;
+        }
+      }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="startup" role="status" aria-label="Loading 3D Print Preview">
+        3D Print Preview
+      </div>
+    </div>
     <noscript>
       <p>Enable JavaScript to open the 3D viewer.</p>
     </noscript>

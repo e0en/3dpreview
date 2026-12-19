@@ -310,6 +310,7 @@ async function prepareGPU(
 export async function renderer(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
+  onFirstFrame?: () => void,
 ) {
   if (!window.isSecureContext)
     throw Error(
@@ -2041,6 +2042,13 @@ export async function renderer(
         );
       else if (!temporal) present(cmd, target, transparent);
       device.queue.submit([cmd.finish()]);
+      if (!exporting && onFirstFrame) {
+        const ready = onFirstFrame;
+        onFirstFrame = undefined;
+        void device.queue.onSubmittedWorkDone().then(ready, (error) => {
+          if (!isLost()) onError(String(error));
+        });
+      }
       if (!moving && !exporting && !draft) previewSamples = sample + 1;
       if (moving) {
         motionQueue.track(

@@ -384,8 +384,9 @@ function App() {
     [plate, setPlate] = useState("");
   const [fatal, fail] = useState(""),
     [highMemory, setHighMemory] = useState(false),
-    [progress, setProgress] = useState("Reading paths…"),
+    [progress, setProgress] = useState("Loading demo model…"),
     [busy, loading] = useState(true),
+    [firstFrame, setFirstFrame] = useState(false),
     [drag, drop] = useState(false);
   const preview = usePreview({
     gpu,
@@ -432,11 +433,22 @@ function App() {
         .then(setCanReopen)
         .catch(() => {});
     const incoming = sharedLaunch ? claimShare().catch(() => null) : null;
-    const ready = renderer(canvas.current!, (reason) => {
-      recording.current?.abort();
-      spin(false);
-      fail(reason);
-    })
+    let paint = 0;
+    const ready = renderer(
+      canvas.current!,
+      (reason) => {
+        recording.current?.abort();
+        spin(false);
+        fail(reason);
+      },
+      () => {
+        if (disposed) return;
+        // Keep the spinner through a paint opportunity for the first frame.
+        paint = requestAnimationFrame(() => {
+          paint = requestAnimationFrame(() => setFirstFrame(true));
+        });
+      },
+    )
       .then((r) => {
         if (disposed) return r.destroy();
         gpu.current = r;
@@ -465,6 +477,7 @@ function App() {
       .catch((e) => fail(e.message));
     return () => {
       disposed = true;
+      cancelAnimationFrame(paint);
       recording.current?.abort();
       worker.current?.terminate();
       gpu.current?.destroy();
@@ -526,7 +539,7 @@ function App() {
     worker.current?.terminate();
     setSliceFile(undefined);
     setHighMemory(false);
-    setProgress("Reading paths…");
+    setProgress(source ? "Opening file…" : "Loading demo model…");
     loading(true);
     notify("");
     setPlates([]);
@@ -1056,15 +1069,23 @@ function App() {
             </button>
           </div>
         ) : (
-          busy &&
+          (busy || (model && !firstFrame)) &&
           !sliceFile && (
-            <div className="status">
+            <div className="status" role="status">
               <LoaderCircle />
               <span>
-                {t(gpu.current ? progress : "Starting WebGPU…")}
+                {t(
+                  !busy
+                    ? "Drawing preview…"
+                    : gpu.current
+                      ? progress
+                      : "Preparing preview…",
+                )}
                 {highMemory && " · " + t("Memory use may be high")}
               </span>
-              {model && <button onClick={stopLoad}>{t("Cancel")}</button>}
+              {busy && model && (
+                <button onClick={stopLoad}>{t("Cancel")}</button>
+              )}
             </div>
           )
         )}
