@@ -57,6 +57,7 @@ const beltVfa = [
   setting("vfa_um", 0, 60) * 0.001,
   params.get("belt_pitch") === "1.5" ? 1.5 : 2,
 ];
+const strandTilt = setting("strand_tilt", 1, 4);
 const radius = setting("aaw", 0.75, 2);
 const samples = (name: string) =>
   radius ? Math.max(1, Math.round(setting(name, 64, 256))) : 1;
@@ -667,7 +668,10 @@ export async function renderer(
         ...pathDescriptor,
         label: "Filament " + key,
         multisample: { count: singleSample ? 1 : 4 },
-        fragment: { ...pathDescriptor.fragment!, constants },
+        fragment: {
+          ...pathDescriptor.fragment!,
+          constants: { ...constants, strandTilt },
+        },
       });
       pathsByEffect.set(key, pipeline);
     }

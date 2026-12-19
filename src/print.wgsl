@@ -334,6 +334,18 @@ fn particleHash(value:u32)->u32 {
 }
 fn random01(key:u32)->f32 { return f32(particleHash(key)>>8u)/16777216.; }
 
+override strandTilt:f32 = 0.;
+
+// Anchor tilt to distance along a continuous extrusion, including across joins.
+fn strandNormal(f:Varying,n:vec3f,amount:f32)->vec3f {
+  let u=f.road.x/6.;
+  let seed=f.run+u32(floor(u));
+  let a=unpack4x8snorm(particleHash(seed)).xyz;
+  let b=unpack4x8snorm(particleHash(seed+1u)).xyz;
+  let tilt=mix(a,b,smoothstep(0.,1.,fract(u)));
+  return normalize(n+tilt*(.024*amount));
+}
+
 // Periodic fiber slopes around each strand.
 fn fiberNormal(f:Varying,n:vec3f,amount:f32)->vec3f {
   let key=particleHash(u32(abs(bitcast<f32>(f.run))));
@@ -546,6 +558,10 @@ override useCarbon:bool = true;
   let bits=u32(m.finish.w);
   let fiber=useCarbon && (bits&2u)!=0u;
   var n=normalize(mix(shell,local,select(detail,.58*detail,fiber)));
+  if(!fruit && strandTilt>0.){
+    let resolved=mix(smoothstep(.75,2.5,frame.wallPixels),detail,top);
+    n=strandNormal(f,n,resolved*strandTilt);
+  }
   if(fiber && !fruit){
     let amount=1.-smoothstep(.010,.044,pixelMM()/max(abs(dot(n,s.eye.xyz)),.15));
     if(amount>0.){n=fiberNormal(f,n,amount);}

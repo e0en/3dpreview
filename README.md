@@ -60,6 +60,8 @@ At rest, the viewer compares the 2- and 4-sample images in 32 × 32 pixel tiles.
 
 **Save PNG → Quality** defaults to **Automatic**. At original size with the scene background, it reuses the current preview once at least 16 samples are ready. Otherwise it times the first two samples at the output size and chooses 4–64 samples, aiming for about one second of rendering. Choose 1×, 4×, 16× or 64× for a fixed count. Higher counts reduce moiré on fine layers.
 
+Use `?strand_tilt=1` for the default variation in surface normals along each extrusion. Set it to `0` to disable the effect or `2` to double it. Values are clamped to 0–4. This changes shading only.
+
 For comparisons, use `?aa=0&aaexport=0` to disable both passes or `?aa=16&aaexport=32&aaw=0.5` to set the live count, PNG count and jitter radius in pixels (default 0.75).
 
 Thanks to [@michaelhq](https://github.com/e0en/3dpreview/issues/2) for reporting layer moiré, contributing the original progressive supersampling patch and comparing the results with a physical print.

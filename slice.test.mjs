@@ -2946,6 +2946,37 @@ test("WebGPU preview scheduling", async (t) => {
     };
   });
   const url = server.resolvedUrls.local[0] + "?demo=twist-vase";
+  await t.test(
+    "strand tilt defaults to one and accepts bounded overrides",
+    async () => {
+      const probe = await browser.newPage({ serviceWorkers: "block" });
+      await probe.addInitScript(() => {
+        for (const key of [
+          "createRenderPipeline",
+          "createRenderPipelineAsync",
+        ]) {
+          const create = GPUDevice.prototype[key];
+          GPUDevice.prototype[key] = function (descriptor) {
+            if (descriptor.fragment?.entryPoint === "shade")
+              window.tilt = descriptor.fragment.constants.strandTilt;
+            return create.call(this, descriptor);
+          };
+        }
+        GPUQueue.prototype.submit = () => {};
+      });
+      for (const [query, expected] of [
+        ["", 1],
+        ["&strand_tilt=0", 0],
+        ["&strand_tilt=1.5", 1.5],
+        ["&strand_tilt=8", 4],
+      ]) {
+        await probe.goto(url + "&aa=1" + query);
+        await probe.waitForFunction(() => window.tilt !== undefined);
+        assert.equal(await probe.evaluate(() => window.tilt), expected);
+      }
+      await probe.close();
+    },
+  );
   await page.addInitScript(() => {
     const copy = GPUCommandEncoder.prototype.copyTextureToTexture;
     window.tiles = [];
