@@ -745,7 +745,7 @@ function App() {
     >
       <PreviewHeader
         icon="/icon.svg"
-        name="3D Print Preview"
+        name="3DPreview"
         settingsContent={(close) => (
           <>
             {" "}
@@ -779,7 +779,7 @@ function App() {
           <form method="dialog">
             <div className="row">
               <img src="/icon.svg" alt="" />
-              <h2 id="about-title">3D Print Preview</h2>
+              <h2 id="about-title">3DPreview</h2>
               <button aria-label={t("Close")}>
                 <X />
               </button>

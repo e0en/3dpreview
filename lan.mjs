@@ -51,7 +51,7 @@ try {
     "-days",
     "7",
     "-subj",
-    "/CN=3D Print Preview",
+    "/CN=3DPreview",
     "-addext",
     "subjectAltName=IP:" + host,
     "-addext",

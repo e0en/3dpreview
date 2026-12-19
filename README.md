@@ -1,4 +1,4 @@
-# [3D Print Preview](https://3dpreview.2501.dev/)
+# [3DPreview](https://3dpreview.2501.dev/)
 
 Preview FDM prints layer by layer in a WebGPU browser. Your files stay on your device.
 

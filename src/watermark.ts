@@ -16,7 +16,7 @@ function drawMark(
   const ctx = mark.getContext("2d", { willReadFrequently: true })!;
   const font = `600 ${size}px system-ui, sans-serif`;
   ctx.font = font;
-  const label = "Rendered with 3D Print Preview";
+  const label = "Rendered with 3DPreview";
   const side = Math.max(1, Math.round(1.55 * size));
   const textOffset = size + side;
   const w = textOffset + ctx.measureText(label).width + 0.8 * size;

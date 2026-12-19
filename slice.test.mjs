@@ -1051,7 +1051,7 @@ test(
             .count(),
           0,
         );
-        const dialog = intro.getByRole("dialog", { name: "3D Print Preview" });
+        const dialog = intro.getByRole("dialog", { name: "3DPreview" });
         const extraLinks = dialog.locator(
           'a[href="/gallery/"], a[href="/about/"]',
         );

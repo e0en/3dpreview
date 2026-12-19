@@ -33,7 +33,7 @@ for (const file of ["heatshrink", "meatpack"]) {
   );
 }
 licenses.push(readFileSync("assets/OCCT_LGPL_EXCEPTION.txt", "utf8"));
-licenses.unshift(`3D Print Preview uses Open CASCADE Technology 7.6.1 and occt-import-js 0.0.23
+licenses.unshift(`3DPreview uses Open CASCADE Technology 7.6.1 and occt-import-js 0.0.23
 for STEP import. Corresponding sources and build instructions: /source/
 
 Mediabunny (MPL 2.0) source: https://registry.npmjs.org/mediabunny/-/mediabunny-${JSON.parse(readFileSync("node_modules/mediabunny/package.json", "utf8")).version}.tgz
