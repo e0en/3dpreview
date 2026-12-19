@@ -202,8 +202,8 @@ fn meatpack(mut data: &[u8], out: &mut Vec<u8>, limit: usize) -> Result<()> {
     let mut table = *b"0123456789. \nGX";
     while let Some((&b, rest)) = data.split_first() {
         data = rest;
-        if b == 255 {
-            ensure!(data.first() == Some(&255), "bad MeatPack escape");
+        // A single 0xff packs two literal escapes. Only a doubled 0xff starts a command.
+        if b == 255 && data.first() == Some(&255) {
             match data.get(1) {
                 Some(251 | 248) => enabled = true,
                 Some(250) => enabled = false,
@@ -261,6 +261,26 @@ pub fn sample() -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meatpack_decodes_two_literals_between_packed_digits() -> Result<()> {
+        let mut out = Vec::new();
+        meatpack(
+            b"\xff\xff\xfb\x7fM\xf3 \x0fP\xff R\x01\x39\xcc",
+            &mut out,
+            LIMIT,
+        )?;
+        assert_eq!(out, b"M73 P0 R1093\n");
+        Ok(())
+    }
+
+    #[test]
+    fn meatpack_rejects_incomplete_literal_pairs_and_commands() {
+        for tail in [&b"\xff"[..], b"\xff ", b"\xff\xff", b"\xff\xff\x00"] {
+            let input = [&b"\xff\xff\xfb"[..], tail].concat();
+            assert!(meatpack(&input, &mut Vec::new(), LIMIT).is_err());
+        }
+    }
 
     #[test]
     fn block_boundaries_preserve_lines_and_validate_checksums() -> Result<()> {
