@@ -35,6 +35,12 @@ export function previewFrames(
       interrupt();
       // Coalesce motion only. A queued still frame must never absorb input.
       if (frame) return;
+      // The first drag pose is ready. Coalesce subsequent moves as usual.
+      if (!motion && pointers.size && !current()?.pending) {
+        motion = true;
+        draw(true);
+        return;
+      }
     } else cancelRender();
     motion = moving;
     const id = requestAnimationFrame(async () => {

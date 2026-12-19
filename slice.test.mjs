@@ -539,8 +539,13 @@ test("camera input interrupts refinement until the last pointer lifts", async (t
   const tick = (ms) => t.mock.timers.tick(ms);
   frames.down(1);
   assert.equal(gpu.stopRefinement.mock.callCount(), 1);
+  frames.render(true);
+  assert.deepEqual(draws, [true]);
+  draws.length = 0;
   frames.down(2);
   frames.render(true);
+  frames.render(true);
+  assert.deepEqual(draws, []);
   tick(16);
   frames.end(2);
   tick(500);
@@ -2900,6 +2905,10 @@ test("WebGPU preview scheduling", async (t) => {
     const createTexture = GPUDevice.prototype.createTexture;
     let targets = 0;
     window.multisampleCounts = [];
+    if (location.hash === "#density") {
+      Object.defineProperty(window, "devicePixelRatio", { value: 2 });
+      window.attachments = [];
+    }
     window.shadowBands = [];
     if (location.hash === "#draft") {
       const begin = GPUCommandEncoder.prototype.beginRenderPass;
@@ -2933,7 +2942,10 @@ test("WebGPU preview scheduling", async (t) => {
       return scissor.call(this, x, y, width, height);
     };
     GPUDevice.prototype.createTexture = function (descriptor) {
-      if (descriptor.sampleCount === 4) targets++;
+      if (descriptor.sampleCount === 4) {
+        targets++;
+        window.attachments?.push(descriptor.size);
+      }
       return createTexture.call(this, descriptor);
     };
     GPUQueue.prototype.submit = () => window.multisampleCounts.push(targets);
@@ -3168,6 +3180,40 @@ test("WebGPU preview scheduling", async (t) => {
     assert.deepEqual(submissions, [0, 2]);
     await page.mouse.up();
   });
+  await t.test(
+    "dense stills leave one MSAA pair ready for a drag",
+    async () => {
+      await page.setViewportSize({ width: 1264, height: 1328 });
+      await page.goto(url + "&shadowRows=0&aa=2#density");
+      await page.waitForFunction(() => window.attachments.length >= 4);
+      const dimensions = () =>
+        page.evaluate(() => {
+          const { width, height } = document.querySelector("canvas");
+          return [width, height];
+        });
+      const still = await dimensions();
+      await page.mouse.move(450, 420);
+      await page.mouse.down();
+      await page.mouse.move(470, 420);
+      await page.waitForFunction(
+        (w) => document.querySelector("canvas").width < w,
+        still[0],
+      );
+      const motion = await dimensions();
+      assert.deepEqual(await page.evaluate(() => window.attachments), [
+        still,
+        still,
+        motion,
+        motion,
+      ]);
+      await page.mouse.up();
+      await page.waitForFunction(
+        (w) => document.querySelector("canvas").width === w,
+        still[0],
+      );
+      await page.setViewportSize({ width: 420, height: 390 });
+    },
+  );
   await t.test(
     "deferred MSAA reaches comparison after one second and preserves device loss",
     async () => {

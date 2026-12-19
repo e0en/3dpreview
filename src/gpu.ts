@@ -807,6 +807,8 @@ export async function renderer(
       offsets,
       tiles,
       tiled,
+      fullWidth,
+      fullHeight,
       destroy() {
         depth.destroy();
         color.destroy();
@@ -814,6 +816,24 @@ export async function renderer(
         resolved?.destroy();
       },
     };
+  }
+  // The settled image is cached in HDR. Trade the larger MSAA attachments
+  // for the next drag's pair instead of allocating them on the first move.
+  function prepareMotionTargets() {
+    if (!multisample || msaaTile || mobile) return;
+    const motion = quality.settings(true);
+    if (motion.temporal) return;
+    const { width, height } = previewSize(
+      canvas.clientWidth,
+      canvas.clientHeight,
+      devicePixelRatio,
+      motion.scale,
+      device.limits.maxTextureDimension2D,
+      "motion",
+    );
+    if (width >= hdr.width || height >= hdr.height) return;
+    multisample.destroy();
+    multisample = multisampleTargets(width, height, false);
   }
   let buffers: GPUBuffer[] = [],
     model: Model;
@@ -1088,7 +1108,10 @@ export async function renderer(
     refining = !png;
     const result = refine().finally(() => {
       check?.destroy();
-      if (generation === id) resetSamples(completed);
+      if (generation === id) {
+        resetSamples(completed);
+        if (completed && !exporting && !isLost()) prepareMotionTargets();
+      }
     });
     if (png)
       return result.then((blob) => {
@@ -1222,7 +1245,12 @@ export async function renderer(
     const tiled =
       !!msaaTile && !offscreen?.tile && Math.max(width, height) > msaaTile;
     const resized = !hdr || hdr.width !== width || hdr.height !== height;
-    if (resized || multisample?.tiled !== tiled) {
+    if (
+      multisample &&
+      (multisample.fullWidth !== width ||
+        multisample.fullHeight !== height ||
+        multisample.tiled !== tiled)
+    ) {
       multisample?.destroy();
       multisample = undefined;
     }
