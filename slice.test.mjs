@@ -2882,6 +2882,18 @@ test("WebGPU preview scheduling", async (t) => {
     let targets = 0;
     window.multisampleCounts = [];
     window.shadowBands = [];
+    if (location.hash === "#settle") {
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = (query) =>
+        media(query === "(pointer: coarse)" ? "all" : query);
+      const texture = GPUCanvasContext.prototype.getCurrentTexture;
+      window.framesDrawn = [];
+      GPUCanvasContext.prototype.getCurrentTexture = function () {
+        const target = texture.call(this);
+        window.framesDrawn.push([target.width, target.height]);
+        return target;
+      };
+    }
     if (location.hash === "#draft") {
       const begin = GPUCommandEncoder.prototype.beginRenderPass;
       const texture = GPUCanvasContext.prototype.getCurrentTexture;
@@ -2924,6 +2936,10 @@ test("WebGPU preview scheduling", async (t) => {
         if (window.draftPasses === 1)
           await new Promise((resolve) => (window.resumeDraft = resolve));
         return;
+      }
+      if (window.pauseStill) {
+        window.pauseStill = false;
+        await new Promise((resolve) => (window.resumeStill = resolve));
       }
       elapsed +=
         location.hash === "#shadow"
@@ -3015,6 +3031,30 @@ test("WebGPU preview scheduling", async (t) => {
       });
       await page.mouse.up();
       assert.deepEqual(state, [1, 0]);
+    },
+  );
+  await t.test(
+    "the motion frame stays visible until the full-size frame is ready",
+    async () => {
+      await page.goto(url + "&aa=2&shadowRows=0#settle");
+      await page.waitForFunction(() => window.framesDrawn.length === 2);
+      await page.mouse.move(100, 120);
+      await page.mouse.down();
+      await page.mouse.move(130, 120);
+      await page.waitForFunction(() => window.framesDrawn.length === 3);
+      await page.evaluate(() => (window.pauseStill = true));
+      await page.mouse.up();
+      await page.waitForFunction(() => !!window.resumeStill);
+      const { full, motion, pending } = await page.evaluate(() => {
+        const { width, height } = document.querySelector("canvas");
+        const [full, , motion] = window.framesDrawn;
+        window.resumeStill();
+        return { full, motion, pending: [width, height] };
+      });
+      assert.ok(motion[0] < full[0]);
+      assert.deepEqual(pending, motion);
+      await page.waitForFunction(() => window.framesDrawn.length >= 4);
+      assert.deepEqual(await page.evaluate(() => window.framesDrawn[3]), full);
     },
   );
   await t.test("camera input stops an unfinished shadow bake", async () => {

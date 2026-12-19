@@ -1291,10 +1291,6 @@ export async function renderer(
     }
     wasMoving = moving;
     lastView = exporting ? undefined : v;
-    if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
-      canvas.width = width;
-      canvas.height = height;
-    }
     // Temporal reprojection shares the depth attachment with the shading pass.
     const sampleWalls =
       !temporal &&
@@ -1912,6 +1908,11 @@ export async function renderer(
       if (exporting && sample + 1 < total) {
         device.queue.submit([cmd.finish()]);
         return true;
+      }
+      // Resizing clears the visible frame. Keep it through all asynchronous batches.
+      if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
+        canvas.width = width;
+        canvas.height = height;
       }
       const target = (offscreen?.context ?? ctx)
         .getCurrentTexture()
