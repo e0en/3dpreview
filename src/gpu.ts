@@ -1073,7 +1073,7 @@ export async function renderer(
   type Target =
     | boolean
     | (ReturnType<typeof exportTarget> & {
-        output?: CanvasRenderingContext2D;
+        video?: boolean;
         focusZ?: number;
         tile?: Tile;
       });
@@ -1117,7 +1117,7 @@ export async function renderer(
       return exportPng(device, ctx.getCurrentTexture(), progress?.signal);
     }
     const png =
-      exporting && (typeof exporting === "boolean" || !exporting.output);
+      exporting && (typeof exporting === "boolean" || !exporting.video);
     const auto = png && !pngSamples;
     let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
     const start = performance.now();
@@ -2053,10 +2053,7 @@ export async function renderer(
           },
         );
       }
-      if (offscreen?.output) {
-        offscreen.output.drawImage(offscreen.surface, 0, 0);
-        watermark(offscreen.output);
-      }
+
       return true;
     }
   }
@@ -2096,13 +2093,45 @@ export async function renderer(
     },
     videoTarget(size: { width: number; height: number }, followLayer = false) {
       const surface = exportTarget(size);
+      let directCopy: boolean | undefined;
+      let pixels: ImageData | undefined;
       return {
-        draw(view: View, output: CanvasRenderingContext2D) {
+        async draw(view: View, output: CanvasRenderingContext2D) {
           draw(view, false, {
             ...surface,
-            output,
+            video: true,
             focusZ: followLayer ? heights[view.layer - 1] : undefined,
           });
+          // Some compositors accept drawImage(WebGPU) but copy only black.
+          // Probe once before watermarking and keep the direct path when it works.
+          if (directCopy !== false) {
+            output.drawImage(surface.surface, 0, 0);
+            if (directCopy === undefined) {
+              const sample = output.getImageData(
+                size.width / 2,
+                size.height / 2,
+                2,
+                2,
+              ).data;
+              directCopy = sample.some(
+                (channel, i) => i % 4 !== 3 && channel !== 0,
+              );
+            }
+          }
+          if (!directCopy) {
+            const frame = await readPixels(
+              device,
+              surface.context.getCurrentTexture(),
+            );
+            try {
+              pixels ??= output.createImageData(size.width, size.height);
+              unpackPixels(frame.bytes, frame.bytesPerRow, frame.bgra, pixels);
+              output.putImageData(pixels, 0, 0);
+            } finally {
+              frame.buffer.destroy();
+            }
+          }
+          watermark(output);
         },
         close: () => surface.context.unconfigure(),
       };
