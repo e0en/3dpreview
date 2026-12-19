@@ -26,16 +26,19 @@ import lights from "./studio.json";
 import scene from "./scene.wgsl?raw";
 import layersShader from "./layers.wgsl?raw";
 import normalsShader from "./normals.wgsl?raw";
+import { defocus } from "./defocus";
+import focusShader from "./defocus.wgsl?raw";
 import shader from "./print.wgsl?raw";
 import {
   backgrounds,
+  defaultLens,
   colorMixPreset,
   lightGain,
   rgb,
   shaderFeatures,
   type View,
 } from "./material";
-import { pathAttributes, stride, type Model } from "./path";
+import { layerHeights, pathAttributes, stride, type Model } from "./path";
 
 const { Scene: s, OrbitCamera: orbitLayout } = layouts;
 
@@ -55,6 +58,12 @@ const beltVfa = [
   params.get("belt_pitch") === "1.5" ? 1.5 : 2,
 ];
 const strandTilt = setting("strand_tilt", 1, 4);
+const blur = setting("dof", 0, 4);
+export const initialLens = {
+  enabled: blur > 0,
+  blur: blur || defaultLens.blur,
+  focus: defaultLens.focus,
+};
 const radius = setting("aaw", 0.75, 2);
 const samples = (name: string) =>
   radius ? Math.max(1, Math.round(setting(name, 64, 256))) : 1;
@@ -248,6 +257,7 @@ async function prepareGPU(
     code:
       scene +
       shader +
+      focusShader +
       normalsShader +
       layersShader.replace("COLUMN_WIDTH", columnWidth + "u"),
   });
@@ -505,6 +515,76 @@ export async function renderer(
     primitive,
     depthStencil,
   });
+  // Render a single pixel from the central camera, independent of the
+  // current refinement sample, orbit history or PNG tile.
+  const focusPipeline = lazy(() =>
+    device.createRenderPipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      vertex,
+      primitive,
+      depthStencil: { ...depthStencil, format: "depth32float" },
+    }),
+  );
+  let focusFrame:
+    | {
+        camera: Float32Array;
+        draw: (pass: GPURenderPassEncoder) => void;
+      }
+    | undefined;
+  async function pickFocus(x: number, y: number) {
+    if (!focusFrame || isLost()) return;
+    const { camera, draw } = focusFrame;
+    const u = camera.slice();
+    const w = u[s.size],
+      h = u[s.size + 1];
+    u.set([Math.floor(x * w), Math.floor(y * h), w, h], s.tile);
+    u.set([1, 1], s.size);
+    const buffer = device.createBuffer({
+      size: u.byteLength,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const texture = device.createTexture({
+      size: [1, 1],
+      format: "depth32float",
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+    });
+    try {
+      device.queue.writeBuffer(buffer, 0, u);
+      const cmd = device.createCommandEncoder();
+      const pass = cmd.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: {
+          view: texture.createView(),
+          depthClearValue: 1,
+          depthLoadOp: "clear",
+          depthStoreOp: "store",
+        },
+      });
+      pass.setPipeline(focusPipeline());
+      pass.setBindGroup(
+        0,
+        device.createBindGroup({
+          layout,
+          entries: [{ binding: 0, resource: { buffer } }],
+        }),
+      );
+      draw(pass);
+      pass.end();
+      device.queue.submit([cmd.finish()]);
+      const pixel = await readPixels(device, texture);
+      const depth = new Float32Array(pixel.bytes.buffer)[0];
+      pixel.buffer.destroy();
+      // project() places the center at 0.5 and spans five model lengths.
+      if (depth < 1)
+        return Math.max(
+          -100,
+          Math.min(100, Math.round((0.5 - depth) * 5000) / 10),
+        );
+    } finally {
+      texture.destroy();
+      buffer.destroy();
+    }
+  }
   const groundLayout = device.createBindGroupLayout({
     entries: [0, 1].map((binding) => ({
       binding,
@@ -696,6 +776,16 @@ export async function renderer(
     minFilter: "linear",
     magFilter: "linear",
   });
+  let focusPasses: ReturnType<typeof defocus> | undefined;
+  function postFocus() {
+    return (focusPasses ??= defocus(
+      device,
+      module,
+      format,
+      linearSampler,
+      uniforms,
+    ));
+  }
   let history: { texture: GPUTexture; group: GPUBindGroup }[] = [];
   let previous: Float32Array | undefined;
   let phase = 0;
@@ -861,7 +951,9 @@ export async function renderer(
   });
   // Keep one uploaded file while browsing demos. Returning to it needs no
   // disk read, parsing, or second GPU upload.
-  let fileBuffers: { model: Model; buffers: GPUBuffer[] } | undefined;
+  let heights: Float32Array;
+  let fileBuffers:
+    { model: Model; buffers: GPUBuffer[]; heights: Float32Array } | undefined;
   function discardFile() {
     fileBuffers?.buffers.forEach((b) => b.destroy());
     fileBuffers = undefined;
@@ -870,15 +962,21 @@ export async function renderer(
     if (buffers !== fileBuffers?.buffers) buffers.forEach((b) => b.destroy());
     if (!demo && fileBuffers?.model !== m) discardFile();
     resetSamples();
+    focusFrame = undefined;
+    focusPasses?.resetFocus();
     model = m;
     volumeKey = "";
     quality = new MotionQuality(mobile);
     batches = 0;
     lastView = undefined;
     previous = undefined;
-    buffers =
-      fileBuffers?.model === m ? fileBuffers.buffers : m.chunks.map(upload);
-    if (!demo) fileBuffers = { model: m, buffers };
+    if (fileBuffers?.model === m) {
+      ({ buffers, heights } = fileBuffers);
+    } else {
+      heights = layerHeights(m);
+      buffers = m.chunks.map(upload);
+      if (!demo) fileBuffers = { model: m, buffers, heights };
+    }
     m.chunks = [];
   }
   let batches = 0;
@@ -962,8 +1060,26 @@ export async function renderer(
     | boolean
     | (ReturnType<typeof exportTarget> & {
         output?: CanvasRenderingContext2D;
+        focusZ?: number;
         tile?: Tile;
       });
+  function present(
+    cmd: GPUCommandEncoder,
+    target: GPUTextureView,
+    transparent = false,
+  ) {
+    const pass = cmd.beginRenderPass({
+      colorAttachments: [{ view: target, loadOp: "clear", storeOp: "store" }],
+    });
+    pass.setPipeline(
+      transparent && !normalDebug
+        ? (cutout ??= displayPipeline("cutout"))
+        : display,
+    );
+    pass.setBindGroup(0, averageGroup ?? displayGroup);
+    pass.draw(3);
+    pass.end();
+  }
   function draw(
     v: View,
     moving = false,
@@ -979,19 +1095,10 @@ export async function renderer(
       (pngSamples ? cached === pngSamples : cached >= 16)
     ) {
       const cmd = device.createCommandEncoder();
-      const pass = cmd.beginRenderPass({
-        colorAttachments: [
-          {
-            view: ctx.getCurrentTexture().createView(),
-            loadOp: "clear",
-            storeOp: "store",
-          },
-        ],
-      });
-      pass.setPipeline(display);
-      pass.setBindGroup(0, averageGroup ?? displayGroup);
-      pass.draw(3);
-      pass.end();
+      const target = ctx.getCurrentTexture().createView();
+      if (v.lens?.enabled && !normalDebug)
+        postFocus().resolve(cmd, target, average ?? hdr);
+      else present(cmd, target);
       device.queue.submit([cmd.finish()]);
       return exportPng(device, ctx.getCurrentTexture(), progress?.signal);
     }
@@ -1227,6 +1334,14 @@ export async function renderer(
       return;
     }
     wasMoving = moving;
+    // Applying a saved scene restores both its camera and its focus mode.
+    if (
+      !exporting &&
+      lastView &&
+      lastView.cam !== v.cam &&
+      lastView.lens !== v.lens
+    )
+      focusPasses?.resetFocus();
     lastView = exporting ? undefined : v;
     if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
       canvas.width = width;
@@ -1404,6 +1519,8 @@ export async function renderer(
       previous = orbitState.camera;
     }
 
+    const lens = v.lens?.enabled && !normalDebug ? v.lens : undefined;
+    if (!lens && !sample) focusPasses?.releaseTargets();
     if (sample) {
       const jx = renderCore.jitter(sample, radius, false);
       const jy = renderCore.jitter(sample, radius, true);
@@ -1454,6 +1571,8 @@ export async function renderer(
         end -= counts[i];
       }
     }
+    if (!exporting && !sample)
+      focusFrame = { camera: u, draw: (pass) => paths(pass, 0, 1) };
     const key = [left, v.hidden, v.banana].join("/");
     if (volumeKey !== key) {
       if (banana)
@@ -1681,6 +1800,16 @@ export async function renderer(
       pass.setBindGroup(0, group);
       paths(pass, part, count);
       pass.end();
+      if (lens && !sample && part + 1 === count)
+        postFocus().prepare(
+          cmd,
+          cameraDepth,
+          width,
+          height,
+          lens,
+          temporal && (surface === "paper" || surface === "flat"),
+          offscreen?.focusZ,
+        );
     }
 
     async function renderBatches(
@@ -1844,29 +1973,36 @@ export async function renderer(
       const target = (offscreen?.context ?? ctx)
         .getCurrentTexture()
         .createView();
-      const attachments: GPURenderPassColorAttachment[] = [
-        { view: target, loadOp: "clear", storeOp: "store" },
-      ];
-      let resolveGroup = averageGroup ?? displayGroup;
       if (temporal) {
-        attachments.push({
-          view: history[phase].texture.createView(),
-          loadOp: "clear",
-          storeOp: "store",
+        // Keep the unblurred history for reprojection. Alpha holds depth here.
+        const attachments: GPURenderPassColorAttachment[] = [
+          {
+            view: target,
+            loadOp: "clear",
+            storeOp: lens ? "discard" : "store",
+          },
+          {
+            view: history[phase].texture.createView(),
+            loadOp: "clear",
+            storeOp: "store",
+          },
+        ];
+        const orbitPass = cmd.beginRenderPass({
+          colorAttachments: attachments,
         });
-        resolveGroup = history[phase].group;
+        orbitPass.setPipeline(orbit.get());
+        orbitPass.setBindGroup(0, history[phase].group);
+        orbitPass.draw(3);
+        orbitPass.end();
       }
-      const output = cmd.beginRenderPass({ colorAttachments: attachments });
-      output.setPipeline(
-        temporal
-          ? orbit.get()
-          : transparent && !normalDebug
-            ? (cutout ??= displayPipeline("cutout"))
-            : display,
-      );
-      output.setBindGroup(0, resolveGroup);
-      output.draw(3);
-      output.end();
+      if (lens)
+        postFocus().resolve(
+          cmd,
+          target,
+          temporal ? history[phase].texture : (average ?? hdr),
+          transparent,
+        );
+      else if (!temporal) present(cmd, target, transparent);
       device.queue.submit([cmd.finish()]);
       if (!moving && !exporting && !draft) previewSamples = sample + 1;
       if (moving) {
@@ -1890,6 +2026,7 @@ export async function renderer(
     }
   }
   return {
+    pickFocus,
     fitZoom: renderCore.fitZoom,
     stopRefinement() {
       if (!refining) return;
@@ -1922,11 +2059,15 @@ export async function renderer(
         target?.context.unconfigure();
       }
     },
-    videoTarget(size: { width: number; height: number }) {
+    videoTarget(size: { width: number; height: number }, followLayer = false) {
       const surface = exportTarget(size);
       return {
         draw(view: View, output: CanvasRenderingContext2D) {
-          draw(view, false, { ...surface, output });
+          draw(view, false, {
+            ...surface,
+            output,
+            focusZ: followLayer ? heights[view.layer - 1] : undefined,
+          });
         },
         close: () => surface.context.unconfigure(),
       };

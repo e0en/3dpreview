@@ -41,6 +41,7 @@ type Renderer = {
   pending?: Promise<void>;
   fitZoom: ReturnType<typeof zoomFor>;
   stopRefinement(): void;
+  pickFocus?(x: number, y: number): Promise<number | undefined>;
   draw(view: View, moving: boolean): void;
 };
 type Options = {
@@ -51,7 +52,7 @@ type Options = {
   firstVisit?: boolean;
   seconds?: number;
   recording?: RefObject<AbortController | null>;
-  initial?: () => { materials: Material[]; bg: number };
+  initial?: () => { lens?: View["lens"]; materials: Material[]; bg: number };
   onEdit?: (next: Material) => void;
   onResize?: (canvas: HTMLCanvasElement) => void;
 };
@@ -190,6 +191,42 @@ export function usePreview({
   function change(patch: Partial<View>) {
     set((s) => ({ ...s, ...patch }));
   }
+  const [picking, showPicker] = useState<boolean | "miss">(false);
+  const [mark, setMark] = useState<{ x: number; y: number } | null>(null);
+  const pickId = useRef(0);
+  function setPicking(active: boolean) {
+    ++pickId.current;
+    showPicker(active);
+    if (active) setMark(null);
+  }
+  useEffect(() => setPicking(false), [model, busy, state.lens]);
+  useEffect(() => {
+    if (spinning) setPicking(false);
+    setMark(null);
+  }, [model, spinning, state.cam, state.layer, state.lens?.enabled]);
+  useEffect(() => {
+    if (!mark) return;
+    const timer = setTimeout(() => setMark(null), 1100);
+    return () => clearTimeout(timer);
+  }, [mark]);
+  async function pick(x: number, y: number) {
+    const lens = state.lens;
+    if (!lens?.enabled) return;
+    const id = ++pickId.current;
+    try {
+      const depth = await gpu.current?.pickFocus?.(x, y);
+      if (latest.current !== state || id !== pickId.current) return;
+      if (depth === undefined) showPicker("miss");
+      else {
+        setMark({ x, y });
+        change({ lens: { ...lens, focus: depth } });
+      }
+    } catch {
+      if (id !== pickId.current) return;
+      setPicking(false);
+      notify("Could not set focus. Please try again.");
+    }
+  }
   function edit(patch: Partial<Material>) {
     const next = { ...current, ...patch };
     onEdit?.(next);
@@ -217,6 +254,10 @@ export function usePreview({
   }
   return {
     state,
+    picking,
+    setPicking,
+    pick,
+    mark,
     set,
     show,
     canvas,
@@ -287,13 +328,17 @@ export function PreviewPanel({
     select,
     open,
     edit,
+    picking,
+    setPicking,
   } = preview;
-  const controls = { state, change, spin, liveAngle };
+  const controls = { state, change, spin, liveAngle, picking, setPicking };
   const dark = isDark(backgrounds[state.bg].color ?? state.customColor);
   return (
     <>
       <section className="viewport">
         <PreviewViewport
+          pick={preview.pick}
+          mark={preview.mark}
           {...controls}
           {...{
             canvas,
@@ -313,7 +358,7 @@ export function PreviewPanel({
             onEscape?.();
           }}
         >
-          {title && (
+          {title && !picking && (
             <div className={dark ? "caption on-dark" : "caption"}>
               <div>
                 <Box />

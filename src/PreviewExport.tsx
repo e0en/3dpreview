@@ -31,7 +31,7 @@ type ExportRenderer = {
     transparent: boolean,
     progress: ExportProgress,
   ) => Promise<Blob>;
-  videoTarget: (size: Size) => VideoTarget;
+  videoTarget: (size: Size, followLayer?: boolean) => VideoTarget;
   saveFile?: (blob: Blob, name: string) => Promise<void>;
 };
 export const renderWarning = "Never share renders as photos of prints.";
@@ -94,6 +94,7 @@ export function usePreviewExport(
   const [encodedVideo, setEncodedVideo] = useState<File | null>(null);
   const [sharing, setSharing] = useState(false);
   const png = exportType === "png";
+  const [videoFocus, setVideoFocus] = useState(true);
   const [videoResolution, setVideoResolution] = useState("1280");
   const [transparent, setTransparent] = useState(false);
   const [pngSamples, setPngSamples] = useState(initialPngSamples);
@@ -121,6 +122,7 @@ export function usePreviewExport(
     gpu.current?.draw(az === null ? state : { ...state, cam: { ...cam, az } });
     updateExportSize(canvas.current!);
     setExportError("");
+    setVideoFocus(true);
     setExportType(type);
   }
   useLayoutEffect(() => {
@@ -196,7 +198,10 @@ export function usePreviewExport(
         return;
       }
       const video = standard ?? videoSize(aspect, 1, +resolution);
-      const target = r.videoTarget(video);
+      const target = r.videoTarget(
+        video,
+        buildLayers && videoFocus && !!state.lens?.enabled,
+      );
       videoTarget = target;
       const { encodeVideo } = await import("./video");
       await prepareWatermark();
@@ -206,7 +211,15 @@ export function usePreviewExport(
         seconds,
         signal,
         (output, { az, layer }) =>
-          target.draw({ ...state, layer, cam: { ...cam, az } }, output),
+          target.draw(
+            {
+              ...state,
+              lens: videoFocus ? state.lens : undefined,
+              layer,
+              cam: { ...cam, az },
+            },
+            output,
+          ),
         setFraction,
       );
       signal.throwIfAborted();
@@ -321,9 +334,25 @@ export function usePreviewExport(
                       "One seamless 360° turn. Enable repeat in your player to loop the video.",
                     )
                   : t("Select at least one animation to export.")}
+              {buildLayers &&
+                state.lens?.enabled &&
+                videoFocus &&
+                t(" Focus follows the layer being printed.")}
               {state.layer < 2 &&
                 t(" Select layer 2 or higher to enable Timelapse.")}
             </p>
+            {state.lens?.enabled && (
+              <button
+                className="row switch"
+                role="switch"
+                aria-checked={videoFocus}
+                disabled={fraction !== null}
+                onClick={() => setVideoFocus(!videoFocus)}
+              >
+                {t("Depth of field")}
+                <i />
+              </button>
+            )}
             <label className="row">
               {t("Duration")}
               <select

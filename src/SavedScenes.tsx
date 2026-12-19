@@ -1,14 +1,20 @@
 import { useState } from "react";
 import { Bookmark, ChevronDown, Ellipsis, Plus, X } from "lucide-react";
 import { useTranslation } from "./i18n";
-import { backgrounds, camera, neutralLight, type View } from "./material";
+import {
+  backgrounds,
+  camera,
+  defaultLens,
+  neutralLight,
+  type View,
+} from "./material";
 import { remember, saved } from "./preferences";
 import lights from "./studio.json";
 
 const key = "savedScenes:v1";
 type Scene = Pick<
   View,
-  "cam" | "light" | "temperature" | "intensity" | "bg" | "customColor"
+  "cam" | "light" | "temperature" | "intensity" | "bg" | "customColor" | "lens"
 >;
 type Entry = { name: string; scene: Scene };
 
@@ -44,6 +50,21 @@ function restore(): Entry[] {
       entries.push({
         name,
         scene: {
+          lens:
+            item.lens &&
+            typeof item.lens.enabled === "boolean" &&
+            Number.isFinite(item.lens.blur) &&
+            item.lens.blur > 0 &&
+            item.lens.blur <= 4 &&
+            (item.lens.focus === "nearest" ||
+              (Number.isFinite(item.lens.focus) &&
+                Math.abs(item.lens.focus) <= 100))
+              ? {
+                  enabled: item.lens.enabled,
+                  blur: item.lens.blur,
+                  focus: item.lens.focus,
+                }
+              : defaultLens,
           light: light < 0 ? 0 : light,
           bg: bg < 0 ? 0 : bg,
           temperature:

@@ -62,6 +62,8 @@ At rest, the viewer compares the 2- and 4-sample images in 32 × 32 pixel tiles.
 
 Use `?strand_tilt=1` for the default variation in surface normals along each extrusion. Set it to `0` to disable the effect or `2` to double it. Values are clamped to 0–4. This changes shading only.
 
+In Scene, turn on Depth of field and choose Pick focus on model, then click or tap the surface to keep sharp. The initial blur is 1.5% and focus starts on the closest visible part of the model. Increase Blur for a shallower depth of field. Saved scenes include both settings. You can also start with `?dof=1.2`. The preview, PNGs and videos use the depth buffer to blur each pixel. Focus stays at the same distance from the camera as the model turns. Videos use the scene setting. In a timelapse, focus follows the height of the current layer, even during rotation. You can turn off depth of field for one video in Export video. The optional `dof` parameter sets the approximate blur radius as a percentage of distance from focus (0–4, off by default).
+
 For comparisons, use `?aa=0&aaexport=0` to disable both passes or `?aa=16&aaexport=32&aaw=0.5` to set the live count, PNG count and jitter radius in pixels (default 0.75).
 
 Thanks to [@michaelhq](https://github.com/e0en/3dpreview/issues/2) for reporting layer moiré, contributing the original progressive supersampling patch and comparing the results with a physical print.

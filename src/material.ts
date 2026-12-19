@@ -281,7 +281,19 @@ export function lightGain({ temperature, intensity }: typeof neutralLight) {
   );
 }
 
+export type Lens = {
+  enabled: boolean;
+  blur: number;
+  focus: number | "nearest";
+};
+export const defaultLens: Lens = {
+  enabled: false,
+  blur: 1.5,
+  focus: "nearest",
+};
+
 export type View = typeof neutralLight & {
+  lens?: Lens;
   cam: typeof camera;
   layer: number;
   materials: Material[];

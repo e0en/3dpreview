@@ -12,6 +12,21 @@ export function checkFileSize(name: string, size: number) {
 
 export type ReportMemory = (workingBytes: number) => void;
 
+import { stride } from "./pathLayout.ts";
+
+// Layer ends are cumulative path counts. Read the last extrusion before GPU upload releases the chunks.
+export function layerHeights({ chunks, layers, low }: Model) {
+  let chunk = 0,
+    base = 0;
+  return Float32Array.from(layers, (end) => {
+    if (!end) return low[2];
+    while (end > base + chunks[chunk].length / stride) {
+      base += chunks[chunk++].length / stride;
+    }
+    return chunks[chunk][(end - base - 1) * stride + 5];
+  });
+}
+
 export { stride, pathAttributes } from "./pathLayout.ts";
 export const chunkSize = 65536;
 export type Model = {

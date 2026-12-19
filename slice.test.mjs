@@ -36,7 +36,7 @@ import {
   wallPrepassHeight,
 } from "./src/quality.ts";
 import { memoryWarning } from "./src/memory.ts";
-import { checkFileSize, stride } from "./src/path.ts";
+import { checkFileSize, layerHeights, stride } from "./src/path.ts";
 import { preview } from "vite";
 import {
   fps,
@@ -45,6 +45,21 @@ import {
   standardSizes,
   aspectLabel,
 } from "./src/turntable.ts";
+
+test("timelapse follows variable extrusion heights across chunk boundaries", () => {
+  const chunks = [
+    [0.2, 0.4, 0.4],
+    [0.55, 0.85],
+  ].map((values) => {
+    const paths = new Float32Array(values.length * stride);
+    values.forEach((z, i) => (paths[i * stride + 5] = z));
+    return paths;
+  });
+  assert.deepEqual(
+    layerHeights({ chunks, layers: [1, 3, 4, 5], low: [0, 0, 0] }),
+    new Float32Array([0.2, 0.4, 0.55, 0.85]),
+  );
+});
 
 test("solid fill keeps full width between turns and separates travel moves", () => {
   const model = parse(
@@ -1537,6 +1552,18 @@ test(
         const intensity = page.getByLabel("Light intensity");
         await temp.press("ArrowLeft");
         await intensity.press("ArrowRight");
+        const dof = page.getByRole("switch", { name: "Depth of field" });
+        assert.equal(await dof.getAttribute("aria-checked"), "false");
+        await dof.click();
+        const blur = page.getByLabel("Blur strength");
+        const picker = button("Pick focus on model");
+        assert.equal(await picker.count(), 1);
+        assert.equal(await page.getByLabel("Focus position").count(), 0);
+        assert.equal(await blur.inputValue(), "1.5");
+        await blur.press("ArrowRight");
+        await dof.click();
+        assert.equal(await picker.count(), 0);
+        await dof.click();
         await page.getByTitle("Zoom in (+)").click();
         const canvas = page.locator("canvas").first();
         assert.equal(await canvas.getAttribute("data-zoom"), "1.200");
@@ -1552,6 +1579,9 @@ test(
         await page.getByTitle("Product", { exact: true }).click();
         assert.equal(await canvas.getAttribute("data-zoom"), "1.200");
         assert.equal(await paper.inputValue(), "#BBCCDD");
+        assert.equal(await dof.getAttribute("aria-checked"), "true");
+        assert.equal(await blur.inputValue(), "1.6");
+        assert.equal(await picker.getAttribute("aria-pressed"), "false");
         assert.equal(await temp.inputValue(), "6400");
         assert.equal(await intensity.inputValue(), "101");
         assert.equal(
@@ -2977,6 +3007,221 @@ test("WebGPU preview scheduling", async (t) => {
     };
   });
   const url = server.resolvedUrls.local[0] + "?demo=twist-vase";
+  await t.test(
+    "a focused silhouette does not sharpen the blurred background beside it",
+    async () => {
+      const probe = await browser.newPage({ serviceWorkers: "block" });
+      await probe.route("http://localhost/", (route) =>
+        route.fulfill({ body: "", contentType: "text/html" }),
+      );
+      await probe.goto("http://localhost/");
+      const shader = ["scene", "print", "normals", "layers", "defocus"]
+        .map((name) => readFileSync("src/" + name + ".wgsl", "utf8"))
+        .join("\n")
+        .replace("COLUMN_WIDTH", "1u");
+      const result = await probe.evaluate(
+        async ({ shader, floats }) => {
+          const device = await (
+            await navigator.gpu.requestAdapter()
+          ).requestDevice();
+          // A white stripe runs behind a sharp red wall at x=32. Compare the
+          // reach of its blur four pixels from the wall and in open background.
+          const module = device.createShaderModule({
+            code:
+              shader +
+              `
+        @group(0) @binding(9) var<storage,read_write> samples:array<vec4f>;
+        @compute @workgroup_size(1) fn probe(@builtin(global_invocation_id) id:vec3u){
+          let x=array<f32,3>(10.,28.,32.);
+          samples[id.x]=gatherFocus(vec2f(x[id.x]+.5,27.5));
+        }`,
+          });
+          const pipeline = await device.createComputePipelineAsync({
+            layout: "auto",
+            compute: { module, entryPoint: "probe" },
+          });
+          function texture(format, data) {
+            const texture = device.createTexture({
+              size: [64, 64],
+              format,
+              usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+            });
+            device.queue.writeTexture(
+              { texture },
+              data,
+              { bytesPerRow: data.byteLength / 64 },
+              [64, 64],
+            );
+            return texture.createView();
+          }
+          const color = new Uint32Array(4096);
+          const radii = new Float16Array(4096);
+          for (let i = 0; i < 4096; i++) {
+            const wall = i % 64 >= 32;
+            color[i] = wall ? 0xff0000ff : i >= 2048 ? 0xffffffff : 0xff000000;
+            radii[i] = wall ? 0 : -16;
+          }
+          const scene = device.createBuffer({
+            size: floats * 4,
+            usage: GPUBufferUsage.UNIFORM,
+          });
+          const output = device.createBuffer({
+            size: 48,
+            usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+          });
+          const read = device.createBuffer({
+            size: 48,
+            usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+          });
+          const cmd = device.createCommandEncoder();
+          const pass = cmd.beginComputePass();
+          pass.setPipeline(pipeline);
+          pass.setBindGroup(
+            0,
+            device.createBindGroup({
+              layout: pipeline.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: { buffer: scene } },
+                { binding: 1, resource: texture("rgba8unorm", color) },
+                {
+                  binding: 4,
+                  resource: device.createSampler({
+                    minFilter: "linear",
+                    magFilter: "linear",
+                  }),
+                },
+                { binding: 7, resource: texture("r16float", radii) },
+                { binding: 9, resource: { buffer: output } },
+              ],
+            }),
+          );
+          pass.dispatchWorkgroups(3);
+          pass.end();
+          cmd.copyBufferToBuffer(output, 0, read, 0, 48);
+          device.queue.submit([cmd.finish()]);
+          await read.mapAsync(GPUMapMode.READ);
+          const values = Array.from(new Float32Array(read.getMappedRange()));
+          device.destroy();
+          return values;
+        },
+        { shader, floats: layouts.Scene.floats },
+      );
+      await probe.close();
+      assert.ok(result[1] > 0.15);
+      assert.ok(Math.abs(result[1] - result[5]) < 0.1, JSON.stringify(result));
+      assert.ok(Math.abs(result[4] - result[5]) < 0.01);
+      assert.deepEqual(result.slice(8), [1, 0, 0, 1]);
+    },
+  );
+  await t.test(
+    "depth of field reuses the initial depth and keeps camera axes fixed",
+    async () => {
+      const probe = await browser.newPage({ serviceWorkers: "block" });
+      await probe.addInitScript(({ floats, eye }) => {
+        const stages = new WeakMap();
+        const create = GPUDevice.prototype.createRenderPipeline;
+        const set = GPURenderPassEncoder.prototype.setPipeline;
+        const write = GPUQueue.prototype.writeBuffer;
+        window.axes = [];
+        window.focusPasses = [];
+        const compute = GPUComputePassEncoder.prototype.setPipeline;
+        GPUComputePassEncoder.prototype.setPipeline = function (pipeline) {
+          if (pipeline.label === "nearestFocus")
+            window.focusPasses.push(pipeline.label);
+          return compute.call(this, pipeline);
+        };
+        GPUDevice.prototype.createRenderPipeline = function (desc) {
+          const pipeline = create.call(this, desc);
+          stages.set(pipeline, desc.fragment?.entryPoint);
+          return pipeline;
+        };
+        GPURenderPassEncoder.prototype.setPipeline = function (pipeline) {
+          const name = stages.get(pipeline);
+          if (
+            name === "focusRadius" ||
+            name === "resolveFocus" ||
+            name === "combineFocus"
+          )
+            window.focusPasses.push(name);
+          return set.call(this, pipeline);
+        };
+        GPUQueue.prototype.writeBuffer = function (
+          buffer,
+          offset,
+          data,
+          ...args
+        ) {
+          if (data instanceof Float32Array && data.length === floats)
+            window.axes.push(Array.from(data.slice(0, eye + 3)));
+          return write.call(this, buffer, offset, data, ...args);
+        };
+        GPUQueue.prototype.submit = () => {};
+        GPUQueue.prototype.onSubmittedWorkDone = async () => {};
+      }, layouts.Scene);
+      await probe.goto(url + "&aa=4&dof=2.6");
+      await probe.waitForFunction(() => window.focusPasses.length >= 10);
+      const { axes, passes } = await probe.evaluate(() => ({
+        axes: window.axes,
+        passes: window.focusPasses,
+      }));
+      assert.deepEqual(passes, [
+        "nearestFocus",
+        "focusRadius",
+        ...Array(4).fill(["resolveFocus", "combineFocus"]).flat(),
+      ]);
+      assert.equal(axes.length, 4);
+      for (const axis of axes) assert.deepEqual(axis, axes[0]);
+      await probe.close();
+    },
+  );
+  await t.test(
+    "video depth of field follows the scene and resets after a single export",
+    async () => {
+      const probe = await browser.newPage({ serviceWorkers: "block" });
+      await probe.addInitScript(() => {
+        GPUQueue.prototype.submit = () => {};
+        GPUQueue.prototype.onSubmittedWorkDone = async () => {};
+      });
+      await probe.goto(url + "&aa=1&dof=1.2");
+      const video = probe.getByRole("button", {
+        name: "Export video",
+        exact: true,
+      });
+      const dialog = probe.getByRole("dialog");
+      const effect = dialog.getByRole("switch", { name: "Depth of field" });
+      const layers = dialog.getByRole("switch", { name: "Timelapse" });
+      const rotation = dialog.getByRole("switch", { name: "Turntable" });
+      await video.click();
+      assert.equal(await effect.getAttribute("aria-checked"), "true");
+      await layers.click();
+      assert.equal(await effect.getAttribute("aria-checked"), "true");
+      assert.match(await dialog.innerText(), /Focus follows the layer/);
+      await rotation.click();
+      assert.equal(await effect.getAttribute("aria-checked"), "true");
+      await effect.click();
+      assert.doesNotMatch(await dialog.innerText(), /Focus follows the layer/);
+      await rotation.click();
+      assert.equal(await effect.getAttribute("aria-checked"), "false");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await video.click();
+      assert.equal(await effect.getAttribute("aria-checked"), "true");
+      await layers.click();
+      assert.doesNotMatch(await dialog.innerText(), /Focus follows the layer/);
+      assert.equal(await effect.getAttribute("aria-checked"), "true");
+      await effect.click();
+      assert.equal(await effect.getAttribute("aria-checked"), "false");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await video.click();
+      assert.equal(await effect.getAttribute("aria-checked"), "true");
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await probe.getByRole("button", { name: "Scene", exact: true }).click();
+      await probe.getByRole("switch", { name: "Depth of field" }).click();
+      await video.click();
+      await dialog.waitFor();
+      assert.equal(await effect.count(), 0);
+      await probe.close();
+    },
+  );
   await t.test(
     "strand tilt defaults to one and accepts bounded overrides",
     async () => {

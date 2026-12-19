@@ -139,6 +139,8 @@ const labels: Record<string, string> = {
     "한 바퀴 회전합니다. 플레이어에서 반복 재생하면 끊김 없이 이어집니다.",
   "Select at least one animation to export.":
     "내보낼 애니메이션을 하나 이상 선택하세요.",
+  " Focus follows the layer being printed.":
+    " 현재 출력 중인 레이어에 자동으로 초점을 맞춥니다.",
   " Select layer 2 or higher to enable Timelapse.":
     " 타임랩스는 두 번째 레이어부터 사용할 수 있습니다.",
   "3D print. Drag to rotate. Pinch or scroll to zoom. Tap then drag, or Shift-drag, to pan.":
@@ -233,6 +235,19 @@ const labels: Record<string, string> = {
   "Carbon Fiber": "탄소섬유",
   Lighting: "조명",
   "Temp.": "색온도",
+  "Depth of field": "피사계 심도",
+  Blur: "흐림",
+  "Blur strength": "흐림 강도",
+  "Pick focus on model": "모델에서 초점 선택",
+  "Pick a point on the model": "모델에서 초점을 맞출 곳을 선택하세요",
+  "Focus stays at the same distance as the model turns.":
+    "모델을 돌려도 카메라에서 초점까지의 거리는 유지됩니다.",
+  "Focus set": "초점을 맞췄습니다.",
+  "Cancel focus selection": "초점 선택 취소",
+  "No print at this point. Pick a point on the model.":
+    "모델 표면을 다시 선택해 주세요.",
+  "Could not set focus. Please try again.":
+    "초점을 맞추지 못했습니다. 다시 시도해 주세요.",
   Intensity: "세기",
   "Color temperature": "색온도",
   "Light intensity": "조명 세기",

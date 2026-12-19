@@ -13,6 +13,7 @@ import {
   Play,
   Pause,
   Pipette,
+  Crosshair,
   Trash2,
   Layers,
   RotateCcw,
@@ -263,12 +264,18 @@ export function ThemePicker() {
 }
 
 type Controls = {
+  picking: boolean | "miss";
+  setPicking: (value: boolean) => void;
   state: View;
   change: (patch: Partial<View>) => void;
   spin: (active: boolean) => void;
   liveAngle: React.RefObject<number | null>;
 };
 export function PreviewViewport({
+  picking,
+  setPicking,
+  pick,
+  mark,
   state,
   change,
   spin,
@@ -286,6 +293,8 @@ export function PreviewViewport({
   escape,
   children,
 }: Controls & {
+  mark: { x: number; y: number } | null;
+  pick: (x: number, y: number) => void;
   canvas: React.RefObject<HTMLCanvasElement | null>;
   frames: ReturnType<typeof previewFrames>;
   home: () => View["cam"];
@@ -352,7 +361,8 @@ export function PreviewViewport({
       if (document.querySelector("dialog[open]")) return;
       if (e.key === "Escape") {
         spin(false);
-        escape();
+        if (picking) setPicking(false);
+        else escape();
       }
       if (
         e.target instanceof HTMLInputElement ||
@@ -381,12 +391,22 @@ export function PreviewViewport({
     <>
       <canvas
         ref={canvas}
+        style={picking ? { cursor: "crosshair" } : undefined}
         data-zoom={cam.zoom.toFixed(3)}
         aria-label={t(
           "3D print. Drag to rotate. Pinch or scroll to zoom. Tap then drag, or Shift-drag, to pan.",
         )}
         onContextMenu={(e) => e.preventDefault()}
         onPointerDown={(e) => {
+          if (picking) {
+            if (!e.isPrimary || e.button !== 0 || disabled) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            pick(
+              (e.clientX - rect.left) / rect.width,
+              (e.clientY - rect.top) / rect.height,
+            );
+            return;
+          }
           frames.down(e.pointerId);
           const az = liveAngle.current ?? cam.az;
           spin(false);
@@ -402,6 +422,27 @@ export function PreviewViewport({
         onWheel={(e) => zoom(Math.exp(-e.deltaY * 0.0015))}
       />
       {children}
+      {mark && (
+        <span
+          role="status"
+          aria-label={t("Focus set")}
+          className="focus-mark"
+          style={{ left: mark.x * 100 + "%", top: mark.y * 100 + "%" }}
+        />
+      )}
+      {picking && (
+        <div className="pick-hint">
+          <Crosshair />
+          <span role="status">
+            {picking === "miss"
+              ? t("No print at this point. Pick a point on the model.")
+              : t("Pick a point on the model")}
+          </span>
+          <button onClick={() => setPicking(false)} aria-label={t("Cancel")}>
+            <X />
+          </button>
+        </div>
+      )}
       <div className="tools">
         <button
           title={t("Fit view (0)")}
@@ -433,6 +474,19 @@ export function PreviewViewport({
             </span>
           )}
         </button>
+        {wide && state.lens?.enabled && (
+          <button
+            title={t("Pick focus on model")}
+            aria-pressed={!!picking}
+            disabled={disabled}
+            onClick={() => {
+              spin(false);
+              setPicking(!picking);
+            }}
+          >
+            <Crosshair />
+          </button>
+        )}
         {wide && videoButton}
         <button
           title={wide ? t("Exit full view") : t("Full view")}
@@ -465,6 +519,8 @@ export function PreviewViewport({
   );
 }
 export function PreviewSettings({
+  picking,
+  setPicking,
   state,
   change,
   spin,
@@ -521,6 +577,7 @@ export function PreviewSettings({
   useLayoutEffect(() => {
     if (settings.current) settings.current.scrollTop = 0;
   }, [scene, open]);
+  const { lens } = state;
   const background = backgrounds[state.bg];
   const paperColor =
     background.floor === "paper" ? background.color : state.customColor;
@@ -540,6 +597,7 @@ export function PreviewSettings({
         <button
           aria-pressed={!scene}
           onClick={() => {
+            setPicking(false);
             showScene(false);
             expand(true);
           }}
@@ -820,6 +878,70 @@ export function PreviewSettings({
               />
               <output>{state.intensity}%</output>
             </label>
+            {lens && (
+              <div
+                className="lens"
+                role="group"
+                aria-label={t("Depth of field")}
+              >
+                <button
+                  className="row switch"
+                  role="switch"
+                  aria-checked={lens.enabled}
+                  onClick={() =>
+                    change({ lens: { ...lens, enabled: !lens.enabled } })
+                  }
+                >
+                  {t("Depth of field")}
+                  <i />
+                </button>
+                {lens.enabled && (
+                  <>
+                    <label className="light-control">
+                      <span>{t("Blur")}</span>
+                      <input
+                        type="range"
+                        min={0.1}
+                        max={4}
+                        step={0.1}
+                        aria-label={t("Blur strength")}
+                        aria-valuetext={lens.blur.toFixed(1) + "%"}
+                        value={lens.blur}
+                        style={{
+                          backgroundSize:
+                            ((lens.blur - 0.1) / 3.9) * 100 + "% 100%",
+                        }}
+                        onChange={(e) =>
+                          change({
+                            lens: { ...lens, blur: e.target.valueAsNumber },
+                          })
+                        }
+                      />
+                      <output>{lens.blur.toFixed(1)}%</output>
+                    </label>
+                    <button
+                      className="pick-focus"
+                      aria-pressed={!!picking}
+                      disabled={!model}
+                      onClick={() => {
+                        spin(false);
+                        setPicking(!picking);
+                      }}
+                    >
+                      {picking ? <X /> : <Crosshair />}
+                      {picking
+                        ? t("Cancel focus selection")
+                        : t("Pick focus on model")}
+                    </button>
+                    <p>
+                      {t(
+                        "Focus stays at the same distance as the model turns.",
+                      )}
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
             <ColorInput
               label={t("Background color")}
               color={paperColor}
@@ -869,6 +991,7 @@ export function PreviewSettings({
             <SavedScenes
               capture={() => ({
                 cam: { ...cam, az: liveAngle.current ?? cam.az },
+                lens: state.lens,
                 light: state.light,
                 temperature: state.temperature,
                 intensity: state.intensity,
@@ -877,7 +1000,7 @@ export function PreviewSettings({
               })}
               apply={(scene) => {
                 spin(false);
-                change(scene);
+                change({ ...scene, lens: lens ? scene.lens : undefined });
               }}
               notify={notify}
             />

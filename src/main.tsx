@@ -26,7 +26,12 @@ import {
 } from "./PreviewExport";
 import { requests, instantiate } from "./bridge";
 import { compileCore } from "./core";
-import { initialPngSamples, renderer, samplingEnabled } from "./gpu";
+import {
+  initialLens,
+  initialPngSamples,
+  renderer,
+  samplingEnabled,
+} from "./gpu";
 import type { Model } from "./path";
 import {
   hasPreview,
@@ -390,7 +395,11 @@ function App() {
     firstVisit,
     seconds,
     recording,
-    initial: () => ({ materials: [first(demo)], bg: demoBackground(demo) }),
+    initial: () => ({
+      lens: initialLens,
+      materials: [first(demo)],
+      bg: demoBackground(demo),
+    }),
     onEdit(next) {
       if (!file && model && model.tools.length > 1)
         demoMaterials.current.set(model.tools[slot], next);
