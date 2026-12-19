@@ -2882,6 +2882,11 @@ test("WebGPU preview scheduling", async (t) => {
     let targets = 0;
     window.multisampleCounts = [];
     window.shadowBands = [];
+    const configure = GPUCanvasContext.prototype.configure;
+    GPUCanvasContext.prototype.configure = function (options) {
+      window.configured = true;
+      configure.call(this, options);
+    };
     if (location.hash === "#settle") {
       const media = window.matchMedia.bind(window);
       window.matchMedia = (query) =>
@@ -2931,6 +2936,11 @@ test("WebGPU preview scheduling", async (t) => {
     };
     GPUQueue.prototype.submit = () => window.multisampleCounts.push(targets);
     GPUQueue.prototype.onSubmittedWorkDone = async () => {
+      if (location.hash === "#slow-notifications") {
+        elapsed += 100;
+        return;
+      }
+      if (!window.multisampleCounts.length) return;
       if (location.hash === "#draft") {
         elapsed += 20;
         if (window.draftPasses === 1)
@@ -2998,6 +3008,20 @@ test("WebGPU preview scheduling", async (t) => {
     },
   );
   await t.test(
+    "slow idle queue notifications do not multiply waits per preview sample",
+    async () => {
+      await page.goto(url + "&aa=4#slow-notifications");
+      await page.waitForFunction(() => window.multisampleCounts.length >= 4);
+      const result = await page.evaluate(() => ({
+        configured: window.configured,
+        submissions: window.multisampleCounts,
+      }));
+      assert.equal(result.configured, true);
+      // Four full frames and one copy of the final HDR average.
+      assert.deepEqual(result.submissions, [2, 2, 2, 2, 2]);
+    },
+  );
+  await t.test(
     "adaptive shadows sample all six bands and use each row exactly once",
     async () => {
       await page.goto(url + "&aa=1#shadow");
@@ -3022,6 +3046,7 @@ test("WebGPU preview scheduling", async (t) => {
     async () => {
       await page.goto(url + "#draft");
       await page.waitForFunction(() => !!window.resumeDraft);
+      assert.equal(await page.evaluate(() => !!window.configured), false);
       await page.mouse.move(100, 120);
       await page.mouse.down();
       const state = await page.evaluate(async () => {

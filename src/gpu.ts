@@ -288,6 +288,20 @@ async function exportPng(
 // 768² columns of 12 packed u32 layers fit in the density grid’s 160³ pairs.
 const columnWidth = 768;
 
+// Some browsers report even an idle queue at 100 ms intervals. Splitting
+// frames on that signal adds another full interval for every smaller batch.
+async function slowQueueNotifications(queue: GPUQueue) {
+  let slow = 0;
+  for (let i = 0; i < 3; i++) {
+    const start = performance.now();
+    await queue.onSubmittedWorkDone();
+    if (performance.now() - start >= 50) slow++;
+    if (slow === 2) return true;
+    if (i === 1 && !slow) return false;
+  }
+  return false;
+}
+
 async function prepareGPU(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
@@ -320,12 +334,6 @@ async function prepareGPU(
   const format = navigator.gpu.getPreferredCanvasFormat();
   const canvasUsage =
     GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC;
-  ctx.configure({
-    device,
-    format,
-    usage: canvasUsage | GPUTextureUsage.TEXTURE_BINDING,
-    alphaMode: "opaque",
-  });
   const module = device.createShaderModule({
     code:
       scene +
@@ -333,9 +341,11 @@ async function prepareGPU(
       normalsShader +
       layersShader.replace("COLUMN_WIDTH", columnWidth + "u"),
   });
-  const errors = (await module.getCompilationInfo()).messages.filter(
-    (x) => x.type === "error",
-  );
+  const [info, slowNotifications] = await Promise.all([
+    module.getCompilationInfo(),
+    slowQueueNotifications(device.queue),
+  ]);
+  const errors = info.messages.filter((x) => x.type === "error");
   if (errors.length)
     throw Error(errors.map((e) => e.lineNum + " " + e.message).join("\n"));
   const uniforms = device.createBuffer({
@@ -356,6 +366,7 @@ async function prepareGPU(
   ]);
   return {
     device,
+    slowNotifications,
     isLost: () => lost,
     ctx,
     format,
@@ -383,6 +394,7 @@ export async function renderer(
     {
       device,
       isLost,
+      slowNotifications,
       ctx,
       format,
       module,
@@ -733,6 +745,7 @@ export async function renderer(
       ],
     },
   });
+  let configured = false;
   let refining = false;
   let previewSamples = 0;
   let generation = 0,
@@ -1068,7 +1081,11 @@ export async function renderer(
     let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
     const start = performance.now();
     const budget =
-      adaptiveShading && !moving && !exporting && !msaaTile
+      adaptiveShading &&
+      !slowNotifications &&
+      !moving &&
+      !exporting &&
+      !msaaTile
         ? new ShadingBudget()
         : undefined;
     const first = frame(
@@ -1092,7 +1109,9 @@ export async function renderer(
         await device.queue.onSubmittedWorkDone();
         if (id !== generation || isLost()) return;
         budget?.finish(performance.now());
-        batches = refinementBatches(performance.now() - start);
+        batches = slowNotifications
+          ? 0
+          : refinementBatches(performance.now() - start);
         if (document.hidden) await new Promise(requestAnimationFrame);
         if (id !== generation || isLost()) return;
         sampleStart = performance.now();
@@ -1125,7 +1144,9 @@ export async function renderer(
             budget?.finish(now);
             if (budget && now - sampleStart > 40) budget.active = true;
             if (budget && now - sampleStart < 16) budget.active = false;
-            batches = refinementBatches(now - sampleStart);
+            batches = slowNotifications
+              ? 0
+              : refinementBatches(now - sampleStart);
             const delay = refinementDelay(sample, now - start);
             if (delay)
               await new Promise((resolve) => setTimeout(resolve, delay));
@@ -1563,7 +1584,11 @@ export async function renderer(
     const separate = tiled && submitPerTile && !moving && !exporting;
 
     if (shadowLight !== v.light) {
-      if ((shadowRows || adaptiveShadow) && !moving && !exporting)
+      if (
+        (shadowRows || (adaptiveShadow && !slowNotifications)) &&
+        !moving &&
+        !exporting
+      )
         return renderShadowRows();
       bakeShadow(cmd, 0, shadowMap.height);
       shadowLight = v.light;
@@ -1913,6 +1938,16 @@ export async function renderer(
       if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
         canvas.width = width;
         canvas.height = height;
+      }
+      // An opaque canvas is black from configure() until its first presentation.
+      if (!offscreen && !configured) {
+        ctx.configure({
+          device,
+          format,
+          usage: canvasUsage | GPUTextureUsage.TEXTURE_BINDING,
+          alphaMode: "opaque",
+        });
+        configured = true;
       }
       const target = (offscreen?.context ?? ctx)
         .getCurrentTexture()
