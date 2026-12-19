@@ -2,7 +2,7 @@
 
 Preview FDM prints layer by layer in a WebGPU browser. Your files stay on your device.
 
-[Try a demo](https://3dpreview.2501.dev/) · Created by e0en at [2501.dev](https://2501.dev/)
+[Try a demo](https://3dpreview.2501.dev/) · [Get the OrcaSlicer plugin](https://cloud.orcaslicer.com/p/1f57dbefd002) · Created by e0en at [2501.dev](https://2501.dev/)
 
 ![Eight-color 3DBenchy with the Galaxy filament preset selected for the hull](docs/preview.png)
 
@@ -23,6 +23,12 @@ Preview FDM prints layer by layer in a WebGPU browser. Your files stay on your d
 - Install as a progressive web app (PWA).
 
 Label shared images and videos as renders.
+
+## OrcaSlicer plugin
+
+In OrcaSlicer, click **Slice plate** and open the **3DPreview** tab to preview the latest slice without exporting G-code. Inspect the infill layer by layer, try different finishes for each filament and save a rendered PNG.
+
+Install from the [Orca Cloud Plugin Hub](https://cloud.orcaslicer.com/p/1f57dbefd002) or [download a wheel](https://github.com/e0en/3dpreview/releases) for Linux x64, Windows x64 or macOS 12+. The [installation guide](plugins/orcaslicer/README.md) includes step-by-step examples for [single-color](plugins/orcaslicer/README.md#single-color-walkthrough) and [multicolor](plugins/orcaslicer/README.md#multicolor-walkthrough) prints.
 
 ## Limits
 
@@ -46,7 +52,6 @@ npm run preview
 `npm run build` and `npm run dev` compile the Rust core for WebAssembly. After editing Rust during a dev session, run `npm run core` and reload. The browser and native app share streaming G-code, BGCode and plate decoding, STL, OBJ and 3MF import, path planning, paint and tool assignment, filament mixing and extrusion geometry. Browser workers share a compiled WASM module and keep separate working memory. They use occt-import-js for STEP, Manifold for cross sections and the shared Rust spatial index for nearest-face queries. The browser renders the paths with WebGPU.
 
 For the standalone renderer, Rust library and C ABI, see [Native FDM preview](native/README.md).
-To preview a sliced plate in OrcaSlicer, [download a wheel](https://github.com/e0en/3dpreview/releases) for Linux x64, Windows x64 or macOS and follow the [installation guide](plugins/orcaslicer/README.md).
 
 ## Still rendering
 
