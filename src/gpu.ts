@@ -13,6 +13,8 @@ import {
   previewSize,
   wallPrepassHeight,
   autoPngSamples,
+  refinementBatches,
+  nextShadowRows,
   refinementDelay,
 } from "./quality";
 import studioURL from "./studio.bin?url";
@@ -57,6 +59,14 @@ const radius = setting("aaw", 0.75, 2);
 const samples = (name: string) =>
   radius ? Math.max(1, Math.round(setting(name, 64, 256))) : 1;
 const liveSamples = samples("aa");
+const shadowMode = params.get("shadowRows");
+const rows = Number(shadowMode);
+const shadowRows =
+  Number.isInteger(rows) && rows > 0 && rows <= gridSize * 3 ? rows : 0;
+const adaptiveShadow = !shadowRows && shadowMode !== "0";
+const submitPerTile = params.get("msaaSubmit") === "tile";
+const tileLimit = Number(params.get("msaaTile"));
+const msaaTile = [256, 512, 768, 1024].includes(tileLimit) ? tileLimit : 0;
 export const initialPngSamples =
   !radius || params.has("aaexport") ? samples("aaexport") : 0;
 export const samplingEnabled = !!radius;
@@ -290,14 +300,19 @@ async function prepareGPU(
       "The browser could not create a WebGPU canvas. Close other graphics tabs and reload.",
     );
   const device = await adapter.requestDevice();
+  let lost = false;
   device.addEventListener(
     "uncapturederror",
-    ({ error }) => onError("WebGPU: " + error.message),
+    ({ error }) => {
+      if (!lost) onError("WebGPU: " + error.message);
+    },
     { once: true },
   );
   device.lost.then((info) => {
-    if (info.reason !== "destroyed")
-      onError("The graphics device disconnected. Reload to try again.");
+    lost = true;
+    if (info.reason === "destroyed") return;
+    console.warn("WebGPU device lost", info.reason, info.message);
+    onError("The graphics device disconnected. Reload to try again.");
   });
   const format = navigator.gpu.getPreferredCanvasFormat();
   const canvasUsage =
@@ -338,6 +353,7 @@ async function prepareGPU(
   ]);
   return {
     device,
+    isLost: () => lost,
     ctx,
     format,
     module,
@@ -361,7 +377,17 @@ export async function renderer(
       "This browser does not expose WebGPU. Open the link directly in an up-to-date browser with WebGPU support.",
     );
   const [
-    { device, ctx, format, module, uniforms, volume, canvasUsage, compare },
+    {
+      device,
+      isLost,
+      ctx,
+      format,
+      module,
+      uniforms,
+      volume,
+      canvasUsage,
+      compare,
+    },
     packedLighting,
     oakImage,
     renderCore,
@@ -586,14 +612,16 @@ export async function renderer(
     multisample: { count: 4 },
   };
   // The single-sample normal pass cannot resolve visibility at MSAA edges.
-  const pathDepth = device.createRenderPipeline({
-    ...surfacePipeline,
-    fragment: {
-      module,
-      entryPoint: "surfaceNormal",
-      targets: [{ format: "rgba16float", writeMask: 0 }],
-    },
-  });
+  const pathDepth = lazy(() =>
+    device.createRenderPipeline({
+      ...surfacePipeline,
+      fragment: {
+        module,
+        entryPoint: "surfaceNormal",
+        targets: [{ format: "rgba16float", writeMask: 0 }],
+      },
+    }),
+  );
   // At equal depth preserve the first strand, as with the original less test.
   const firstSample: GPUStencilFaceState = {
     compare: "equal",
@@ -632,15 +660,15 @@ export async function renderer(
     };
   }
   const pathsByEffect = new Map<string, ReturnType<typeof pipelineSlot>>();
-  function materialPipeline(view: View, temporal: boolean) {
+  function materialPipeline(view: View, singleSample: boolean) {
     const constants = shaderFeatures(view.materials, view.blend);
-    const key = Number(temporal) + Object.values(constants).join("");
+    const key = Number(singleSample) + Object.values(constants).join("");
     let pipeline = pathsByEffect.get(key);
     if (!pipeline) {
       pipeline = pipelineSlot({
         ...pathDescriptor,
         label: "Filament " + key,
-        multisample: { count: temporal ? 1 : 4 },
+        multisample: { count: singleSample ? 1 : 4 },
         fragment: { ...pathDescriptor.fragment!, constants },
       });
       pathsByEffect.set(key, pipeline);
@@ -810,7 +838,63 @@ export async function renderer(
   }
   let reflection: GPUTexture, groundGroup: GPUBindGroup;
   let scratch: GPUTexture, scratchGroup: GPUBindGroup;
-  let depth: GPUTexture, msaa: GPUTexture;
+  let multisample: ReturnType<typeof multisampleTargets> | undefined;
+  function multisampleTargets(
+    fullWidth: number,
+    fullHeight: number,
+    tiled: boolean,
+  ) {
+    const width = tiled ? Math.min(fullWidth, msaaTile) : fullWidth;
+    const height = tiled ? Math.min(fullHeight, msaaTile) : fullHeight;
+    const target = (format: GPUTextureFormat) =>
+      device.createTexture({
+        size: [width, height],
+        sampleCount: 4,
+        format,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+    const tiles = [];
+    let offsets: GPUBuffer | undefined, resolved: GPUTexture | undefined;
+    if (tiled) {
+      resolved = device.createTexture({
+        size: [width, height],
+        format: "rgba16float",
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+      });
+      for (let y = 0; y < fullHeight; y += height)
+        for (let x = 0; x < fullWidth; x += width)
+          tiles.push({
+            x,
+            y,
+            w: Math.min(fullWidth - x, width),
+            h: Math.min(fullHeight - y, height),
+          });
+      offsets = device.createBuffer({
+        size: tiles.length * 16,
+        usage: GPUBufferUsage.COPY_SRC,
+        mappedAtCreation: true,
+      });
+      const data = new Float32Array(offsets.getMappedRange());
+      tiles.forEach(({ x, y }, i) => data.set([x, y, -width, -height], i * 4));
+      offsets.unmap();
+    }
+    const depth = target(depthStencil.format),
+      color = target("rgba16float");
+    return {
+      depth,
+      color,
+      resolved,
+      offsets,
+      tiles,
+      tiled,
+      destroy() {
+        depth.destroy();
+        color.destroy();
+        offsets?.destroy();
+        resolved?.destroy();
+      },
+    };
+  }
   let buffers: GPUBuffer[] = [],
     model: Model;
   function upload(data: Float32Array | Uint16Array) {
@@ -849,6 +933,7 @@ export async function renderer(
     model = m;
     volumeKey = "";
     quality = new MotionQuality(mobile);
+    batches = 0;
     lastView = undefined;
     previous = undefined;
     buffers =
@@ -856,6 +941,7 @@ export async function renderer(
     if (!demo) fileBuffers = { model: m, buffers };
     m.chunks = [];
   }
+  let batches = 0;
   let quality = new MotionQuality(mobile),
     pending: Promise<void> | undefined,
     lastView: View | undefined;
@@ -948,6 +1034,7 @@ export async function renderer(
     exporting: Target = false,
     progress?: Progress,
   ) {
+    if (isLost()) return;
     const pngSamples = progress?.samples ?? initialPngSamples;
     const cached = v === lastView ? previewSamples : 0;
     // WebGPU discards presented canvas contents. Resolve the cached HDR frame again.
@@ -977,15 +1064,33 @@ export async function renderer(
     const auto = png && !pngSamples;
     let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
     const start = performance.now();
-    if (!frame(v, moving, exporting, 0, total)) return;
+    const first = frame(
+      v,
+      moving,
+      exporting,
+      0,
+      total,
+      !png && total > 1 ? batches : 0,
+    );
+    if (!first) return;
     const id = generation;
     let check: ReturnType<typeof checkpoints> | undefined;
     let completed = 0;
     let sampleStart = start;
     async function refine() {
+      const result = first instanceof Promise ? await first : first;
+      if (!result || id !== generation || isLost()) return;
+      if (typeof result === "object" && "replaceDraft" in result) {
+        await device.queue.onSubmittedWorkDone();
+        if (id !== generation || isLost()) return;
+        batches = refinementBatches(performance.now() - start);
+        if (document.hidden) await new Promise(requestAnimationFrame);
+        if (id !== generation || isLost()) return;
+        sampleStart = performance.now();
+        if (!(await result.replaceDraft(batches))) return;
+      }
       for (let sample = 1; sample < total; sample++) {
         // Bound GPU backlog so input and export cancellation stay responsive.
-        let split = false;
         if (!png || (auto && sample === 2) || sample % 4 === 0) {
           if (!png && compare && sample === 2)
             check = checkpoints(device, compare, ctx.getCurrentTexture());
@@ -994,21 +1099,21 @@ export async function renderer(
               ctx.getCurrentTexture(),
               sample < 32,
             );
-            if (id !== generation) return;
+            if (id !== generation || isLost()) return;
             if (!more) break;
             if (sample === 32) {
               check.destroy();
               check = undefined;
             }
           } else await device.queue.onSubmittedWorkDone();
-          if (id !== generation) return;
+          if (id !== generation || isLost()) return;
           if (png) {
             if (auto && sample === 2)
               total = autoPngSamples(performance.now() - start);
             progress?.update(sample / total);
           } else {
             const now = performance.now();
-            split = now - sampleStart > 1000 / 60;
+            batches = refinementBatches(now - sampleStart);
             const delay = refinementDelay(sample, now - start);
             if (delay)
               await new Promise((resolve) => setTimeout(resolve, delay));
@@ -1020,20 +1125,28 @@ export async function renderer(
         progress?.signal.throwIfAborted();
         if (id !== generation) return;
         sampleStart = performance.now();
-        const drawn = frame(v, moving, exporting, sample, total, split);
-        if (!drawn || (split && !(await drawn))) return;
+        const drawn = frame(
+          v,
+          moving,
+          exporting,
+          sample,
+          total,
+          png ? 0 : batches,
+        );
+        if (!drawn || (drawn instanceof Promise && !(await drawn))) return;
       }
-      if (!png) {
+      if (!png && average) {
         // Preserve the actual preview for matching PNG requests after cleanup.
         const cmd = device.createCommandEncoder();
-        cmd.copyTextureToTexture({ texture: average! }, { texture: hdr }, [
+        cmd.copyTextureToTexture({ texture: average }, { texture: hdr }, [
           hdr.width,
           hdr.height,
         ]);
         device.queue.submit([cmd.finish()]);
-        completed = previewSamples;
       }
-      if (png) {
+      if (!png) {
+        completed = previewSamples;
+      } else {
         progress?.update(1);
         return exportPng(
           device,
@@ -1045,7 +1158,7 @@ export async function renderer(
         );
       }
     }
-    if (total === 1 && !png) return;
+    if (total === 1 && !png && !(first instanceof Promise)) return;
     refining = !png;
     const result = refine().finally(() => {
       check?.destroy();
@@ -1056,7 +1169,9 @@ export async function renderer(
         if (!blob) throw Error("Export interrupted");
         return blob;
       });
-    result.catch((error) => onError(String(error)));
+    result.catch((error) => {
+      if (!isLost()) onError(String(error));
+    });
   }
   function frame(
     v: View,
@@ -1064,16 +1179,31 @@ export async function renderer(
     exporting: Target,
     sample: number,
     total: number,
-    split = false,
+    parts = 0,
   ) {
-    if (!model || (moving && pending)) return;
+    if (isLost() || !model || (moving && pending)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
     const transparent = offscreen?.transparent;
     const { clientWidth: w, clientHeight: h } = offscreen ?? canvas;
     if (!w || !h) return;
     const start = performance.now();
-    // The material variant is known only once the model's first view arrives.
-    if (motionPipelines && !lastView && !moving && !exporting && !sample) {
+    const initial =
+      !!compare &&
+      !volumeKey &&
+      !moving &&
+      !exporting &&
+      !sample &&
+      !v.banana &&
+      !normalDebug;
+    // The draft already uses the motion material pipeline.
+    if (
+      !initial &&
+      motionPipelines &&
+      !lastView &&
+      !moving &&
+      !exporting &&
+      !sample
+    ) {
       const ready = Promise.all([
         motionPipelines,
         materialPipeline(v, true).prepare(),
@@ -1161,19 +1291,14 @@ export async function renderer(
     const preHeight = sampleWalls
       ? wallPrepassHeight(width, height, device.limits.maxTextureDimension2D)
       : height;
-    const resized = !depth || depth.width !== width || depth.height !== height;
+    const tiled =
+      !!msaaTile && !offscreen?.tile && Math.max(width, height) > msaaTile;
+    const resized = !hdr || hdr.width !== width || hdr.height !== height;
+    if (resized || multisample?.tiled !== tiled) {
+      multisample?.destroy();
+      multisample = undefined;
+    }
     if (resized) {
-      msaa?.destroy();
-      depth?.destroy();
-      const target = (format: GPUTextureFormat) =>
-        device.createTexture({
-          size: [width, height],
-          sampleCount: 4,
-          format,
-          usage: GPUTextureUsage.RENDER_ATTACHMENT,
-        });
-      depth = target(depthStencil.format);
-      msaa = target("rgba16float");
       hdr?.destroy();
       hdr = sampleTarget(width, height);
       displayGroup = device.createBindGroup({
@@ -1367,13 +1492,24 @@ export async function renderer(
       remaining -= count;
       return count;
     });
-    function paths(pass: GPURenderPassEncoder, vertices = (sides + 1) * 2) {
-      counts.forEach((count, i) => {
+    function paths(
+      pass: GPURenderPassEncoder,
+      part: number,
+      totalParts: number,
+      vertices = (sides + 1) * 2,
+    ) {
+      // Split the global path range so equal-depth strands retain their original order.
+      let first = Math.floor((left * part) / totalParts);
+      let end = Math.floor((left * (part + 1)) / totalParts);
+      for (let i = 0; i < counts.length && end > 0; i++) {
+        const count = Math.min(end, counts[i]) - first;
         if (count > 0) {
           pass.setVertexBuffer(0, buffers[i]);
-          pass.draw(vertices, count);
+          pass.draw(vertices, count, 0, first);
         }
-      });
+        first = Math.max(0, first - counts[i]);
+        end -= counts[i];
+      }
     }
     const key = [left, v.hidden, v.banana].join("/");
     if (volumeKey !== key) {
@@ -1399,7 +1535,7 @@ export async function renderer(
       });
       roof.setPipeline(roofPipeline);
       roof.setBindGroup(0, roofGroup);
-      paths(roof, 4);
+      paths(roof, 0, 1, 4);
       roof.end();
       columnsReady = true;
     }
@@ -1413,119 +1549,286 @@ export async function renderer(
       transmissionKey = dyeKey;
       shadowLight = -1;
     }
+    const separate = tiled && submitPerTile && !moving && !exporting;
+
     if (shadowLight !== v.light) {
-      const bake = cmd.beginRenderPass({
+      if ((shadowRows || adaptiveShadow) && !moving && !exporting)
+        return renderShadowRows();
+      bakeShadow(cmd, 0, shadowMap.height);
+      shadowLight = v.light;
+    }
+    return finishFrame(cmd);
+
+    function bakeShadow(
+      encoder: GPUCommandEncoder,
+      y: number,
+      height: number,
+      bandHeight = shadowMap.height,
+    ) {
+      const bake = encoder.beginRenderPass({
         colorAttachments: [
-          { view: shadowMap.createView(), loadOp: "clear", storeOp: "store" },
+          {
+            view: shadowMap.createView(),
+            loadOp: y ? "load" : "clear",
+            storeOp: "store",
+          },
         ],
       });
       bake.setPipeline(floorLight);
       bake.setBindGroup(0, group);
       bake.setBindGroup(1, lightGroup);
-      bake.draw(3);
+      // Sample the same offset in each band so a cheap edge cannot set the pace alone.
+      for (let row = y; row < shadowMap.height; row += bandHeight) {
+        bake.setScissorRect(
+          0,
+          row,
+          shadowMap.width,
+          Math.min(height, shadowMap.height - row),
+        );
+        bake.draw(3);
+      }
       bake.end();
-      shadowLight = v.light;
     }
-    if (reflect) {
-      const reflected = cmd.beginRenderPass({
-        colorAttachments: [
-          { view: reflection.createView(), loadOp: "clear", storeOp: "store" },
-        ],
-      });
-      reflected.setPipeline(mirror());
-      reflected.setBindGroup(0, group);
-      reflected.setBindGroup(1, lightGroup);
-      reflected.draw(3);
-      reflected.end();
-      if (!glass) {
-        // First write the horizontal pass to scratch, then filter back into the mirror.
-        for (const [axis, pipeline] of blurPipelines().entries()) {
-          const target = axis === 0 ? scratch : reflection;
-          const blur = cmd.beginRenderPass({
-            colorAttachments: [
-              { view: target.createView(), loadOp: "clear", storeOp: "store" },
-            ],
-          });
-          blur.setPipeline(pipeline);
-          blur.setBindGroup(0, group);
-          blur.setBindGroup(1, lightGroup);
-          blur.setBindGroup(2, axis === 0 ? groundGroup : scratchGroup);
-          blur.draw(3);
-          blur.end();
+
+    async function renderShadowRows() {
+      const id = generation;
+      // A cancelled bake must never leave a partially overwritten map in the cache.
+      shadowLight = -1;
+      device.queue.submit([cmd.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      if (id !== generation || isLost()) return false;
+      const bandHeight = adaptiveShadow
+        ? Math.ceil(shadowMap.height / 6)
+        : shadowMap.height;
+      let height = adaptiveShadow ? 8 : shadowRows;
+      let y = 0;
+      while (y < bandHeight) {
+        const encoder = device.createCommandEncoder();
+        height = Math.min(height, bandHeight - y);
+        bakeShadow(encoder, y, height, bandHeight);
+        const start = performance.now();
+        device.queue.submit([encoder.finish()]);
+        await device.queue.onSubmittedWorkDone();
+        if (id !== generation || isLost()) return false;
+        y += height;
+        if (adaptiveShadow && y < bandHeight)
+          height = nextShadowRows(
+            height,
+            performance.now() - start,
+            bandHeight - y,
+          );
+      }
+      shadowLight = v.light;
+      return finishFrame(device.createCommandEncoder());
+    }
+
+    function finishFrame(cmd: GPUCommandEncoder) {
+      if (reflect) {
+        const reflected = cmd.beginRenderPass({
+          colorAttachments: [
+            {
+              view: reflection.createView(),
+              loadOp: "clear",
+              storeOp: "store",
+            },
+          ],
+        });
+        reflected.setPipeline(mirror());
+        reflected.setBindGroup(0, group);
+        reflected.setBindGroup(1, lightGroup);
+        reflected.draw(3);
+        reflected.end();
+        if (!glass) {
+          // First write the horizontal pass to scratch, then filter back into the mirror.
+          for (const [axis, pipeline] of blurPipelines().entries()) {
+            const target = axis === 0 ? scratch : reflection;
+            const blur = cmd.beginRenderPass({
+              colorAttachments: [
+                {
+                  view: target.createView(),
+                  loadOp: "clear",
+                  storeOp: "store",
+                },
+              ],
+            });
+            blur.setPipeline(pipeline);
+            blur.setBindGroup(0, group);
+            blur.setBindGroup(1, lightGroup);
+            blur.setBindGroup(2, axis === 0 ? groundGroup : scratchGroup);
+            blur.draw(3);
+            blur.end();
+          }
         }
       }
+      const draftFirst = initial && preHeight === height;
+      if (parts || (separate && !draftFirst))
+        return renderBatches(cmd, Math.max(1, parts), false);
+      normalsPass(cmd, 0, 1);
+      // Replace the draft before accumulation so its single-sample edges never enter the average.
+      if (draftFirst) {
+        shade(cmd, "draft");
+        return {
+          replaceDraft: (count: number) =>
+            count > 1 || separate
+              ? renderBatches(device.createCommandEncoder(), count, true)
+              : shade(device.createCommandEncoder()),
+        };
+      }
+      return shade(cmd);
     }
-    const prepass = cmd.beginRenderPass({
-      colorAttachments: [
-        { view: normals.createView(), loadOp: "clear", storeOp: "store" },
-      ],
-      depthStencilAttachment: {
-        view: cameraDepth.createView(),
-        stencilReadOnly: true,
-        depthClearValue: 1,
-        depthLoadOp: "clear",
-        depthStoreOp: "store",
-      },
-    });
-    prepass.setPipeline(surfacePass);
-    prepass.setBindGroup(0, group);
-    paths(prepass);
-    prepass.end();
-    if (!split) return shade(cmd);
 
-    // Let input discard the expensive shading pass while the depth pass runs.
-    const id = generation;
-    device.queue.submit([cmd.finish()]);
-    return device.queue.onSubmittedWorkDone().then(() => {
-      if (generation !== id) return false;
-      return shade(device.createCommandEncoder());
-    });
-
-    function shade(cmd: GPUCommandEncoder) {
+    function normalsPass(cmd: GPUCommandEncoder, part: number, count: number) {
+      const loadOp = part ? "load" : "clear";
       const pass = cmd.beginRenderPass({
         colorAttachments: [
-          {
-            view: (temporal ? hdr : msaa).createView(),
-            resolveTarget: temporal ? undefined : hdr.createView(),
-            loadOp: "clear",
-            storeOp: temporal ? "store" : "discard",
-          },
+          { view: normals.createView(), loadOp, storeOp: "store" },
         ],
         depthStencilAttachment: {
-          // Reuse the normal pass depth instead of rasterizing every strand again.
-          ...(temporal
-            ? { view: cameraDepth.createView(), depthReadOnly: true }
-            : {
-                view: depth.createView(),
-                depthClearValue: 1,
-                depthLoadOp: "clear" as const,
-                depthStoreOp: "discard" as const,
-              }),
-          stencilClearValue: 0,
-          stencilLoadOp: "clear",
-          stencilStoreOp: "discard",
+          view: cameraDepth.createView(),
+          stencilReadOnly: true,
+          depthClearValue: 1,
+          depthLoadOp: loadOp,
+          depthStoreOp: "store",
         },
       });
+      pass.setPipeline(surfacePass);
       pass.setBindGroup(0, group);
-      pass.setBindGroup(1, lightGroup);
-      pass.setBindGroup(2, groundGroup);
-      if (!temporal) {
-        pass.setPipeline(pathDepth);
-        paths(pass);
-      }
-      pass.setPipeline(materialPipeline(v, temporal).get());
-      paths(pass);
-      if (banana) {
-        pass.setPipeline(peel());
-        pass.setVertexBuffer(0, banana.vertices);
-        pass.setIndexBuffer(banana.indices, "uint16");
-        pass.drawIndexed(banana.indices.size / 2);
-      }
-      if (!normalDebug && !transparent) {
-        pass.setPipeline(floors[Number(temporal)].get());
-        pass.draw(3);
-      }
+      paths(pass, part, count);
       pass.end();
+    }
+
+    async function renderBatches(
+      encoder: GPUCommandEncoder,
+      count: number,
+      reuseNormals: boolean,
+    ) {
+      const id = generation;
+      const n = tiled ? 1 : Math.min(count, Math.max(1, left));
+      // Finish depth for all strands before shading any of them. Only the last
+      // color batch resolves MSAA, updates the running average and presents.
+      for (const stage of ["normals", "depth", "color"] as const) {
+        if (stage === "normals" && reuseNormals) continue;
+        if (stage === "depth" && n === 1) continue;
+        const byTile = separate && stage === "color";
+        const steps = byTile
+          ? (multisample ??= multisampleTargets(width, height, true)).tiles
+              .length
+          : n;
+        for (let part = 0; part < steps; part++) {
+          if (stage === "normals") normalsPass(encoder, part, n);
+          else if (
+            byTile
+              ? shade(encoder, stage, 0, 1, part)
+              : shade(encoder, stage, part, n)
+          ) {
+            // Between samples refine waits after scheduling any comparison readback.
+            if (byTile && sample + 1 === total) {
+              await device.queue.onSubmittedWorkDone();
+              return generation === id && !isLost();
+            }
+            return true;
+          }
+          device.queue.submit([encoder.finish()]);
+          await device.queue.onSubmittedWorkDone();
+          if (generation !== id || isLost()) return false;
+          encoder = device.createCommandEncoder();
+        }
+      }
+      return false;
+    }
+
+    function shade(
+      cmd: GPUCommandEncoder,
+      stage: "draft" | "depth" | "color" = "color",
+      part = 0,
+      count = 1,
+      tileIndex?: number,
+    ) {
+      const draft = stage === "draft";
+      const depthOnly = stage === "depth";
+      const drawDepth = depthOnly || count === 1;
+      const last = !depthOnly && part === count - 1;
+      const loadOp = part && !depthOnly ? "load" : "clear";
+      const storeOp = last || depthOnly ? "discard" : "store";
+      const targets =
+        temporal || draft
+          ? undefined
+          : (multisample ??= multisampleTargets(width, height, tiled));
+      if (targets?.resolved && targets.offsets) {
+        const { resolved, offsets, tiles } = targets;
+        const end = tileIndex === undefined ? tiles.length : tileIndex + 1;
+        for (let i = tileIndex ?? 0; i < end; i++) {
+          const tile = tiles[i];
+          cmd.copyBufferToBuffer(offsets, i * 16, uniforms, s.tile * 4, 16);
+          renderSurface(resolved, tile);
+          cmd.copyTextureToTexture(
+            { texture: resolved },
+            { texture: hdr, origin: [tile.x, tile.y] },
+            [tile.w, tile.h],
+          );
+        }
+        if (end < tiles.length) return false;
+        cmd.clearBuffer(uniforms, s.tile * 4, 16);
+      } else renderSurface(hdr);
+      if (!last) return false;
+      function renderSurface(
+        resolve: GPUTexture,
+        tile?: { w: number; h: number },
+      ) {
+        const pass = cmd.beginRenderPass({
+          colorAttachments: [
+            {
+              view: (targets?.color ?? hdr).createView(),
+              resolveTarget: targets && last ? resolve.createView() : undefined,
+              loadOp,
+              storeOp: targets ? storeOp : "store",
+            },
+          ],
+          depthStencilAttachment: {
+            // Reuse the normal pass depth instead of rasterizing every strand again.
+            ...(!targets
+              ? { view: cameraDepth.createView(), depthReadOnly: true }
+              : {
+                  view: targets.depth.createView(),
+                  depthClearValue: 1,
+                  depthLoadOp: (!part && drawDepth
+                    ? "clear"
+                    : "load") as GPULoadOp,
+                  depthStoreOp: (last ? "discard" : "store") as GPUStoreOp,
+                }),
+            stencilClearValue: 0,
+            stencilLoadOp: loadOp,
+            stencilStoreOp: storeOp,
+          },
+        });
+        pass.setBindGroup(0, group);
+        pass.setBindGroup(1, lightGroup);
+        pass.setBindGroup(2, groundGroup);
+        if (tile) pass.setScissorRect(0, 0, tile.w, tile.h);
+        if (targets && drawDepth) {
+          pass.setPipeline(pathDepth());
+          paths(pass, part, count);
+        }
+        if (!depthOnly) {
+          pass.setPipeline(materialPipeline(v, !targets).get());
+          paths(pass, part, count);
+        }
+        if (!last) {
+          pass.end();
+          return;
+        }
+        if (banana) {
+          pass.setPipeline(peel());
+          pass.setVertexBuffer(0, banana.vertices);
+          pass.setIndexBuffer(banana.indices, "uint16");
+          pass.drawIndexed(banana.indices.size / 2);
+        }
+        if (!normalDebug && !transparent) {
+          pass.setPipeline(floors[Number(!targets)].get());
+          pass.draw(3);
+        }
+        pass.end();
+      }
 
       if (sample) {
         // Blend linear HDR and coverage together before tone mapping.
@@ -1576,7 +1879,7 @@ export async function renderer(
       output.draw(3);
       output.end();
       device.queue.submit([cmd.finish()]);
-      if (!moving && !exporting) previewSamples = sample + 1;
+      if (!moving && !exporting && !draft) previewSamples = sample + 1;
       if (moving) {
         const measurement = quality;
         pending = device.queue.onSubmittedWorkDone().then(
@@ -1584,7 +1887,10 @@ export async function renderer(
             pending = undefined;
             measurement.sample(start, performance.now() - start);
           },
-          (error) => onError("WebGPU submission failed. " + String(error)),
+          (error) => {
+            if (!isLost())
+              onError("WebGPU submission failed. " + String(error));
+          },
         );
       }
       if (offscreen?.output) {

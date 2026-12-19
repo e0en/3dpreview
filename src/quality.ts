@@ -79,6 +79,25 @@ export class MotionQuality {
   }
 }
 
+// Aim for 40 ms per submission and spread the remaining rows across equal batches.
+export function nextShadowRows(
+  previous: number,
+  elapsedMs: number,
+  remaining: number,
+) {
+  const capacity = Math.max(
+    1,
+    Math.floor((previous * 40) / Math.max(1, elapsedMs)),
+  );
+  return Math.ceil(remaining / Math.ceil(remaining / capacity));
+}
+
+// Keep fast frames in one submission. Above a display interval, separate the
+// normal pass. For slower frames, aim for ~33 ms per pass across three stages.
+export function refinementBatches(frameMs: number) {
+  return frameMs <= 1000 / 60 ? 0 : Math.min(8, Math.ceil(frameMs / 100));
+}
+
 export function refinementDelay(completed: number, elapsed: number) {
   return completed === 16 ? Math.max(0, 350 - elapsed) : 0;
 }

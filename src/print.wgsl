@@ -45,6 +45,15 @@ fn project(p:vec3f)->vec4f {
   }
   return vec4f(clip,.5-dot(q,s.eye.xyz)/s.eye.w,1);
 }
+// MSAA tiles keep the normal and depth prepasses in full-frame coordinates.
+// Negative extents distinguish these from PNG tiles with a local prepass.
+fn vertexProject(p:vec3f)->vec4f {
+  let projected=project(p);
+  if(s.tile.z>=0.){return projected;}
+  let axis=vec2f(1,-1);
+  let clip=((projected.xy*axis+1.)*s.size.xy-2.*s.tile.xy)/(-s.tile.zw)-1.;
+  return vec4f(clip*axis,projected.zw);
+}
 @vertex fn path(@builtin(vertex_index) index:u32,@location(0) a:vec3f,@location(1) b:vec3f,
     @location(2) startDim:vec2f,@location(3) packed:f32,@location(4) direction:vec2f,@location(5) strand:vec2f,@location(6) endDim:vec2f)->Varying {
   return pathVertex(index,a,b,startDim,packed,direction,strand,endDim,false);
@@ -78,7 +87,7 @@ fn project(p:vec3f)->vec4f {
       // Desktop rings use the exact half-height, without web overlap.
       o.world.z=top.z+o.dim.y*(sin(f32(corner)*(.25*PI))-1.)*.5;
     }
-    o.clip=project(o.world);
+    o.clip=vertexProject(o.world);
     if(kind!=0u){
       let j=base+3u*corner;
       let n=bitcast<vec3f>(vec3u(sections[j],sections[j+1u],sections[j+2u]));
@@ -100,7 +109,7 @@ fn pathVertex(index:u32,a:vec3f,b:vec3f,startDim:vec2f,packed:f32,direction:vec2
   let section=vec2f(cos(theta),sin(theta));
   let side=vec2f(-axis.y,axis.x);
   let p=mix(a,b,f32(end))+vec3f(side*section.x*dim.x*.5,dim.y*(section.y*.51-.5));
-  o.clip=project(p);
+  o.clip=vertexProject(p);
 
   o.world=p;
   // Differentiate the swept ring along the road, including the rise of its
@@ -415,7 +424,7 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
 @vertex fn banana(@location(0) point:vec3f,@location(1) normal:vec3f)->Varying {
   var o:Varying;
   o.world=point+s.banana.xyz;
-  o.clip=project(o.world);
+  o.clip=vertexProject(o.world);
   o.normal=normal;
   o.slot=32u;
   o.road=point;
@@ -523,7 +532,9 @@ override useGlitter:bool = true;
 override useColorMix:bool = true;
 override useCarbon:bool = true;
 
-@fragment fn shade(f:Varying)->@location(0) vec4f {
+@fragment fn shade(input:Varying)->@location(0) vec4f {
+  var f=input;
+  if(s.tile.z<0.){f.clip=vec4f(f.clip.xy+s.tile.xy,f.clip.zw);}
   let frame=surfaceFrame(f);
   let local=frame.bead;
   let shell=frame.shell;
