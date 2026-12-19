@@ -109,7 +109,7 @@ impl Renderer {
                         sample_count: 1,
                         dimension: TextureDimension::D2,
                         format: TextureFormat::Rgba8UnormSrgb,
-                        usage: TextureUsages::TEXTURE_BINDING,
+                        usage: TextureUsages::COPY_SRC | TextureUsages::TEXTURE_BINDING,
                         view_formats: &[],
                     },
                     util::TextureDataOrder::MipMajor,
@@ -173,7 +173,9 @@ impl Renderer {
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Rgba8Unorm,
-                usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+                usage: TextureUsages::COPY_SRC
+                    | TextureUsages::RENDER_ATTACHMENT
+                    | TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
             .create_view(&Default::default())

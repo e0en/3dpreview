@@ -81,8 +81,7 @@ fn newest(root: &Path) -> Result<Option<Slice>> {
 }
 
 struct Still {
-    width: u32,
-    height: u32,
+    view: View,
     pixels: tungstenite::Bytes,
 }
 
@@ -181,11 +180,27 @@ impl Session {
         // and defer PNG compression until the user actually exports.
         let frame = tungstenite::Bytes::from(renderer.render(model, &view)?);
         self.still = (!view.moving).then(|| Still {
-            width: view.width,
-            height: view.height,
+            view,
             pixels: frame.clone(),
         });
         Ok(Message::Binary(frame))
+    }
+
+    fn motion(&self, text: &str) -> Result<Message> {
+        let model = self.model.as_ref().context("missing slice")?;
+        let still = self.still.as_ref().context("missing still")?;
+        if let Some(index) = text.strip_prefix("paths:") {
+            return Ok(Message::Binary(
+                model.motion_paths(index.parse()?)?.to_vec().into(),
+            ));
+        }
+        let [density, lighting]: [bool; 2] = serde_json::from_str(text)?;
+        let renderer = self.renderer.as_ref().context("missing renderer")?;
+        Ok(Message::Binary(
+            renderer
+                .motion_scene(model, &still.view, density, lighting)?
+                .into(),
+        ))
     }
 
     fn save(&self, output: &Path) -> Result<Message> {
@@ -195,7 +210,7 @@ impl Session {
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_millis();
         let path = output.join(format!("fdm-preview-{stamp}.png"));
-        fdm_preview::save_png(&path, still.width, still.height, &still.pixels)?;
+        fdm_preview::save_png(&path, still.view.width, still.view.height, &still.pixels)?;
         Ok(Message::text(json!({"saved":path}).to_string()))
     }
 }
@@ -233,6 +248,7 @@ fn serve(stream: TcpStream, root: &Path, output: &Path, token: &str) -> Result<(
             Message::Close(_) => return Ok(()),
             Message::Text(text) if text == "save" => session.save(output),
             Message::Text(text) if text == "sync" => session.sync(root),
+            Message::Text(text) if text.starts_with("motion:") => session.motion(&text[7..]),
             Message::Text(text) => session.render(&text),
             _ => continue,
         };
@@ -321,8 +337,11 @@ mod tests {
         assert_eq!(s.model.as_ref().unwrap().layers().len(), 2);
         assert!(s.save(&root).is_err());
         s.still = Some(Still {
-            width: 1,
-            height: 1,
+            view: View {
+                width: 1,
+                height: 1,
+                ..Default::default()
+            },
             pixels: tungstenite::Bytes::from_static(&[42, 17, 0, 128]),
         });
         let reply = s.save(&root)?;
@@ -332,6 +351,13 @@ mod tests {
         let mut pixel = [0; 4];
         reader.next_frame(&mut pixel)?;
         assert_eq!(pixel, [42, 17, 0, 128]);
+        assert_eq!(
+            s.motion("paths:0")?.into_data().len(),
+            std::mem::size_of_val(s.model.as_ref().unwrap().segments())
+        );
+        assert!(s.motion("paths:1").is_err());
+        assert!(s.motion("paths:-1").is_err());
+        assert!(s.motion("[true,true]").is_err());
         assert!(s.render(r#"{"width":8192}"#).is_err());
         fs::remove_dir_all(&root)?;
         Ok(())

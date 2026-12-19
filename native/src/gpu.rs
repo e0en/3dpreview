@@ -6,6 +6,7 @@ use wgpu::{util::DeviceExt, *};
 
 mod accumulation;
 mod ground;
+mod motion;
 pub use ground::Background;
 const SCENE: &str = include_str!("../../src/scene.wgsl");
 const GRID: u32 = 160;
@@ -473,7 +474,9 @@ impl Renderer {
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Rgba16Float,
-                usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                usage: TextureUsages::COPY_SRC
+                    | TextureUsages::TEXTURE_BINDING
+                    | TextureUsages::COPY_DST,
                 view_formats: &[],
             });
             for level in 0..levels {
@@ -675,7 +678,9 @@ impl Renderer {
             mip_level_count: 5,
             sample_count: 1,
             format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
+            usage: TextureUsages::COPY_SRC
+                | TextureUsages::TEXTURE_BINDING
+                | TextureUsages::STORAGE_BINDING,
             view_formats: &[],
         });
         let mut pass = cmd.begin_compute_pass(&Default::default());
