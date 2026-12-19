@@ -30,6 +30,8 @@ import {
 } from "./src/material.ts";
 import {
   autoPngSamples,
+  refinementBatches,
+  nextShadowRows,
   MotionQuality,
   previewSize,
   refinementDelay,
@@ -564,6 +566,23 @@ test("camera input interrupts refinement until the last pointer lifts", async (t
   tick(160);
   tick(16);
   assert.deepEqual(draws, [true, true, false]);
+});
+
+test("shadow batches use measured throughput without dropping the last row", () => {
+  assert.equal(nextShadowRows(8, 0, 72), 72);
+  assert.equal(nextShadowRows(8, 20, 72), 15);
+  assert.equal(nextShadowRows(15, 60, 57), 10);
+  assert.equal(nextShadowRows(10, 1500, 47), 1);
+  assert.equal(nextShadowRows(10, 10, 1), 1);
+});
+
+test("slow frames increase the number of path batches without a time cutoff", () => {
+  assert.equal(refinementBatches(16), 0);
+  assert.equal(refinementBatches(17), 1);
+  assert.equal(refinementBatches(100), 1);
+  assert.equal(refinementBatches(101), 2);
+  assert.equal(refinementBatches(350), 4);
+  assert.equal(refinementBatches(1500), 8);
 });
 
 test("only fast views that need more than 16 samples pause for input", () => {
@@ -2822,6 +2841,240 @@ test("ColorMix supersamples height within the texture and pixel budgets", () => 
   assert.equal(wallPrepassHeight(800, 3000, 8192), 8192);
   assert.equal(wallPrepassHeight(4000, 2000, 8192), 3500);
   assert.equal(wallPrepassHeight(5000, 4000, 8192), 4000);
+});
+
+test("WebGPU preview scheduling", async (t) => {
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
+    args: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    serviceWorkers: "block",
+    viewport: { width: 420, height: 390 },
+  });
+  await page.addInitScript(() => {
+    // Simulate a slow GPU without executing the scene on SwiftShader.
+    let elapsed = 0;
+    performance.now = () => elapsed;
+    const createTexture = GPUDevice.prototype.createTexture;
+    let targets = 0;
+    window.multisampleCounts = [];
+    window.shadowBands = [];
+    const scissor = GPURenderPassEncoder.prototype.setScissorRect;
+    GPURenderPassEncoder.prototype.setScissorRect = function (
+      x,
+      y,
+      width,
+      height,
+    ) {
+      if (width === 480)
+        window.shadowBands.push([
+          x,
+          y,
+          width,
+          height,
+          window.multisampleCounts.length,
+        ]);
+      return scissor.call(this, x, y, width, height);
+    };
+    GPUDevice.prototype.createTexture = function (descriptor) {
+      if (descriptor.sampleCount === 4) targets++;
+      return createTexture.call(this, descriptor);
+    };
+    GPUQueue.prototype.submit = () => window.multisampleCounts.push(targets);
+    GPUQueue.prototype.onSubmittedWorkDone = async () => {
+      elapsed +=
+        location.hash === "#shadow"
+          ? ([0, 5, 20, 60][window.multisampleCounts.length] ?? 4)
+          : 1200;
+      if (
+        location.hash === "#interrupt" &&
+        window.multisampleCounts.length === 2
+      )
+        await new Promise((resolve) => (window.resumeBatch = resolve));
+    };
+    const { promise, resolve } = Promise.withResolvers();
+    Object.defineProperty(GPUDevice.prototype, "lost", { get: () => promise });
+    GPUBuffer.prototype.mapAsync = async function () {
+      resolve({ reason: "unknown" });
+      throw new DOMException(
+        "Failed to execute 'mapAsync' on 'GPUBuffer': [Device] is lost.",
+        "AbortError",
+      );
+    };
+  });
+  const url = server.resolvedUrls.local[0] + "?demo=twist-vase";
+  await page.addInitScript(() => {
+    const copy = GPUCommandEncoder.prototype.copyTextureToTexture;
+    window.tiles = [];
+    GPUCommandEncoder.prototype.copyTextureToTexture = function (
+      src,
+      dst,
+      size,
+    ) {
+      if (dst.origin && dst.texture.format === "rgba16float")
+        window.tiles.push([...dst.origin, ...size]);
+      return copy.call(this, src, dst, size);
+    };
+  });
+  await t.test(
+    "shadow passes submit clipped rows separately before drawing",
+    async () => {
+      await page.goto(url + "&shadowRows=128&aa=1#interrupt");
+      await page.waitForFunction(() => !!window.resumeBatch);
+      assert.deepEqual(await page.evaluate(() => window.shadowBands), [
+        [0, 0, 480, 128, 1],
+      ]);
+      const result = await page.evaluate(async () => {
+        window.resumeBatch();
+        await new Promise(requestAnimationFrame);
+        return { bands: window.shadowBands, targets: window.multisampleCounts };
+      });
+      assert.deepEqual(result.bands, [
+        [0, 0, 480, 128, 1],
+        [0, 128, 480, 128, 2],
+        [0, 256, 480, 128, 3],
+        [0, 384, 480, 96, 4],
+      ]);
+      assert.deepEqual(result.targets, [0, 0, 0, 0, 0, 2]);
+    },
+  );
+  await t.test(
+    "adaptive shadows sample all six bands and use each row exactly once",
+    async () => {
+      await page.goto(url + "&aa=1#shadow");
+      await page.waitForFunction(() => window.multisampleCounts.includes(2));
+      const bands = await page.evaluate(() => window.shadowBands);
+      assert.deepEqual(
+        bands.slice(0, 6).map((b) => b[1]),
+        [0, 80, 160, 240, 320, 400],
+      );
+      const coverage = Array(480).fill(0);
+      for (const [x, y, width, height, submission] of bands) {
+        assert.equal(x, 0);
+        assert.equal(width, 480);
+        assert.equal(height, [0, 8, 15, 10, 47][submission]);
+        for (let i = y; i < y + height; i++) coverage[i]++;
+      }
+      assert.deepEqual(coverage, Array(480).fill(1));
+    },
+  );
+  await t.test("camera input stops an unfinished shadow bake", async () => {
+    await page.goto(url + "&shadowRows=120#interrupt");
+    await page.waitForFunction(() => !!window.resumeBatch);
+    await page.mouse.move(100, 120);
+    await page.mouse.down();
+    const bands = await page.evaluate(async () => {
+      window.resumeBatch();
+      await new Promise(requestAnimationFrame);
+      return window.shadowBands;
+    });
+    await page.mouse.up();
+    assert.deepEqual(bands, [[0, 0, 480, 120, 1]]);
+    await page.waitForFunction(() => window.shadowBands.length > 1);
+    assert.equal(await page.evaluate(() => window.shadowBands[1][1]), 0);
+  });
+  await t.test(
+    "MSAA tiles reuse two attachments and cover the clipped edges",
+    async () => {
+      await page.goto(url + "&shadowRows=0&msaaTile=256&aa=1");
+      await page.waitForFunction(() => window.tiles.length > 0);
+      const { width, height, tiles, targets } = await page.evaluate(() => {
+        const { width, height } = document.querySelector("canvas");
+        return {
+          width,
+          height,
+          tiles: window.tiles,
+          targets: window.multisampleCounts[0],
+        };
+      });
+      const expected = [];
+      for (let y = 0; y < height; y += 256)
+        for (let x = 0; x < width; x += 256)
+          expected.push([
+            x,
+            y,
+            Math.min(width - x, 256),
+            Math.min(height - y, 256),
+          ]);
+      assert.ok(expected.length > 1);
+      assert.deepEqual(tiles, expected);
+      assert.equal(targets, 2);
+    },
+  );
+  await t.test(
+    "each tile waits for completion before the next submission",
+    async () => {
+      await page.goto(
+        url + "&shadowRows=0&msaaTile=256&aa=1&msaaSubmit=tile#interrupt",
+      );
+      await page.waitForFunction(() => !!window.resumeBatch);
+      const counts = await page.evaluate(async () => {
+        const before = window.tiles.length;
+        window.resumeBatch();
+        await new Promise(requestAnimationFrame);
+        const { width, height } = document.querySelector("canvas");
+        return [
+          before,
+          window.tiles.length,
+          window.multisampleCounts.length,
+          Math.ceil(width / 256) * Math.ceil(height / 256),
+        ];
+      });
+      const [before, tiles, submissions, expected] = counts;
+      assert.equal(before, 1);
+      assert.equal(tiles, expected);
+      assert.equal(submissions, expected + 1);
+    },
+  );
+  await t.test(
+    "camera input cancels a partially assembled MSAA sample",
+    async () => {
+      await page.goto(
+        url +
+          "&shadowRows=0&msaaTile=256&aa=1&msaaSubmit=tile&run=cancel#interrupt",
+      );
+      await page.waitForFunction(() => !!window.resumeBatch);
+      assert.equal(await page.evaluate(() => window.tiles.length), 1);
+      await page.mouse.move(100, 120);
+      await page.mouse.down();
+      const tiles = await page.evaluate(async () => {
+        window.resumeBatch();
+        await new Promise(requestAnimationFrame);
+        return window.tiles.length;
+      });
+      await page.mouse.up();
+      assert.equal(tiles, 1);
+    },
+  );
+  await t.test("camera input cancels the remaining batches", async () => {
+    await page.goto(url + "&shadowRows=0#interrupt");
+    await page.waitForFunction(() => !!window.resumeBatch);
+    await page.mouse.move(100, 120);
+    await page.mouse.down();
+    const submissions = await page.evaluate(async () => {
+      window.resumeBatch();
+      await new Promise(requestAnimationFrame);
+      return window.multisampleCounts;
+    });
+    assert.deepEqual(submissions, [0, 2]);
+    await page.mouse.up();
+  });
+  await t.test(
+    "deferred MSAA reaches comparison after one second and preserves device loss",
+    async () => {
+      await page.goto(url + "&shadowRows=0&run=loss");
+      const alert = page.locator(".failure");
+      await alert.waitFor();
+      assert.match(await alert.innerText(), /The graphics device disconnected/);
+      const counts = await page.evaluate(() => window.multisampleCounts);
+      assert.deepEqual(counts.slice(0, 2), [0, 2]);
+      assert.ok(counts.length > 4 * 8);
+    },
+  );
 });
 
 test("still refinement detects local changes and compares successive averages", async (t) => {
