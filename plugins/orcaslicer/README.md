@@ -2,78 +2,27 @@
 
 Preview the last sliced plate inside OrcaSlicer. WebGL 2 handles camera movement on supported systems. The native Rust and wgpu renderer produces the first frame, refined stills and export frames. The page reads extrusion paths and filament colors from the G-code announced by OrcaSlicer. Preview settings only affect the image. The plugin never sends commands to a printer.
 
-Download the wheel for your system from [GitHub Releases](https://github.com/e0en/3dpreview/releases). Leave it intact. Depending on the OrcaSlicer version, the menu for **Install local plugin** is beside **Browse plugins** or **Install plugin**.
+## Install from Orca Cloud Plugin Hub
 
-## Install from OrcaSlicer on macOS
+Use OrcaSlicer 2.5.4 or later with cloud plugin support on Linux x64, Windows x64 or macOS 12+ (Apple Silicon or Intel). The macOS renderer requires Metal.
 
-Use `fdm_preview-0.9.3-cp312-cp312-macosx_12_0_universal2.whl` for both Apple Silicon and Intel Macs. The renderer targets macOS 12 or later and requires Metal. The plugin targets OrcaSlicer 2.5.4 with embedded CPython 3.12.
+1. Sign in to Orca Cloud in OrcaSlicer and open **File → Plugins → Browse plugins**.
+2. Search for [3DPreview](https://cloud.orcaslicer.com/p/1f57dbefd002) and select **Subscribe**.
+3. Return to **Plugins**, click **Refresh** and check **Activate** next to **3DPreview**.
 
-1. Remove any older 3DPreview wheel in **Plugins**. Choose **Install plugin → Install local plugin**, select the intact wheel and activate **fdm-preview**.
-2. Slice a plate and open **3DPreview**. Review the permission request for the bundled `fdm-orca` renderer. It reads the announced G-code under OrcaSlicer's per-user temporary directory. **Save PNG → Download** writes to `~/Pictures/FDM Preview`.
+When you first open the preview, OrcaSlicer may ask for permission to run the bundled renderer, `fdm-orca` (`fdm-orca.exe` on Windows). It reads the sliced G-code locally. Review the command and approve it if you trust the plugin. No separate Python installation is needed.
 
 ### macOS security warnings
 
 The bundled `fdm-orca` renderer has an ad hoc signature. It has no Apple Developer ID signature or Apple notarization. macOS may block it even after you grant permission in OrcaSlicer.
 
-If macOS cannot verify the developer, confirm that you downloaded the wheel from this project's GitHub release. Download its matching `.whl.sha256` file into the same directory and run this command there.
+If macOS cannot verify the developer, check that you installed 3DPreview from the Plugin Hub listing above or this project's GitHub release. For a manual download, verify the wheel using the matching `.whl.sha256` file in the same directory.
 
 ```sh
 shasum -a 256 -c fdm_preview-0.9.3-cp312-cp312-macosx_12_0_universal2.whl.sha256
 ```
 
-Stop if the checksum fails or macOS reports malware or damage. If the checksum matches, you trust the release and the only warning concerns the unidentified developer, follow [Apple's instructions](https://support.apple.com/102445). After the blocked launch, look for **System Settings → Privacy & Security → Open Anyway** for `fdm-orca`, confirm **Open** and reopen **3DPreview**. Managed Macs may restrict this option. Keep Gatekeeper enabled.
-
-Installation, WebKit and Metal rendering still need verification in OrcaSlicer on a Mac.
-
-## Install from OrcaSlicer on Windows x64
-
-Use `fdm_preview-0.9.3-cp312-cp312-win_amd64.whl` with the Windows x64 build of OrcaSlicer 2.5.4 and its embedded CPython 3.12. Keep the wheel intact. No separate Python installation is needed.
-
-1. In **Plugins**, open the arrow next to **Install plugin** and choose **Install local plugin**. Select the wheel, then activate **fdm-preview**. Remove an earlier version before installing another wheel.
-2. Choose **Slice plate**, then open **3DPreview**. Approve the bundled `fdm-orca.exe` command if you trust the package. Windows may show separate process permission requests. The renderer starts without a console window and stops when OrcaSlicer closes.
-3. Select **Save PNG → Download**. The default destination is `%USERPROFILE%\Pictures\FDM Preview`. If the tab is empty after activation, reslice the plate.
-
-The Windows renderer reads event paths under `orcaslicer_model` in the Windows temporary directory. The optional post-processing setting described below works with the same page. Windows testing used Wine, Windows CPython and simulated Orca callbacks. Native OrcaSlicer installation, WebView2 and hardware graphics still need verification.
-
-## Install from OrcaSlicer on Linux
-
-Tested with the x86-64 OrcaSlicer 2.5.4 Flatpak and its embedded CPython 3.12. Use one installation method per profile. Remove a previous 3DPreview installation first. Local wheels with different filenames can appear as separate plugins.
-
-1. Open **Plugins** from the main menu. Open the arrow beside **Install plugin**, choose **Install local plugin** and select `fdm_preview-0.9.3-cp312-cp312-manylinux_2_28_x86_64.whl`.
-2. Activate **fdm-preview**, slice a plate and open **3DPreview**. Approve the bundled `fdm-orca` command if you trust the package. Its arguments specify the Flatpak's temporary model directory, the export directory and `--events`. The renderer reads the path announced by OrcaSlicer. No system Python or separate installer is needed.
-3. To remove the wheel, right-click its row in **Plugins** and choose **Delete**. Reinstalling the same filename can reset activation and permissions.
-
-**Latest slice** follows successful G-code generation while the plugin is active. Reslice if you activated the plugin after slicing. The page checks the renderer for new events every 1.5 seconds. The wheel does not scan project directories. Closing a project clears the preview.
-
-To inspect post-processing, enable Advanced mode and choose **Process → Others → Slicing Pipeline Plugin → Add plugin → 3DPreview Post-processing**. This optional setting changes the process preset. On export, **Post-processed** shows a copy at this step in the pipeline. Later plugins can still modify the output. The observer copies up to 256 MiB during export and never edits the input. The copy in the extracted plugin directory is removed on replacement, the next successful slice, project close or plugin unload. A crash can leave a copy behind.
-
-## Alternative Linux installer
-
-The plugin requires OrcaSlicer 2.5 or later with Python Pages enabled. Use the single file `fdm-preview-linux-x86_64.pyz` on Linux x86-64 with Python 3.10 or newer. The archive contains the renderer, page, material presets, installer, source and license. Installation works offline with the `com.orcaslicer.OrcaSlicer` Flatpak already installed. Close OrcaSlicer first. From the download directory, run the following command.
-
-```sh
-python3 fdm-preview-linux-x86_64.pyz
-```
-
-Launch the usual OrcaSlicer icon. **3DPreview** starts one renderer inside the Flatpak on first use. The installed copy works independently of the archive and source checkout. The installer grants the plugin permission for the specific renderer command, including its input directory and export destination. Closing OrcaSlicer releases the control pipe and stops the renderer.
-
-The installer rejects versions below 2.5 when Flatpak reports a version. It also checks for the Python Pages class name in the standard Orca executable when present and runs the bundled binary inside the Flatpak before replacing the plugin. These checks do not guarantee that every host API or slice format is compatible. The renderer needs glibc 2.28 or newer in its execution environment and a wgpu-compatible graphics driver.
-
-Run the same command to update the plugin. Pass `--output PATH` for an export directory writable inside the Flatpak or `--datadir PATH` for a different Orca profile. The default install directory is `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/fdm-preview`. To remove the plugin, close OrcaSlicer and run the following command. Saved images are kept.
-
-```sh
-python3 fdm-preview-linux-x86_64.pyz --uninstall
-```
-
-## Preview an export without a plugin
-
-For slicers without Python Pages, other packaging formats or releases with a different temporary file layout, export G-code and open it with the same archive.
-
-```sh
-python3 fdm-preview-linux-x86_64.pyz --preview part.gcode
-```
-
-The host renderer follows the selected file and opens a local page in the default browser. No OrcaSlicer installation is required. Keep the command running while using the preview. Close the tab or press Ctrl+C to stop.
+Stop if the checksum fails or macOS reports malware or damage. If you trust the release and the only warning concerns the unidentified developer, follow [Apple's instructions](https://support.apple.com/102445). After the blocked launch, look for **System Settings → Privacy & Security → Open Anyway** for `fdm-orca`, confirm **Open** and reopen **3DPreview**. Managed Macs may restrict this option. Keep Gatekeeper enabled.
 
 ## Preview a plate
 
@@ -83,12 +32,27 @@ The host renderer follows the selected file and opens a local page in the defaul
 4. In **Filament**, select the G-code tool and adjust its color and finish. The initial finish is PLA. In **Scene**, adjust the lighting, choose a background or surface, and toggle supports, the wipe tower and the skirt or brim individually.
 5. Choose **Save PNG** to set the resolution, quality and transparent background. Choose **Export video** for a turntable, layer timelapse or both. Video encoding requires an available WebCodecs encoder. **Download** writes a watermarked file to `~/Pictures/FDM Preview` by default. Label shared images as renders.
 
+**Latest slice** follows successful G-code generation while the plugin is active. Reslice if you activated the plugin after slicing. The page checks the renderer for new events every 1.5 seconds. The wheel does not scan project directories. Closing a project clears the preview.
+
+To inspect post-processing, enable Advanced mode and choose **Process → Others → Slicing Pipeline Plugin → Add plugin → 3DPreview Post-processing**. This optional setting changes the process preset. On export, **Post-processed** shows a copy at this step in the pipeline. Later plugins can still modify the output. The observer copies up to 256 MiB during export and never edits the input. The copy in the extracted plugin directory is removed on replacement, the next successful slice, project close or plugin unload. A crash can leave a copy behind.
+
 The tab and 3dpreview.2501.dev share the React header, settings dialog, viewport, sidebar and preview state. Use the gear button for language and appearance. With **Automatic** selected, the tab follows OrcaSlicer’s UI language and falls back to English. The standalone browser preview uses the browser language. Choosing English or Korean overrides automatic selection until you switch back. Fit view uses the same Rust camera calculations in both hosts. Both renderers work offline without browser WebGPU. The tab follows Orca's slices and shares the website's export dialog, watermark and video encoder. The website's file importer and demo models are outside the plugin. Preferences and saved scenes use the host web view's local storage when available and do not sync with the website.
+
+## Optional manual installation
+
+If you prefer a local installation, download one wheel from [GitHub Releases](https://github.com/e0en/3dpreview/releases) for OrcaSlicer with embedded CPython 3.12.
+
+| System | Filename ending |
+| --- | --- |
+| Linux x64 | `manylinux_2_28_x86_64.whl` |
+| Windows x64 | `win_amd64.whl` |
+| macOS 12+ on Apple Silicon or Intel | `macosx_12_0_universal2.whl` |
+
+In **Plugins**, open the arrow beside **Browse plugins** or **Install plugin**. Choose **Install local plugin**, select the intact wheel and activate **fdm-preview**.
 
 ## Integration limits
 
-- The 0.8.2 page was tested in the OrcaSlicer 2.5.4 Linux x86-64 Flatpak. The previous page also worked in 2.5.1 through 2.5.3. The installed version reads the current Flatpak instance's private `/tmp/orcaslicer_<uid>/orcaslicer_model` directory. It leaves Orca's temporary directory and recovery settings unchanged.
-- The legacy `.pyz` installation checks the latest hidden G-code in the session's project Metadata directories about every 1.5 seconds. Orca's file layout and filament usage footer are version dependent. Reslice after edits or a failed slice. Switching plates alone can leave the previous result on screen. A new slice resets the camera, layer and filament overrides.
+- In-app testing covers the OrcaSlicer 2.5.4 Linux x64 Flatpak. Windows and macOS packages passed native CI checks. Their embedded web views, permission prompts and hardware rendering still need testing in OrcaSlicer.
 - The page uses a session-specific loopback WebSocket. The renderer reads up to 256 MiB of G-code.
 - After the first native frame, the page requests the visible scene, shadow, density grid and lighting. It uploads paths in chunks of at most 15 MiB and keeps them until the slice changes. Each GPU copy of the paths costs 60 bytes per segment. Layer and visibility changes refresh the density grid. Camera movement reuses the uploaded scene.
 - Both renderers specialize the shared filament shader for the active material effects. After 800 ms at rest with WebGL motion ready, the native renderer releases its duplicate geometry and temporary frame buffers. The next drag starts restoring geometry while WebGL draws. A converged HDR image stays available for PNG export until the view changes.
@@ -97,7 +61,7 @@ The tab and 3dpreview.2501.dev share the React header, settings dialog, viewport
 
 ## Build a release
 
-Only maintainers need Rust, Node.js 24, npm, Git, naga-cli 31.0.1 and Zig (tested with 0.14.1). Run from the web repository root on Linux x86-64. The last command links against Zig's glibc 2.28 target and writes the wheel, standalone archive and their SHA-256 checksums under `build/`. It uses the tracked source file list from Git. No local OrcaSlicer is required for packaging.
+Only maintainers need Rust, Node.js 24, npm, Git, naga-cli 31.0.1 and Zig (tested with 0.14.1). Run from the web repository root on Linux x86-64. The last command links against Zig's glibc 2.28 target and writes the wheel and its SHA-256 checksum under `build/`. It uses the tracked source file list from Git. No local OrcaSlicer is required for packaging.
 
 ```sh
 npm ci
@@ -105,7 +69,7 @@ rustup target add wasm32-unknown-unknown
 cargo install naga-cli --version 31.0.1 --locked
 node studio.mjs
 python3 plugins/orcaslicer/build.py
-(cd build && sha256sum -c fdm-preview-linux-x86_64.pyz.sha256 fdm_preview-0.9.3-cp312-cp312-manylinux_2_28_x86_64.whl.sha256)
+(cd build && sha256sum -c fdm_preview-0.9.3-cp312-cp312-manylinux_2_28_x86_64.whl.sha256)
 ```
 
 The bundle compiles the website’s WGSL to GLSL ES 3.00 with Naga. The installer contains the compiled shaders and camera WebAssembly. Users do not need the build tools.
@@ -154,14 +118,8 @@ The workflow prepares the web assets once, builds on Linux x64, Windows x64 and 
 
 These tests do not launch OrcaSlicer. Follow the manual checks above for the embedded web view, permission dialogs, graphics hardware and printer profiles.
 
-## Orca Cloud Plugin Hub
+### Plugin Hub publishing
 
-In builds with cloud plugin support, sign in to Orca Cloud and open **File → Plugins → Browse plugins**. Find **3DPreview**, select **Subscribe**, then return to **Plugins → Refresh** and check **Activate**. Remove any previous local copy first. Slice a plate and open **3DPreview**. The same renderer permissions and macOS security guidance apply.
-
-### Connect the publisher
-
-Create the initial public listing under **Plugins → Shared** using the three wheels from one tested GitHub release. For Cloud uploads only, replace the final platform tags `manylinux_2_28_x86_64`, `win_amd64` and `macosx_12_0_universal2` with `linux_x86_64`, `win_x86_64` and `macosx_universal` respectively. Keep the wheel contents unchanged.
-
-In **Edit plugin → GitHub publishing**, connect `e0en/3dpreview`. Set the GitHub Actions repository variable `ORCACLOUD_PLUGIN_ID` to the ID between `/plugins/` and `/releases` in the Release workflow URL. Without this variable, the Cloud job is skipped.
+The [3DPreview listing](https://cloud.orcaslicer.com/p/1f57dbefd002) is connected to `e0en/3dpreview`. The GitHub Actions repository variable `ORCACLOUD_PLUGIN_ID` identifies the listing. Without it, the Cloud job is skipped.
 
 Each newer `orcaslicer-vX.Y.Z` tag publishes the same tested wheels after GitHub Releases succeeds. Only the Cloud job can request the short-lived GitHub identity token for Orca Cloud. If the upload fails, check the [Orca Cloud publishing guide](https://cloud.orcaslicer.com/wiki/) and the listing version before rerunning the failed job. Orca Cloud requires a strictly higher version. A manual test run does not publish.
