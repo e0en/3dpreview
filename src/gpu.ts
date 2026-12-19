@@ -11,6 +11,7 @@ import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
 import {
   MotionQuality,
+  MotionQueue,
   previewSize,
   wallPrepassHeight,
   reflectionSize,
@@ -215,6 +216,20 @@ async function exportPng(
 // 768² columns of 12 packed u32 layers fit in the density grid’s 160³ pairs.
 const columnWidth = 768;
 
+// Some browsers report even an idle queue at 100 ms intervals. Splitting
+// frames on that signal adds another full interval for every smaller batch.
+async function slowQueueNotifications(queue: GPUQueue) {
+  let slow = 0;
+  for (let i = 0; i < 3; i++) {
+    const start = performance.now();
+    await queue.onSubmittedWorkDone();
+    if (performance.now() - start >= 50) slow++;
+    if (slow === 2) return true;
+    if (i === 1 && !slow) return false;
+  }
+  return false;
+}
+
 async function prepareGPU(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
@@ -247,12 +262,6 @@ async function prepareGPU(
   const format = navigator.gpu.getPreferredCanvasFormat();
   const canvasUsage =
     GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC;
-  ctx.configure({
-    device,
-    format,
-    usage: canvasUsage | GPUTextureUsage.TEXTURE_BINDING,
-    alphaMode: "opaque",
-  });
   const module = device.createShaderModule({
     code:
       scene +
@@ -261,9 +270,11 @@ async function prepareGPU(
       normalsShader +
       layersShader.replace("COLUMN_WIDTH", columnWidth + "u"),
   });
-  const errors = (await module.getCompilationInfo()).messages.filter(
-    (x) => x.type === "error",
-  );
+  const [info, slowNotifications] = await Promise.all([
+    module.getCompilationInfo(),
+    slowQueueNotifications(device.queue),
+  ]);
+  const errors = info.messages.filter((x) => x.type === "error");
   if (errors.length)
     throw Error(errors.map((e) => e.lineNum + " " + e.message).join("\n"));
   const uniforms = device.createBuffer({
@@ -284,6 +295,7 @@ async function prepareGPU(
   ]);
   return {
     device,
+    slowNotifications,
     isLost: () => lost,
     ctx,
     format,
@@ -311,6 +323,7 @@ export async function renderer(
     {
       device,
       isLost,
+      slowNotifications,
       ctx,
       format,
       module,
@@ -730,6 +743,7 @@ export async function renderer(
       ],
     },
   });
+  let configured = false;
   let refining = false;
   let previewSamples = 0;
   let generation = 0,
@@ -981,8 +995,8 @@ export async function renderer(
   }
   let batches = 0;
   let quality = new MotionQuality(mobile),
-    pending: Promise<void> | undefined,
     lastView: View | undefined;
+  const motionQueue = new MotionQueue(slowNotifications);
   function exportTarget(
     size: { width: number; height: number } | undefined,
     transparent = false,
@@ -1108,7 +1122,11 @@ export async function renderer(
     let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
     const start = performance.now();
     const budget =
-      adaptiveShading && !moving && !exporting && !msaaTile
+      adaptiveShading &&
+      !slowNotifications &&
+      !moving &&
+      !exporting &&
+      !msaaTile
         ? renderCore.shadingBudget()
         : undefined;
     const first = frame(
@@ -1132,7 +1150,9 @@ export async function renderer(
         await device.queue.onSubmittedWorkDone();
         if (id !== generation || isLost()) return;
         budget?.finish(performance.now());
-        batches = refinementBatches(performance.now() - start);
+        batches = slowNotifications
+          ? 0
+          : refinementBatches(performance.now() - start);
         if (document.hidden) await new Promise(requestAnimationFrame);
         if (id !== generation || isLost()) return;
         sampleStart = performance.now();
@@ -1165,7 +1185,9 @@ export async function renderer(
             budget?.finish(now);
             if (budget && now - sampleStart > 40) budget.active = true;
             if (budget && now - sampleStart < 16) budget.active = false;
-            batches = refinementBatches(now - sampleStart);
+            batches = slowNotifications
+              ? 0
+              : refinementBatches(now - sampleStart);
             const delay = refinementDelay(sample, now - start);
             if (delay)
               await new Promise((resolve) => setTimeout(resolve, delay));
@@ -1238,7 +1260,7 @@ export async function renderer(
     parts = 0,
     budget?: ShadingBudget,
   ) {
-    if (isLost() || !model || (moving && pending)) return;
+    if (isLost() || !model || (moving && motionQueue.pending)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
     const transparent = offscreen?.transparent;
     const { clientWidth: w, clientHeight: h } = offscreen ?? canvas;
@@ -1343,10 +1365,6 @@ export async function renderer(
     )
       focusPasses?.resetFocus();
     lastView = exporting ? undefined : v;
-    if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
-      canvas.width = width;
-      canvas.height = height;
-    }
     // Temporal reprojection shares the depth attachment with the shading pass.
     const sampleWalls =
       !temporal &&
@@ -1614,7 +1632,11 @@ export async function renderer(
     const separate = tiled && submitPerTile && !moving && !exporting;
 
     if (shadowLight !== v.light) {
-      if ((shadowRows || adaptiveShadow) && !moving && !exporting)
+      if (
+        (shadowRows || (adaptiveShadow && !slowNotifications)) &&
+        !moving &&
+        !exporting
+      )
         return renderShadowRows();
       bakeShadow(cmd, 0, shadowMap.height);
       shadowLight = v.light;
@@ -1970,6 +1992,21 @@ export async function renderer(
         device.queue.submit([cmd.finish()]);
         return true;
       }
+      // Resizing clears the visible frame. Keep it through all asynchronous batches.
+      if (!offscreen && (width !== canvas.width || height !== canvas.height)) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      // An opaque canvas is black from configure() until its first presentation.
+      if (!offscreen && !configured) {
+        ctx.configure({
+          device,
+          format,
+          usage: canvasUsage | GPUTextureUsage.TEXTURE_BINDING,
+          alphaMode: "opaque",
+        });
+        configured = true;
+      }
       const target = (offscreen?.context ?? ctx)
         .getCurrentTexture()
         .createView();
@@ -2006,12 +2043,10 @@ export async function renderer(
       device.queue.submit([cmd.finish()]);
       if (!moving && !exporting && !draft) previewSamples = sample + 1;
       if (moving) {
-        const measurement = quality;
-        pending = device.queue.onSubmittedWorkDone().then(
-          () => {
-            pending = undefined;
-            measurement.sample(start, performance.now() - start);
-          },
+        motionQueue.track(
+          device.queue.onSubmittedWorkDone(),
+          quality,
+          start,
           (error) => {
             if (!isLost())
               onError("WebGPU submission failed. " + String(error));
@@ -2034,7 +2069,7 @@ export async function renderer(
       resetSamples();
     },
     get pending() {
-      return pending ?? preparing;
+      return motionQueue.pending ?? preparing;
     },
     load,
     discardFile,

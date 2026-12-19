@@ -31,6 +31,7 @@ import {
 import {
   autoPngSamples,
   MotionQuality,
+  MotionQueue,
   previewSize,
   refinementDelay,
   wallPrepassHeight,
@@ -2890,6 +2891,66 @@ test("motion warms up before reprojection and recovers without oscillating", () 
   assert.deepEqual(frames(10, 11), full);
 });
 
+test("batched GPU notifications allow bounded motion and preserve full quality", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const queue = new MotionQueue(true);
+  const quality = new MotionQuality();
+  const full = quality.settings(true);
+  const errors = [];
+  const track = () => {
+    const work = Promise.withResolvers();
+    queue.track(work.promise, quality, now, (err) => errors.push(err));
+    return work;
+  };
+
+  for (let batch = 0; batch < 4; batch++) {
+    const work = [];
+    for (let i = 0; i < 6; i++) {
+      assert.equal(queue.pending, undefined);
+      work.push(track());
+      now += 100 / 6;
+    }
+    work.forEach((w) => w.resolve());
+    await Promise.all(work.map((w) => w.promise));
+  }
+  assert.deepEqual(quality.settings(true), full);
+
+  const backlog = Array.from({ length: 8 }, track);
+  const blocked = queue.pending;
+  assert.ok(blocked);
+  now += 320;
+  backlog[0].resolve();
+  await blocked;
+  assert.equal(queue.pending, undefined);
+  const next = track();
+  assert.ok(queue.pending);
+  backlog.slice(1).forEach((w) => w.resolve());
+  await Promise.all(backlog.map((w) => w.promise));
+  assert.equal(quality.settings(true).scale, 0.9);
+  assert.deepEqual(quality.settings(false), full);
+  next.reject("lost");
+  await Promise.resolve();
+  assert.deepEqual(errors, ["lost"]);
+  assert.equal(queue.pending, undefined);
+});
+
+test("prompt GPU notifications still gate every motion frame", async () => {
+  const queue = new MotionQueue(false);
+  const work = Promise.withResolvers();
+  queue.track(
+    work.promise,
+    new MotionQuality(),
+    performance.now(),
+    assert.fail,
+  );
+  const blocked = queue.pending;
+  assert.ok(blocked);
+  work.resolve();
+  await blocked;
+  assert.equal(queue.pending, undefined);
+});
+
 test("native previews keep MSAA when readback fits the 30 fps budget", () => {
   const quality = new MotionQuality(false, 30);
   for (let i = 0; i < 30; i++) quality.sample(i * 28, 28);
@@ -2940,6 +3001,23 @@ test("WebGPU preview scheduling", async (t) => {
       window.attachments = [];
     }
     window.shadowBands = [];
+    const configure = GPUCanvasContext.prototype.configure;
+    GPUCanvasContext.prototype.configure = function (options) {
+      window.configured = true;
+      configure.call(this, options);
+    };
+    if (location.hash === "#settle") {
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = (query) =>
+        media(query === "(pointer: coarse)" ? "all" : query);
+      const texture = GPUCanvasContext.prototype.getCurrentTexture;
+      window.framesDrawn = [];
+      GPUCanvasContext.prototype.getCurrentTexture = function () {
+        const target = texture.call(this);
+        window.framesDrawn.push([target.width, target.height]);
+        return target;
+      };
+    }
     if (location.hash === "#draft") {
       const begin = GPUCommandEncoder.prototype.beginRenderPass;
       const texture = GPUCanvasContext.prototype.getCurrentTexture;
@@ -2980,11 +3058,20 @@ test("WebGPU preview scheduling", async (t) => {
     };
     GPUQueue.prototype.submit = () => window.multisampleCounts.push(targets);
     GPUQueue.prototype.onSubmittedWorkDone = async () => {
+      if (location.hash === "#slow-notifications") {
+        elapsed += 100;
+        return;
+      }
+      if (!window.multisampleCounts.length) return;
       if (location.hash === "#draft") {
         elapsed += 20;
         if (window.draftPasses === 1)
           await new Promise((resolve) => (window.resumeDraft = resolve));
         return;
+      }
+      if (window.pauseStill) {
+        window.pauseStill = false;
+        await new Promise((resolve) => (window.resumeStill = resolve));
       }
       elapsed +=
         location.hash === "#shadow"
@@ -3289,6 +3376,20 @@ test("WebGPU preview scheduling", async (t) => {
     },
   );
   await t.test(
+    "slow idle queue notifications do not multiply waits per preview sample",
+    async () => {
+      await page.goto(url + "&aa=4#slow-notifications");
+      await page.waitForFunction(() => window.multisampleCounts.length >= 4);
+      const result = await page.evaluate(() => ({
+        configured: window.configured,
+        submissions: window.multisampleCounts,
+      }));
+      assert.equal(result.configured, true);
+      // Four full frames and one copy of the final HDR average.
+      assert.deepEqual(result.submissions, [2, 2, 2, 2, 2]);
+    },
+  );
+  await t.test(
     "adaptive shadows sample all six bands and use each row exactly once",
     async () => {
       await page.goto(url + "&aa=1#shadow");
@@ -3313,6 +3414,7 @@ test("WebGPU preview scheduling", async (t) => {
     async () => {
       await page.goto(url + "#draft");
       await page.waitForFunction(() => !!window.resumeDraft);
+      assert.equal(await page.evaluate(() => !!window.configured), false);
       await page.mouse.move(100, 120);
       await page.mouse.down();
       const state = await page.evaluate(async () => {
@@ -3322,6 +3424,30 @@ test("WebGPU preview scheduling", async (t) => {
       });
       await page.mouse.up();
       assert.deepEqual(state, [1, 0]);
+    },
+  );
+  await t.test(
+    "the motion frame stays visible until the full-size frame is ready",
+    async () => {
+      await page.goto(url + "&aa=2&shadowRows=0#settle");
+      await page.waitForFunction(() => window.framesDrawn.length === 2);
+      await page.mouse.move(100, 120);
+      await page.mouse.down();
+      await page.mouse.move(130, 120);
+      await page.waitForFunction(() => window.framesDrawn.length === 3);
+      await page.evaluate(() => (window.pauseStill = true));
+      await page.mouse.up();
+      await page.waitForFunction(() => !!window.resumeStill);
+      const { full, motion, pending } = await page.evaluate(() => {
+        const { width, height } = document.querySelector("canvas");
+        const [full, , motion] = window.framesDrawn;
+        window.resumeStill();
+        return { full, motion, pending: [width, height] };
+      });
+      assert.ok(motion[0] < full[0]);
+      assert.deepEqual(pending, motion);
+      await page.waitForFunction(() => window.framesDrawn.length >= 4);
+      assert.deepEqual(await page.evaluate(() => window.framesDrawn[3]), full);
     },
   );
   await t.test("camera input stops an unfinished shadow bake", async () => {

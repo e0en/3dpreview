@@ -37,6 +37,43 @@ export function wallPrepassHeight(
   );
 }
 
+export class MotionQueue {
+  private readonly frames = new Set<Promise<void>>();
+  private readonly limit: number;
+
+  constructor(slowNotifications: boolean) {
+    // A 100 ms notification interval spans six frames at 60 Hz. Leave
+    // room for scheduling jitter without letting old camera poses pile up.
+    this.limit = slowNotifications ? 8 : 1;
+  }
+
+  get pending() {
+    if (this.frames.size >= this.limit)
+      return this.frames.values().next().value;
+  }
+
+  track(
+    done: Promise<void>,
+    quality: MotionQuality,
+    start: number,
+    onError: (reason: unknown) => void,
+  ) {
+    const frame = done.then(
+      () => {
+        this.frames.delete(frame);
+        // Compare latency against the budget for the whole queue window.
+        // Batched notifications don't measure the cost of one frame.
+        quality.sample(start, (performance.now() - start) / this.limit);
+      },
+      (error) => {
+        this.frames.delete(frame);
+        onError(error);
+      },
+    );
+    this.frames.add(frame);
+  }
+}
+
 // Don't treat initial upload, shader compilation or an isolated stall as sustained load.
 export class MotionQuality {
   private level: number;
