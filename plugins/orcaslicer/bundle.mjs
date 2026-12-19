@@ -1,3 +1,4 @@
+import { motionShaders } from "./shaders.mjs";
 import { execFileSync } from "node:child_process";
 import { build } from "vite";
 import sharp from "sharp";
@@ -20,7 +21,7 @@ execFileSync(
     "strip=symbols",
     "-C",
     "panic=abort",
-    "native/src/shared/camera.rs",
+    "plugins/orcaslicer/camera.rs",
     "-o",
     "build/camera.wasm",
   ],
@@ -34,6 +35,7 @@ const result = await build({
   logLevel: "warn",
   define: {
     __CAMERA_WASM__: JSON.stringify([...camera]),
+    __MOTION_SHADERS__: JSON.stringify(motionShaders(root)),
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
   build: {

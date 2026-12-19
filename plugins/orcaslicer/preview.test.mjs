@@ -31,7 +31,12 @@ test(
         .replace("__ENDPOINT__", line.toString().trim())
         .replace("__EXPORTED__", "yes"),
     );
+    const hardware = process.env.ORCA_WEBGL === "1";
     const browser = await chromium.launch({
+      headless: !hardware,
+      args: hardware
+        ? ["--use-angle=gl", "--ozone-platform=x11", "--ignore-gpu-blocklist"]
+        : ["--disable-webgl"],
       executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
     });
     t.after(() => browser.close());
@@ -47,9 +52,15 @@ test(
     page.on("request", (req) => {
       if (/^https?:/.test(req.url())) errors.push(req.url());
     });
-    const frames = [];
+    const frames = [],
+      motion = [];
+    page.on("console", (msg) => {
+      if (hardware && msg.text().includes("Using native motion"))
+        errors.push(msg.text());
+    });
     page.on("websocket", (ws) =>
       ws.on("framesent", ({ payload }) => {
+        if (payload.startsWith("motion:")) motion.push(payload);
         if (payload.startsWith("{")) frames.push(JSON.parse(payload));
       }),
     );
@@ -64,7 +75,7 @@ test(
       "benchy.bgcode",
     );
     model.framing = slicer(binary).rotationBounds(model);
-    const size = await page.locator("canvas").evaluate((c) => ({
+    const size = await page.locator("canvas[aria-label]").evaluate((c) => ({
       clientWidth: c.clientWidth,
       clientHeight: c.clientHeight,
     }));
@@ -90,9 +101,49 @@ test(
     await settings.getByRole("button", { name: "Close" }).click();
     const corner = () =>
       page
-        .locator("canvas")
+        .locator("canvas[aria-label]")
         .evaluate((c) => c.getContext("2d").getImageData(0, 0, 1, 1).data[3]);
     assert.equal(await corner(), 255);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(
+      motion,
+      hardware ? ["motion:[true,true]", "motion:paths:0"] : [],
+    );
+    const overlay = page.locator('canvas[aria-hidden="true"]');
+    const before = frames.length;
+    await page.mouse.move(310, 300);
+    await page.mouse.down();
+    await page.mouse.move(390, 320, { steps: 4 });
+    if (hardware) {
+      await overlay.waitFor({ state: "visible" });
+      assert.equal(frames.length, before);
+      const pixels = await overlay.evaluate((c) => {
+        const gl = c.getContext("webgl2");
+        const data = new Uint8Array(c.width * c.height * 4);
+        gl.readPixels(0, 0, c.width, c.height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        let orange = 0,
+          paper = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i] > data[i + 2] + 50) orange++;
+          if (data[i] > 200 && data[i + 2] > 200) paper++;
+        }
+        return { orange, paper, error: gl.getError() };
+      });
+      assert.ok(
+        pixels.orange > 2000 && pixels.paper > 2000 && !pixels.error,
+        JSON.stringify(pixels),
+      );
+    } else {
+      await page.waitForFunction(() =>
+        document.querySelector(".caption small")?.textContent.includes("…"),
+      );
+      assert.equal(await overlay.count(), 0);
+    }
+    await page.mouse.up();
+    await finished();
+    await overlay.waitFor({ state: "hidden" });
+    assert.notEqual(frames.at(-1).azimuth, home.az);
+    assert.equal(motion.length, hardware ? 2 : 0);
     await page.getByRole("button", { name: "Scene", exact: true }).click();
     await page.getByTitle("Oak desk").first().click();
     await page.getByTitle("Zoom in (+)").click();
@@ -102,6 +153,13 @@ test(
     );
     await finished();
     assert.equal(frames.at(-1).background, "oak");
+    if (hardware) {
+      assert.equal(motion.at(-1), "motion:[false,true]");
+      assert.equal(
+        motion.filter((m) => m.startsWith("motion:paths:")).length,
+        1,
+      );
+    }
     assert.ok(Math.abs(frames.at(-1).zoom - home.zoom * 1.2) < 1e-6);
     await page.getByTitle("Fit view (0)").click();
     await page.waitForFunction(

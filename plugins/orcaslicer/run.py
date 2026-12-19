@@ -52,7 +52,7 @@ def write_plugin(folder, *, endpoint=None, command=None):
     (folder / MODULE).write_text(code)
     state = {
         "enabled": True,
-        "installed_version": "0.4.0",
+        "installed_version": "0.5.0",
         "capabilities": [{PAGE: True}],
         "permissions": {"process": [repr(command)] if command else []},
     }

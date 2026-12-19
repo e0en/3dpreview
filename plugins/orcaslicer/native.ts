@@ -1,3 +1,4 @@
+import { motionPreview } from "./motion";
 import { type Bounds, type CameraCore, zoomFor } from "../../src/framing";
 import {
   backgrounds,
@@ -9,9 +10,10 @@ import { previewSize, MotionQuality, refinementDelay } from "../../src/quality";
 
 declare const __CAMERA_WASM__: number[];
 const cameraModule = new WebAssembly.Module(new Uint8Array(__CAMERA_WASM__));
-const fitZoom = zoomFor(
-  new WebAssembly.Instance(cameraModule).exports as CameraCore,
-);
+const camera = new WebAssembly.Instance(cameraModule).exports as CameraCore & {
+  direction(az: number, el: number, axis: number, component: number): number;
+};
+const fitZoom = zoomFor(camera);
 
 export const targetSamples = 64;
 export type Slice = Bounds & {
@@ -61,6 +63,7 @@ export function nativePreview(
 ) {
   const socket = new WebSocket(document.body.dataset.endpoint!);
   socket.binaryType = "arraybuffer";
+  let orbit = motionPreview(canvas, camera.direction);
   const ctx = canvas.getContext("2d")!;
   // The measured interval also includes GPU readback, IPC and the canvas copy.
   const quality = new MotionQuality(false, 30);
@@ -88,11 +91,19 @@ export function nativePreview(
       socket.onmessage = ({ data }) => {
         done();
         const result = data instanceof ArrayBuffer ? data : JSON.parse(data);
-        if (result.error) notify(result.error);
+        if (result.error && !text.startsWith("motion:")) notify(result.error);
         else receive(result);
       };
       socket.send(text);
     });
+  }
+  async function readMotion(key: string) {
+    let bytes: ArrayBuffer | undefined;
+    request("motion:" + key, (reply) => {
+      if (reply instanceof ArrayBuffer) bytes = reply;
+    });
+    await pending;
+    return bytes;
   }
   function sync() {
     if (pending || document.hidden) return;
@@ -100,11 +111,14 @@ export function nativePreview(
       if (reply instanceof ArrayBuffer) return;
       if (reply.empty && loaded) {
         stopRefinement();
+        orbit.dispose();
         loaded = false;
         load();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
       } else if (reply.tools) {
         stopRefinement();
+        orbit.dispose();
+        orbit = motionPreview(canvas, camera.direction);
         const colors: string[] = [];
         for (const { id, color } of reply.tools) if (color) colors[id] = color;
         loaded = true;
@@ -128,6 +142,8 @@ export function nativePreview(
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
     if (!loaded || !w || !h || document.hidden) return;
+    progress(0);
+    if (motion && !transparent() && orbit.draw(view)) return;
     const settings = quality.settings(motion);
     const temporal = settings.temporal && view.cam !== previousCamera;
     previousCamera = view.cam;
@@ -148,10 +164,14 @@ export function nativePreview(
       temporal,
     };
     const start = performance.now();
-    progress(0);
     async function frame(samples: number) {
       if (pending) await pending;
       if (id !== revision || document.hidden) return;
+      if (samples === 2 && !options.transparent) {
+        const current = () => id === revision && !document.hidden;
+        await orbit.prepare(view, readMotion, current);
+        if (!current()) return;
+      }
       const before = performance.now();
       request(JSON.stringify({ ...options, samples }), (data) => {
         if (
@@ -171,6 +191,7 @@ export function nativePreview(
           0,
           0,
         );
+        orbit.hide();
         const now = performance.now();
         if (motion) quality.sample(before, now - before);
         else {
@@ -204,6 +225,7 @@ export function nativePreview(
     },
     destroy() {
       stopRefinement();
+      orbit.dispose();
       clearInterval(poll);
       socket.onclose = null;
       socket.close();
