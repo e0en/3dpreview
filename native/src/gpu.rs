@@ -116,7 +116,7 @@ pub struct Renderer {
     fill: ComputePipeline,
     reduce: ComputePipeline,
     roof: RenderPipeline,
-    paths: [OnceLock<[RenderPipeline; 3]>; 2],
+    paths: [OnceLock<[RenderPipeline; 4]>; 2],
     debug_display: OnceLock<RenderPipeline>,
     cutout: RenderPipeline,
     print: ShaderModule,
@@ -264,8 +264,15 @@ impl Targets {
             average: None,
             multisample: (!moving)
                 .then(|| target(TextureFormat::Rgba16Float, 4).create_view(&Default::default())),
-            shade_depth: target(TextureFormat::Depth32Float, if moving { 1 } else { 4 })
-                .create_view(&Default::default()),
+            shade_depth: target(
+                if moving {
+                    TextureFormat::Depth32Float
+                } else {
+                    TextureFormat::Depth24PlusStencil8
+                },
+                if moving { 1 } else { 4 },
+            )
+            .create_view(&Default::default()),
         }
     }
 }
@@ -302,12 +309,13 @@ fn print_pipeline(
         attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32,4=>Float32x2,5=>Float32x2,6=>Float32x2],
     }];
 
-    let detailed = matches!(name, "sectionShade" | "sectionNormal");
+    let depth = matches!(name, "sectionDepth" | "depth");
+    let detailed = matches!(name, "sectionShade" | "sectionNormal" | "sectionDepth");
     let cutout = name == "resolveOrbit";
     let vertical = name == "verticalBlur";
     let name = match name {
         "sectionShade" => "shade",
-        "sectionNormal" => "surfaceNormal",
+        "sectionNormal" | "sectionDepth" | "depth" => "surfaceNormal",
         "sceneOrbit" => "resolveOrbit",
         "verticalBlur" => "blurReflection",
         _ => name,
@@ -326,6 +334,16 @@ fn print_pipeline(
             alpha: blend,
         });
     }
+    if depth {
+        color.write_mask = ColorWrites::empty();
+    }
+    // Match WebGPU pathDepth. At equal depth only the first strand owns each MSAA sample.
+    let first = StencilFaceState {
+        compare: CompareFunction::Equal,
+        pass_op: StencilOperation::IncrementClamp,
+        ..Default::default()
+    };
+    let test = count == 4 && name == "shade";
     let mut targets = vec![Some(color)];
     if orbit {
         targets.push(Some(TextureFormat::Rgba16Float.into()));
@@ -353,10 +371,27 @@ fn print_pipeline(
             ..Default::default()
         },
         depth_stencil: ((!screen && !roof) || name == "floorColor").then_some(DepthStencilState {
-            format: TextureFormat::Depth32Float,
-            depth_write_enabled: name != "floorColor",
-            depth_compare: CompareFunction::Less,
-            stencil: Default::default(),
+            format: if count == 4 {
+                TextureFormat::Depth24PlusStencil8
+            } else {
+                TextureFormat::Depth32Float
+            },
+            depth_write_enabled: !test && name != "floorColor",
+            depth_compare: if test {
+                CompareFunction::Equal
+            } else {
+                CompareFunction::Less
+            },
+            stencil: if test {
+                StencilState {
+                    front: first,
+                    back: first,
+                    read_mask: 255,
+                    write_mask: 255,
+                }
+            } else {
+                Default::default()
+            },
             bias: Default::default(),
         }),
         multisample: MultisampleState {
@@ -383,7 +418,7 @@ fn print_pipeline(
     })
 }
 
-fn path_pipelines(device: &Device, print: &ShaderModule, detailed: bool) -> [RenderPipeline; 3] {
+fn path_pipelines(device: &Device, print: &ShaderModule, detailed: bool) -> [RenderPipeline; 4] {
     let (normal, shade) = if detailed {
         ("sectionNormal", "sectionShade")
     } else {
@@ -393,6 +428,13 @@ fn path_pipelines(device: &Device, print: &ShaderModule, detailed: bool) -> [Ren
         print_pipeline(device, print, normal, TextureFormat::Rgba8Unorm, 1),
         print_pipeline(device, print, shade, TextureFormat::Rgba16Float, 4),
         print_pipeline(device, print, shade, TextureFormat::Rgba16Float, 1),
+        print_pipeline(
+            device,
+            print,
+            if detailed { "sectionDepth" } else { "depth" },
+            TextureFormat::Rgba16Float,
+            4,
+        ),
     ]
 }
 
@@ -1010,11 +1052,22 @@ impl Renderer {
                     .chain(section.map(|b| (3, b.as_entire_binding()))),
             )
         };
+        let depth = &pipelines[3];
         let detailed_groups: Vec<_> = sections
             .iter()
             .take(chunks)
-            .map(|buffer| [scene(normal, Some(buffer)), scene(shade, Some(buffer))])
+            .map(|buffer| {
+                [
+                    scene(normal, Some(buffer)),
+                    scene(shade, Some(buffer)),
+                    scene(depth, Some(buffer)),
+                ]
+            })
             .collect();
+        let [prepass, material, visibility] = detailed_groups
+            .first()
+            .cloned()
+            .unwrap_or_else(|| [scene(normal, None), scene(shade, None), scene(depth, None)]);
         let floor = v
             .background
             .and_then(|_| self.ground(&mut cmd, &data, v, density, shadow));
@@ -1040,38 +1093,49 @@ impl Renderer {
                         load: LoadOp::Clear(1.),
                         store: StoreOp::Store,
                     }),
-                    stencil_ops: None,
+                    stencil_ops: (pipeline == shade && !v.moving).then_some(Operations {
+                        load: LoadOp::Clear(0),
+                        store: StoreOp::Discard,
+                    }),
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(pipeline);
-            for (i, g) in groups.iter().enumerate() {
-                pass.set_bind_group(i as u32, g, &[]);
-            }
             let roof = pipeline == &self.roof;
-            if z.is_some() || roof {
+            let prepass = (pipeline == shade && !v.moving).then_some(depth);
+            for stage in prepass.into_iter().chain([pipeline]) {
+                pass.set_pipeline(stage);
+                if stage == depth {
+                    pass.set_bind_group(0, &visibility, &[]);
+                } else {
+                    for (i, g) in groups.iter().enumerate() {
+                        pass.set_bind_group(i as u32, g, &[]);
+                    }
+                }
+                if z.is_none() && !roof {
+                    pass.draw(0..3, 0..1);
+                    continue;
+                }
                 for (i, (buf, count)) in paths.iter().enumerate() {
                     if detailed && !roof && i > 0 {
-                        pass.set_bind_group(
-                            0,
-                            &detailed_groups[i][usize::from(pipeline == shade)],
-                            &[],
-                        );
+                        let slot = if stage == depth {
+                            2
+                        } else {
+                            usize::from(stage == shade)
+                        };
+                        pass.set_bind_group(0, &detailed_groups[i][slot], &[]);
                     }
                     pass.set_vertex_buffer(0, buf.slice(..));
                     pass.draw(0..if roof { 4 } else { 18 }, 0..*count);
                 }
-                if pipeline == shade
-                    && v.normal_debug == NormalDebug::Off
-                    && let Some((p, groups)) = &floor
-                {
-                    pass.set_pipeline(p);
-                    for (i, g) in groups.iter().enumerate() {
-                        pass.set_bind_group(i as u32, g, &[]);
-                    }
-                    pass.draw(0..3, 0..1);
+            }
+            if pipeline == shade
+                && v.normal_debug == NormalDebug::Off
+                && let Some((p, groups)) = &floor
+            {
+                pass.set_pipeline(p);
+                for (i, g) in groups.iter().enumerate() {
+                    pass.set_bind_group(i as u32, g, &[]);
                 }
-            } else {
                 pass.draw(0..3, 0..1);
             }
         };
@@ -1148,10 +1212,6 @@ impl Renderer {
                     accumulation::Accumulation::new(self, targets, data, v.transparent)
                 })
         });
-        let [prepass, material] = detailed_groups
-            .first()
-            .cloned()
-            .unwrap_or_else(|| [scene(normal, None), scene(shade, None)]);
         let normals = [prepass];
         let bindings = [material, lighting, ground];
         let pan = [data[scene::PAN], data[scene::PAN + 1]];
