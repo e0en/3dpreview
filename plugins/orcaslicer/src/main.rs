@@ -191,6 +191,21 @@ impl Session {
         Ok(Message::Binary(frame))
     }
 
+    fn buffers(&self, prepare: bool) -> Result<Message> {
+        if let (Some(renderer), Some(model)) = (&self.renderer, &self.model) {
+            if prepare {
+                renderer.prepare_preview(model)?;
+            } else {
+                renderer.release_preview(
+                    self.still
+                        .as_ref()
+                        .is_some_and(|frame| frame.pixels.is_none()),
+                )?;
+            }
+        }
+        Ok(Message::text("{}"))
+    }
+
     fn motion(&self, text: &str) -> Result<Message> {
         let model = self.model.as_ref().context("missing slice")?;
         let still = self.still.as_ref().context("missing still")?;
@@ -215,6 +230,7 @@ impl Session {
             let model = self.model.as_ref().context("missing slice")?;
             still.view.samples = 64;
             still.pixels = Some(renderer.render(model, &still.view)?.into());
+            renderer.release_preview(false)?;
         }
         let pixels = still.pixels.as_ref().context("missing export frame")?;
         fs::create_dir_all(output)?;
@@ -258,6 +274,8 @@ fn serve(stream: TcpStream, root: &Path, output: &Path, token: &str) -> Result<(
     loop {
         let result = match socket.read()? {
             Message::Close(_) => return Ok(()),
+            Message::Text(text) if text == "release" => session.buffers(false),
+            Message::Text(text) if text == "prepare" => session.buffers(true),
             Message::Text(text) if text == "save" => session.save(output),
             Message::Text(text) if text == "sync" => session.sync(root),
             Message::Text(text) if text.starts_with("motion:") => session.motion(&text[7..]),
@@ -353,6 +371,7 @@ mod tests {
         }
         let early = session.render(&frame(4, 30, false))?.into_data();
         assert_eq!(&early[len..], &[1]);
+        session.buffers(false)?;
         let reply = session.save(&root)?;
         let info: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
         let file = fs::File::open(info["saved"].as_str().unwrap())?;

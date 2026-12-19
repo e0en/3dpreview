@@ -7,7 +7,6 @@ pub(super) struct Accumulation {
     pub(super) scene: [f32; scene::FLOATS],
     pub(super) transparent: bool,
     pipeline: RenderPipeline,
-    bindings: BindGroup,
     pub(super) average: TextureView,
 }
 
@@ -28,11 +27,6 @@ impl Accumulation {
                 1,
             )
         });
-        let bindings = group(
-            d,
-            pipeline.get_bind_group_layout(0),
-            [(1, tex(&targets.hdr))],
-        );
         let average = d
             .create_texture(&TextureDescriptor {
                 label: Some("Average HDR"),
@@ -51,12 +45,26 @@ impl Accumulation {
             transparent,
             checkpoint: None,
             completed: 0,
-            bindings,
             average,
         }
     }
 
-    pub(super) fn blend(&self, cmd: &mut CommandEncoder, sample: u32) {
+    pub(super) fn blend(
+        &self,
+        d: &Device,
+        targets: &Targets,
+        cmd: &mut CommandEncoder,
+        sample: u32,
+    ) {
+        // The binding references the transient HDR input. Only the accumulated
+        // texture needs to survive an idle preview for a later PNG export.
+        let bindings = targets.blend.get_or_init(|| {
+            group(
+                d,
+                self.pipeline.get_bind_group_layout(0),
+                [(1, tex(&targets.hdr))],
+            )
+        });
         let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
             color_attachments: &[Some(RenderPassColorAttachment {
                 view: &self.average,
@@ -75,7 +83,7 @@ impl Accumulation {
         });
         let w = fdm_core::camera::sample_weight(sample);
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.bindings, &[]);
+        pass.set_bind_group(0, bindings, &[]);
         pass.set_blend_constant(Color {
             r: w,
             g: w,

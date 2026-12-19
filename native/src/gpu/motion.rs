@@ -4,6 +4,47 @@
 use super::*;
 
 impl Renderer {
+    /// WebGL owns the next drag. Keep the density grid and shadow for the next
+    /// still, but release duplicate geometry and full-resolution attachments.
+    pub fn release_preview(&self, keep_average: bool) -> Result<()> {
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("renderer needs reset"))?;
+        cache.paths.clear();
+        cache.sections.clear();
+        cache.targets = None;
+        if !keep_average {
+            cache.average = None;
+        }
+        Ok(())
+    }
+
+    /// Stage the same chunks while WebGL is drawing, before the first still.
+    pub fn prepare_preview(&self, model: &Model) -> Result<()> {
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("renderer needs reset"))?;
+        let Cache {
+            revision,
+            volume,
+            paths,
+            sections,
+            ..
+        } = &mut *cache;
+        if revision
+            .as_ref()
+            .is_some_and(|id| Arc::ptr_eq(id, &model.revision))
+            && let Some(grid) = volume
+        {
+            self.upload_paths(model, grid.count, paths, sections);
+            // Flush mapped uploads before the first render submission.
+            self.queue.submit([]);
+        }
+        Ok(())
+    }
+
     pub fn motion_scene(
         &self,
         model: &Model,

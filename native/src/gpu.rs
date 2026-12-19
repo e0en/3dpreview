@@ -145,6 +145,7 @@ struct Cache {
     profile: Option<[f32; 2]>,
     volume: Option<Volume>,
     targets: Option<Targets>,
+    average: Option<accumulation::Accumulation>,
 }
 
 struct Volume {
@@ -218,7 +219,7 @@ struct Targets {
     output: Texture,
     readback: Buffer,
     history: Option<History>,
-    average: Option<accumulation::Accumulation>,
+    blend: OnceLock<BindGroup>,
 }
 
 impl Targets {
@@ -264,7 +265,7 @@ impl Targets {
             output,
             readback,
             history: None,
-            average: None,
+            blend: OnceLock::new(),
             multisample: (!moving)
                 .then(|| target(TextureFormat::Rgba16Float, 4).create_view(&Default::default())),
             shade_depth: target(
@@ -1001,59 +1002,14 @@ impl Renderer {
         Ok(settled)
     }
 
-    fn render_tile(
+    fn upload_paths(
         &self,
         m: &Model,
-        v: &View,
-        tile: crate::tiles::Tile,
-        cache: &mut Cache,
-        pixels: &mut Vec<u8>,
-        adaptive: bool,
-    ) -> Result<bool> {
+        count: usize,
+        buffers: &mut Vec<Buffer>,
+        sections: &mut Vec<Buffer>,
+    ) -> (usize, usize) {
         let d = &self.device;
-        let limit = d.limits().max_texture_dimension_2d;
-        let [width, height] = tile.extent;
-        let samples = if v.moving { 1 } else { v.samples };
-        let layer = v.layers.unwrap_or(m.layers.len());
-        ensure!((1..=m.layers.len()).contains(&layer), "invalid layer count");
-        let light = self.lights.get(v.light).context("invalid light")?;
-        let Cache {
-            revision,
-            shades,
-            paths: buffers,
-            sections,
-            profile,
-            volume,
-            targets,
-        } = cache;
-        if revision
-            .as_ref()
-            .is_none_or(|id| !Arc::ptr_eq(id, &m.revision))
-        {
-            if let Some(t) = targets {
-                t.average = None;
-            }
-            buffers.clear();
-            sections.clear();
-            *volume = None;
-            *profile = (!m.mixing.stacks.is_empty()).then(|| {
-                crate::mixing::Beads::from_segments(&m.segments)
-                    .profile()
-                    .map(|x| x as f32)
-            });
-            *revision = Some(m.revision.clone());
-        }
-        let mut data = Self::scene_data(light.scene, m, v, *profile)?;
-        if tile.extent != [v.width, v.height] {
-            data[scene::TILE..scene::TILE + 4].copy_from_slice(
-                &[tile.origin[0], tile.origin[1], v.width, v.height].map(|n| n as f32),
-            );
-            data[scene::SIZE..scene::SIZE + 2].copy_from_slice(&tile.extent.map(|n| n as f32));
-        }
-        let hidden = data[scene::PAN + 2] as u32;
-        let uniforms = &self.uniforms;
-
-        let count = m.layers[layer - 1];
         // Even two independent rings per segment fit the 128 MiB storage limit.
         let detailed = !m.sections.is_empty();
         let chunk_size = if detailed { 1 << 18 } else { 1 << 20 };
@@ -1089,6 +1045,63 @@ impl Renderer {
                 usage: BufferUsages::VERTEX | BufferUsages::STORAGE,
             }));
         }
+        (chunks, chunk_size)
+    }
+
+    fn render_tile(
+        &self,
+        m: &Model,
+        v: &View,
+        tile: crate::tiles::Tile,
+        cache: &mut Cache,
+        pixels: &mut Vec<u8>,
+        adaptive: bool,
+    ) -> Result<bool> {
+        let d = &self.device;
+        let limit = d.limits().max_texture_dimension_2d;
+        let [width, height] = tile.extent;
+        let samples = if v.moving { 1 } else { v.samples };
+        let layer = v.layers.unwrap_or(m.layers.len());
+        ensure!((1..=m.layers.len()).contains(&layer), "invalid layer count");
+        let light = self.lights.get(v.light).context("invalid light")?;
+        let Cache {
+            revision,
+            shades,
+            paths: buffers,
+            sections,
+            profile,
+            volume,
+            targets,
+            average: saved,
+        } = cache;
+        if revision
+            .as_ref()
+            .is_none_or(|id| !Arc::ptr_eq(id, &m.revision))
+        {
+            *saved = None;
+            buffers.clear();
+            sections.clear();
+            *volume = None;
+            *profile = (!m.mixing.stacks.is_empty()).then(|| {
+                crate::mixing::Beads::from_segments(&m.segments)
+                    .profile()
+                    .map(|x| x as f32)
+            });
+            *revision = Some(m.revision.clone());
+        }
+        let mut data = Self::scene_data(light.scene, m, v, *profile)?;
+        if tile.extent != [v.width, v.height] {
+            data[scene::TILE..scene::TILE + 4].copy_from_slice(
+                &[tile.origin[0], tile.origin[1], v.width, v.height].map(|n| n as f32),
+            );
+            data[scene::SIZE..scene::SIZE + 2].copy_from_slice(&tile.extent.map(|n| n as f32));
+        }
+        let hidden = data[scene::PAN + 2] as u32;
+        let uniforms = &self.uniforms;
+
+        let count = m.layers[layer - 1];
+        let detailed = !m.sections.is_empty();
+        let (chunks, chunk_size) = self.upload_paths(m, count, buffers, sections);
         let paths: Vec<_> = buffers
             .iter()
             .take(chunks)
@@ -1102,8 +1115,8 @@ impl Renderer {
         {
             if let Some(t) = targets {
                 t.history = None;
-                t.average = None;
             }
+            *saved = None;
             let (density, mass) = self.volume(&mut cmd, uniforms, &paths);
             *volume = Some(Volume {
                 count,
@@ -1312,11 +1325,14 @@ impl Renderer {
         );
         // A preview can request a few more samples at a time, leaving room
         // for camera changes between batches. Never resume across tiles.
-        let previous = targets.average.take();
+        let previous = saved.take();
         let mut average = (samples > 1).then(|| {
             previous
                 .filter(|a| {
-                    a.scene == data && a.completed < samples && a.transparent == v.transparent
+                    a.average.texture().size() == size
+                        && a.scene == data
+                        && a.completed < samples
+                        && a.transparent == v.transparent
                 })
                 .unwrap_or_else(|| {
                     accumulation::Accumulation::new(self, targets, data, v.transparent)
@@ -1356,7 +1372,7 @@ impl Renderer {
                 &bindings,
             );
             if let Some(acc) = &average {
-                acc.blend(&mut cmd, sample);
+                acc.blend(d, targets, &mut cmd, sample);
             }
         }
         if let Some(history) = &targets.history {
@@ -1488,7 +1504,7 @@ impl Renderer {
                 acc.checkpoint = None;
             }
             acc.completed = samples;
-            targets.average = Some(acc);
+            *saved = Some(acc);
         }
         Ok(settled)
     }
@@ -1742,6 +1758,19 @@ fn interactive_frames_reuse_only_matching_resources() -> Result<()> {
     view.layers = None;
     assert_eq!(mixed, gpu.render(&model, &view)?);
 
+    let density = resources().1;
+    gpu.release_preview(false)?;
+    {
+        let cache = gpu.cache.lock().unwrap();
+        assert!(cache.paths.is_empty() && cache.targets.is_none());
+        assert_eq!(cache.volume.as_ref().unwrap().density, density);
+    }
+    gpu.prepare_preview(&model)?;
+    assert!(!gpu.cache.lock().unwrap().paths.is_empty());
+    assert_eq!(mixed, gpu.render(&model, &view)?);
+    assert_ne!(resources().0, path);
+    assert_eq!(resources().1, density);
+    let path = resources().0;
     // Same shape of input buffers, different geometry and identical bounds.
     let mut other = Model::default();
     other.push_path(&row(0.5), 0.45, 0.2, 0, Feature::Wall, 0)?;

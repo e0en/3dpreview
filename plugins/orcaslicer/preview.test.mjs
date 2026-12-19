@@ -52,6 +52,8 @@ test(
     page.on("request", (req) => {
       if (/^https?:/.test(req.url())) errors.push(req.url());
     });
+    const buffers = [];
+    const { promise: released, resolve: release } = Promise.withResolvers();
     const frames = [],
       motion = [];
     page.on("console", (msg) => {
@@ -60,6 +62,9 @@ test(
     });
     page.on("websocket", (ws) =>
       ws.on("framesent", ({ payload }) => {
+        if (payload === "release") release();
+        if (payload === "release" || payload === "prepare")
+          buffers.push(payload);
         if (payload.startsWith("motion:")) motion.push(payload);
         if (payload.startsWith("{")) frames.push(JSON.parse(payload));
       }),
@@ -110,6 +115,7 @@ test(
       hardware ? ["motion:[true,true]", "motion:paths:0"] : [],
     );
     const overlay = page.locator('canvas[aria-hidden="true"]');
+    if (hardware) await released;
     const before = frames.length;
     await page.mouse.move(310, 300);
     await page.mouse.down();
@@ -168,6 +174,10 @@ test(
     await finished();
     await overlay.waitFor({ state: "hidden" });
     assert.notEqual(frames.at(-1).azimuth, home.az);
+    assert.deepEqual(
+      buffers.slice(0, 2),
+      hardware ? ["release", "prepare"] : [],
+    );
     assert.equal(motion.length, hardware ? 2 : 0);
     await page.getByRole("button", { name: "Scene", exact: true }).click();
     await page.getByTitle("Oak desk").first().click();
@@ -202,6 +212,7 @@ test(
           .getImageData(0, 0, 1, 1).data[3] === 0,
     );
     await finished();
+    if (hardware) assert.equal(await overlay.count(), 0);
     await page.getByRole("button", { name: "Save PNG" }).click();
     const path = (
       await page.locator(".viewport [role=status]").innerText()

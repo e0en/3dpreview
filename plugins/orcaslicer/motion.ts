@@ -58,11 +58,13 @@ export function motionPreview(
     get ready() {
       return !!ready;
     },
+    get allocated() {
+      return !!gl;
+    },
     hide,
     dispose,
     async prepare(view: View, read: Read, current: () => boolean) {
-      if (disabled || view.blend || view.materials.some((m) => m.clear > 0))
-        return;
+      if (disabled) return;
       const next = key(view);
       if (next === ready || next === blocked) return;
       try {

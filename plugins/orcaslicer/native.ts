@@ -70,19 +70,30 @@ export function nativePreview(
   let previousCamera: View["cam"] | undefined;
   let pending: Promise<void> | undefined,
     revision = 0,
-    readingStill = false,
+    localMotion = false,
+    released = false,
     loaded = false,
     timer = 0;
   function stopRefinement() {
     revision++;
     clearTimeout(timer);
   }
+  function releaseIdle(id: number) {
+    if (id !== revision || !orbit.ready) return;
+    if (pending) {
+      void pending.then(() => releaseIdle(id));
+      return;
+    }
+    released = true;
+    localMotion = true;
+    request("release", () => {});
+  }
   // The renderer answers each request in order. Keep only one frame in flight.
   function request(text: string, receive: (data: Reply | ArrayBuffer) => void) {
     if (socket.readyState !== WebSocket.OPEN) return;
     pending = new Promise<void>((resolve) => {
       const done = () => {
-        readingStill = false;
+        localMotion = false;
         pending = undefined;
         resolve();
       };
@@ -145,7 +156,14 @@ export function nativePreview(
       h = canvas.clientHeight;
     if (!loaded || !w || !h || document.hidden) return;
     progress(0);
-    if (motion && !transparent() && orbit.draw(view)) return;
+    if (motion && !transparent() && orbit.draw(view)) {
+      if (released && !pending) {
+        released = false;
+        localMotion = true;
+        request("prepare", () => {});
+      }
+      return;
+    }
     const settings = quality.settings(motion);
     const temporal = settings.temporal && view.cam !== previousCamera;
     previousCamera = view.cam;
@@ -169,13 +187,24 @@ export function nativePreview(
     async function frame(samples: number) {
       if (pending) await pending;
       if (id !== revision || document.hidden) return;
-      if (samples === 2 && !options.transparent) {
+      if (
+        samples === 2 &&
+        (options.transparent ||
+          view.blend ||
+          view.materials.some((m) => m.clear > 0))
+      ) {
+        if (orbit.allocated) {
+          orbit.dispose();
+          orbit = motionPreview(canvas, camera.direction);
+        }
+      } else if (samples === 2) {
         const current = () => id === revision && !document.hidden;
         await orbit.prepare(view, readMotion, current);
         if (!current()) return;
       }
       const before = performance.now();
-      readingStill = !motion;
+      released = false;
+      localMotion = !motion;
       request(JSON.stringify({ ...options, samples }), (data) => {
         const bytes = width * height * 4;
         const settled =
@@ -211,6 +240,8 @@ export function nativePreview(
               () => frame(Math.min(samples + 4, samples * 2, targetSamples)),
               refinementDelay(samples, now - start),
             );
+          else if (orbit.ready)
+            timer = window.setTimeout(() => releaseIdle(id), 800);
         }
       });
     }
@@ -222,9 +253,7 @@ export function nativePreview(
     stopRefinement,
     get pending() {
       // Local motion can interrupt readback. Native fallback still queues in frame().
-      return readingStill && orbit.ready && !transparent()
-        ? undefined
-        : pending;
+      return localMotion && orbit.ready && !transparent() ? undefined : pending;
     },
     async save() {
       const id = revision;
