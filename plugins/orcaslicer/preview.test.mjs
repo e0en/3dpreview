@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, on, once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -252,7 +252,7 @@ test(
   },
 );
 
-async function emptyPreview(t) {
+async function offlinePreview(t, respond = (ws) => ws.send('{"empty":true}')) {
   const dir = await mkdtemp(resolve("build/orca-page-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const browser = await chromium.launch({
@@ -261,7 +261,7 @@ async function emptyPreview(t) {
   t.after(() => browser.close());
   const page = await browser.newPage({ locale: "ko-KR" });
   await page.routeWebSocket("ws://127.0.0.1:1234/test", (ws) =>
-    ws.onMessage(() => ws.send('{"empty":true}')),
+    ws.onMessage((data) => respond(ws, data)),
   );
   const file = join(dir, "index.html");
   const html = (await readFile("build/preview.html", "utf8"))
@@ -282,8 +282,73 @@ async function emptyPreview(t) {
   };
 }
 
+test(
+  "resuming checks the plate before rendering and polls survive a busy renderer",
+  {
+    timeout: 15000,
+  },
+  async (t) => {
+    const socket = new EventEmitter();
+    const messages = on(socket, "request");
+    const { page, load } = await offlinePreview(t, (ws, data) =>
+      socket.emit("request", ws, data),
+    );
+    const plate = (layers) =>
+      JSON.stringify({
+        low: [0, 0, 0],
+        high: [60, 30, 48],
+        framing: { el: 22, width: 63, height: 64 },
+        layers,
+        tools: [{ id: 0, color: "#112233" }],
+      });
+    async function sync(response) {
+      const {
+        value: [ws, request],
+      } = await messages.next();
+      assert.equal(request, "sync");
+      ws.send(response);
+    }
+    async function firstFrame(layers) {
+      const {
+        value: [ws, request],
+      } = await messages.next();
+      const view = JSON.parse(request);
+      assert.equal(view.layers, layers);
+      assert.equal(view.samples, 1);
+      return () => ws.send(Buffer.alloc(view.width * view.height * 4, 255));
+    }
+    await page.clock.install();
+    await load("en");
+    await sync(plate(240));
+    const oldFrame = await firstFrame(240);
+    const resume = () =>
+      page.evaluate(() => {
+        for (const hidden of [true, false]) {
+          Object.defineProperty(document, "hidden", {
+            configurable: true,
+            value: hidden,
+          });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }
+      });
+    await resume();
+    oldFrame();
+    await sync(plate(120));
+    const newFrame = await firstFrame(120);
+    await page.clock.fastForward(3100);
+    newFrame();
+    await sync(plate(80));
+    const lastFrame = await firstFrame(80);
+    await resume();
+    lastFrame();
+    await sync('{"unchanged":true}');
+    await firstFrame(80);
+    assert.equal(await page.locator("canvas[aria-label]").isVisible(), true);
+  },
+);
+
 test("Automatic follows the slicer, falls back to English and respects a saved choice", async (t) => {
-  const { page, load } = await emptyPreview(t);
+  const { page, load } = await offlinePreview(t);
   async function open(locale, expected) {
     await load(locale);
     assert.equal(await page.locator("html").getAttribute("lang"), expected);
@@ -302,7 +367,7 @@ test("Automatic follows the slicer, falls back to English and respects a saved c
 });
 
 test("Orca form defaults leave the shared swatches and slider tracks unchanged", async (t) => {
-  const { page, load } = await emptyPreview(t);
+  const { page, load } = await offlinePreview(t);
   async function controls(defaults) {
     await load("en", defaults);
     const swatch = await page

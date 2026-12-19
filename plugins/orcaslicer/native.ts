@@ -75,6 +75,7 @@ export function nativePreview(
   const ctx = canvas.getContext("2d")!;
   // The measured interval also includes GPU readback, IPC and the canvas copy.
   const quality = new MotionQuality(false, 30);
+  let syncDue = false;
   let previousCamera: View["cam"] | undefined;
   let pending: Promise<void> | undefined,
     revision = 0,
@@ -121,6 +122,7 @@ export function nativePreview(
         )
           notify(result.error);
         else receive(result);
+        if (syncDue) sync();
       };
       socket.send(text);
     });
@@ -130,7 +132,7 @@ export function nativePreview(
     request("motion:" + key, (reply) => {
       if (reply instanceof ArrayBuffer) bytes = reply;
     });
-    await pending;
+    while (pending) await pending;
     return bytes;
   }
   let saving = false;
@@ -169,22 +171,34 @@ export function nativePreview(
     return new ImageData(new Uint8ClampedArray(frame), width, height);
   }
   function sync() {
-    if (pending || saving || recording() || document.hidden) return;
+    syncDue = false;
+    if (saving || recording() || document.hidden) return;
+    // A long sequence of refinement frames can occupy every polling interval.
+    if (pending) {
+      syncDue = true;
+      return;
+    }
     request("sync", (reply) => {
       if (reply instanceof ArrayBuffer) return;
-      if (reply.empty && loaded) {
+      if (reply.slicing) {
+        stopRefinement();
+        return;
+      }
+      canvas.style.visibility = "";
+      if (reply.tools || (reply.empty && loaded)) {
         stopRefinement();
         orbit.dispose();
-        loaded = false;
-        load();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-      } else if (reply.tools) {
-        stopRefinement();
-        orbit.dispose();
+        released = false;
+        previousCamera = undefined;
+        loaded = !!reply.tools;
+        if (!reply.tools) {
+          load();
+          return;
+        }
         orbit = motionPreview(canvas, camera.direction);
         const colors: string[] = [];
         for (const { id, color } of reply.tools) if (color) colors[id] = color;
-        loaded = true;
         load({
           low: reply.low,
           high: reply.high,
@@ -196,6 +210,14 @@ export function nativePreview(
       }
     });
   }
+  // Run before the shared visibility handler requests a redraw of the last view.
+  function visibilityChanged() {
+    if (document.hidden || saving || recording()) return;
+    orbit.hide();
+    canvas.style.visibility = "hidden";
+    sync();
+  }
+  document.addEventListener("visibilitychange", visibilityChanged, true);
   socket.onopen = sync;
   socket.onerror = () => notify("Renderer disconnected. Reopen 3DPreview.");
   const poll = window.setInterval(sync, 1500);
@@ -236,7 +258,7 @@ export function nativePreview(
     };
     const start = performance.now();
     async function frame(samples: number) {
-      if (pending) await pending;
+      while (pending) await pending;
       if (id !== revision || document.hidden) return;
       if (
         samples === 2 &&
@@ -378,6 +400,7 @@ export function nativePreview(
     destroy() {
       stopRefinement();
       orbit.dispose();
+      document.removeEventListener("visibilitychange", visibilityChanged, true);
       clearInterval(poll);
       socket.onclose = null;
       socket.close();
