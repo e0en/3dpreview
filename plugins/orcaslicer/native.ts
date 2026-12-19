@@ -221,11 +221,6 @@ export function nativePreview(
   socket.onopen = sync;
   socket.onerror = () => notify("Renderer disconnected. Reopen 3DPreview.");
   const poll = window.setInterval(sync, 1500);
-  function frameSize(w: number, h: number, motion: boolean, scale: number) {
-    // Preserve fine layers on dense displays without increasing motion traffic.
-    const budget = !motion && devicePixelRatio >= 1.5 ? 5_000_000 : undefined;
-    return previewSize(w, h, devicePixelRatio, scale, 4096, budget);
-  }
   function draw(view: View, motion = false) {
     if (saving || recording()) return;
     stopRefinement();
@@ -245,11 +240,13 @@ export function nativePreview(
     const settings = quality.settings(motion);
     const temporal = settings.temporal && view.cam !== previousCamera;
     previousCamera = view.cam;
-    const { width, height, displayScale } = frameSize(
+    const { width, height, displayScale } = previewSize(
       w,
       h,
-      motion,
+      devicePixelRatio,
       settings.scale,
+      4096,
+      motion ? "motion" : "still",
     );
     const options = {
       ...nativeView(view, false),
@@ -338,7 +335,15 @@ export function nativePreview(
     ) {
       stopRefinement();
       const { width, height } =
-        size ?? frameSize(canvas.clientWidth, canvas.clientHeight, false, 1);
+        size ??
+        previewSize(
+          canvas.clientWidth,
+          canvas.clientHeight,
+          devicePixelRatio,
+          1,
+          4096,
+          "still",
+        );
       const output = pngCanvas(width, height);
       await prepareWatermark();
       const start = performance.now();

@@ -282,7 +282,14 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
   function configure(width: number, height: number, view: View) {
     const zoom = view.cam.zoom,
       shade = materialPipeline(view);
-    const size = previewSize(width, height, devicePixelRatio, 1, 4096);
+    const size = previewSize(
+      width,
+      height,
+      devicePixelRatio,
+      1,
+      4096,
+      "motion",
+    );
     const w = Math.min(size.width, Math.round(width * 1.25)),
       h = Math.min(size.height, Math.round(height * 1.25));
     canvas.width = Math.min(width, w);

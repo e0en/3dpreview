@@ -6,8 +6,11 @@ export function previewSize(
   pixelRatio: number,
   motionScale: number,
   limit: number,
-  pixelBudget = livePixelBudget,
+  mode: "still" | "motion",
 ) {
+  // Resolve thin layers at display density without enlarging motion frames.
+  const pixelBudget =
+    mode === "still" && pixelRatio >= 1.5 ? 5_000_000 : livePixelBudget;
   const scale =
     motionScale *
     Math.min(

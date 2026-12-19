@@ -2785,20 +2785,41 @@ test("social cards are present before the viewer loads", () => {
 });
 
 test("preview sampling tracks display density and both GPU limits", () => {
-  assert.deepEqual(previewSize(1260, 845, 1, 1, 4096), {
+  assert.deepEqual(previewSize(1260, 845, 1, 1, 4096, "still"), {
     width: 1890,
     height: 1268,
     displayScale: 1.5,
   });
-  assert.deepEqual(previewSize(800, 600, 2, 0.9, 4096), {
+  assert.deepEqual(previewSize(800, 600, 2, 0.9, 4096, "motion"), {
     width: 1440,
     height: 1080,
     displayScale: 1,
   });
-  assert.equal(previewSize(4000, 200, 2, 1, 4096).width, 4096);
-  const large = previewSize(2800, 2000, 2, 1, 4096);
+  assert.equal(previewSize(4000, 200, 2, 1, 4096, "still").width, 4096);
+  const large = previewSize(2800, 2000, 2, 1, 4096, "motion");
   assert.ok(large.width * large.height <= 3500000 + large.width);
   assert.equal(large.displayScale, 1);
+});
+
+test("dense stills resolve physical pixels while motion keeps its budget", () => {
+  assert.deepEqual(previewSize(924, 1260, 2, 1, 4096, "still"), {
+    width: 1848,
+    height: 2520,
+    displayScale: 1,
+  });
+  assert.deepEqual(previewSize(924, 1260, 2, 1, 4096, "motion"), {
+    width: 1602,
+    height: 2185,
+    displayScale: 1,
+  });
+  for (const [ratio, budget] of [
+    [1, 3_500_000],
+    [1.5, 5_000_000],
+    [2, 5_000_000],
+  ]) {
+    const { width, height } = previewSize(2800, 2000, ratio, 1, 4096, "still");
+    assert.ok(Math.abs(width * height - budget) <= width + height);
+  }
 });
 
 test("motion warms up before reprojection and recovers without oscillating", () => {

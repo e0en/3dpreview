@@ -1146,6 +1146,7 @@ export async function renderer(
       devicePixelRatio,
       motion.scale,
       device.limits.maxTextureDimension2D,
+      moving ? "motion" : "still",
     );
     const { width, height } = offscreen?.surface ?? size;
     if (
