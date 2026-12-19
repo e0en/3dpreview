@@ -54,7 +54,7 @@ When a model opens, the automatic preview uses the existing depth pass to shade 
 
 The preview samples six bands of the floor shadow map in the first shadow pass. Each pass finishes part of the final map. Its completion time determines how many rows to render next. Use `?shadowRows=0` for a single submission or `?shadowRows=60` for fixed 60-row passes.
 
-Slow frames split rendering into smaller GPU submissions. The viewer measures each frame and divides the paths into up to eight batches per pass. Camera input cancels unfinished work. Elapsed time does not limit preview quality.
+On slow frames, the preview splits shading into batches of adjacent paths. It uses the time each batch takes to size the next one, aiming for about 32 ms per submission. The first 4× MSAA sample starts with an estimate from the draft. Later samples use measured costs for the same paths. Use `?shadeBatches=0` to compare with frame-based batching. Camera input cancels unfinished work. Elapsed time does not limit preview quality.
 
 At rest, the viewer compares the 2- and 4-sample images in 32 × 32 pixel tiles. It stops at 4 samples if the image is stable and repeats the check at 8, 16 and 32 before going to 64. A tile triggers more sampling if any RGB channel changes by at least 5 out of 255 at 224 pixels, or by at least 9 at 52 pixels. If the first 16 samples take less than 350 ms, the viewer waits out the remaining time to allow for further input.
 

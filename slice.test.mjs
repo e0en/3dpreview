@@ -32,6 +32,7 @@ import {
   autoPngSamples,
   refinementBatches,
   nextShadowRows,
+  ShadingBudget,
   MotionQuality,
   previewSize,
   refinementDelay,
@@ -566,6 +567,24 @@ test("camera input interrupts refinement until the last pointer lifts", async (t
   tick(160);
   tick(16);
   assert.deepEqual(draws, [true, true, false]);
+});
+
+test("adaptive shading shrinks slow ranges and advances through a full sample", () => {
+  const budget = new ShadingBudget();
+  assert.equal(budget.end(0), 8);
+  budget.begin(0, 8, 0);
+  budget.finish(128);
+  assert.equal(budget.end(0), 2);
+  assert.equal(budget.end(8), 10);
+  budget.begin(8, 10, 128);
+  budget.finish(130);
+  assert.equal(budget.end(10), 26);
+  budget.begin(26, 27, 130);
+  budget.finish(1400);
+  assert.equal(budget.end(26), 27);
+  assert.equal(budget.end(63), 64);
+  budget.beginMsaa();
+  assert.equal(budget.end(0), 1);
 });
 
 test("shadow batches use measured throughput without dropping the last row", () => {
@@ -2863,6 +2882,20 @@ test("WebGPU preview scheduling", async (t) => {
     let targets = 0;
     window.multisampleCounts = [];
     window.shadowBands = [];
+    if (location.hash === "#draft") {
+      const begin = GPUCommandEncoder.prototype.beginRenderPass;
+      const texture = GPUCanvasContext.prototype.getCurrentTexture;
+      window.draftPasses = 0;
+      window.presentations = 0;
+      GPUCommandEncoder.prototype.beginRenderPass = function (desc) {
+        if (desc.depthStencilAttachment?.depthReadOnly) window.draftPasses++;
+        return begin.call(this, desc);
+      };
+      GPUCanvasContext.prototype.getCurrentTexture = function () {
+        window.presentations++;
+        return texture.call(this);
+      };
+    }
     const scissor = GPURenderPassEncoder.prototype.setScissorRect;
     GPURenderPassEncoder.prototype.setScissorRect = function (
       x,
@@ -2886,6 +2919,12 @@ test("WebGPU preview scheduling", async (t) => {
     };
     GPUQueue.prototype.submit = () => window.multisampleCounts.push(targets);
     GPUQueue.prototype.onSubmittedWorkDone = async () => {
+      if (location.hash === "#draft") {
+        elapsed += 20;
+        if (window.draftPasses === 1)
+          await new Promise((resolve) => (window.resumeDraft = resolve));
+        return;
+      }
       elapsed +=
         location.hash === "#shadow"
           ? ([0, 5, 20, 60][window.multisampleCounts.length] ?? 4)
@@ -2923,7 +2962,7 @@ test("WebGPU preview scheduling", async (t) => {
   await t.test(
     "shadow passes submit clipped rows separately before drawing",
     async () => {
-      await page.goto(url + "&shadowRows=128&aa=1#interrupt");
+      await page.goto(url + "&shadowRows=128&shadeBatches=0&aa=1#interrupt");
       await page.waitForFunction(() => !!window.resumeBatch);
       assert.deepEqual(await page.evaluate(() => window.shadowBands), [
         [0, 0, 480, 128, 1],
@@ -2960,6 +2999,22 @@ test("WebGPU preview scheduling", async (t) => {
         for (let i = y; i < y + height; i++) coverage[i]++;
       }
       assert.deepEqual(coverage, Array(480).fill(1));
+    },
+  );
+  await t.test(
+    "camera input cancels a partial draft before the first presentation",
+    async () => {
+      await page.goto(url + "#draft");
+      await page.waitForFunction(() => !!window.resumeDraft);
+      await page.mouse.move(100, 120);
+      await page.mouse.down();
+      const state = await page.evaluate(async () => {
+        window.resumeDraft();
+        await new Promise(requestAnimationFrame);
+        return [window.draftPasses, window.presentations];
+      });
+      await page.mouse.up();
+      assert.deepEqual(state, [1, 0]);
     },
   );
   await t.test("camera input stops an unfinished shadow bake", async () => {

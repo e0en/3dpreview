@@ -109,3 +109,45 @@ export function autoPngSamples(firstTwoMs: number) {
   }
   return 4;
 }
+
+// Keep path order for equal-depth fragments. Learn which ranges are expensive
+// across jittered samples of the same view, including the final floor pass.
+export class ShadingBudget {
+  readonly divisions = 64;
+  private costs = new Float32Array(this.divisions);
+  private estimate = 4;
+  private pending?: { first: number; end: number; start: number };
+  active = false;
+
+  end(first: number) {
+    let end = first;
+    let ms = 0;
+    while (end < this.divisions) {
+      const cost = this.costs[end] || this.estimate;
+      if (end > first && ms + cost > 32) break;
+      ms += cost;
+      end++;
+    }
+    return end;
+  }
+
+  // Use a conservative estimate for the first 4× MSAA sample, then replace
+  // it with measured costs as each range finishes.
+  beginMsaa() {
+    for (let i = 0; i < this.costs.length; i++) this.costs[i] *= 2;
+  }
+
+  begin(first: number, end: number, start: number) {
+    this.pending = { first, end, start };
+  }
+
+  finish(now: number) {
+    if (!this.pending) return;
+    const { first, end, start } = this.pending;
+    this.pending = undefined;
+    const cost = Math.max(1, now - start) / (end - first);
+    this.costs.fill(cost, first, end);
+    // Grow cautiously when the next range has never been measured.
+    this.estimate = Math.max(2, cost);
+  }
+}

@@ -10,6 +10,7 @@ import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
 import {
   MotionQuality,
+  ShadingBudget,
   previewSize,
   wallPrepassHeight,
   autoPngSamples,
@@ -59,6 +60,8 @@ const radius = setting("aaw", 0.75, 2);
 const samples = (name: string) =>
   radius ? Math.max(1, Math.round(setting(name, 64, 256))) : 1;
 const liveSamples = samples("aa");
+const shadeMode = params.get("shadeBatches");
+const adaptiveShading = shadeMode !== "0" && shadeMode !== "base";
 const shadowMode = params.get("shadowRows");
 const rows = Number(shadowMode);
 const shadowRows =
@@ -1064,6 +1067,10 @@ export async function renderer(
     const auto = png && !pngSamples;
     let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
     const start = performance.now();
+    const budget =
+      adaptiveShading && !moving && !exporting && !msaaTile
+        ? new ShadingBudget()
+        : undefined;
     const first = frame(
       v,
       moving,
@@ -1071,6 +1078,7 @@ export async function renderer(
       0,
       total,
       !png && total > 1 ? batches : 0,
+      budget,
     );
     if (!first) return;
     const id = generation;
@@ -1083,6 +1091,7 @@ export async function renderer(
       if (typeof result === "object" && "replaceDraft" in result) {
         await device.queue.onSubmittedWorkDone();
         if (id !== generation || isLost()) return;
+        budget?.finish(performance.now());
         batches = refinementBatches(performance.now() - start);
         if (document.hidden) await new Promise(requestAnimationFrame);
         if (id !== generation || isLost()) return;
@@ -1113,6 +1122,9 @@ export async function renderer(
             progress?.update(sample / total);
           } else {
             const now = performance.now();
+            budget?.finish(now);
+            if (budget && now - sampleStart > 40) budget.active = true;
+            if (budget && now - sampleStart < 16) budget.active = false;
             batches = refinementBatches(now - sampleStart);
             const delay = refinementDelay(sample, now - start);
             if (delay)
@@ -1132,6 +1144,7 @@ export async function renderer(
           sample,
           total,
           png ? 0 : batches,
+          budget,
         );
         if (!drawn || (drawn instanceof Promise && !(await drawn))) return;
       }
@@ -1180,6 +1193,7 @@ export async function renderer(
     sample: number,
     total: number,
     parts = 0,
+    budget?: ShadingBudget,
   ) {
     if (isLost() || !model || (moving && pending)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
@@ -1497,10 +1511,11 @@ export async function renderer(
       part: number,
       totalParts: number,
       vertices = (sides + 1) * 2,
+      until = part + 1,
     ) {
       // Split the global path range so equal-depth strands retain their original order.
       let first = Math.floor((left * part) / totalParts);
-      let end = Math.floor((left * (part + 1)) / totalParts);
+      let end = Math.floor((left * until) / totalParts);
       for (let i = 0; i < counts.length && end > 0; i++) {
         const count = Math.min(end, counts[i]) - first;
         if (count > 0) {
@@ -1661,20 +1676,63 @@ export async function renderer(
         }
       }
       const draftFirst = initial && preHeight === height;
-      if (parts || (separate && !draftFirst))
+      if (budget && (parts > 1 || performance.now() - start > 16))
+        budget.active = true;
+      if (draftFirst && budget?.active) return renderDraft(cmd, budget);
+      if (parts || ((separate || budget?.active) && !draftFirst))
         return renderBatches(cmd, Math.max(1, parts), false);
       normalsPass(cmd, 0, 1);
       // Replace the draft before accumulation so its single-sample edges never enter the average.
       if (draftFirst) {
         shade(cmd, "draft");
-        return {
-          replaceDraft: (count: number) =>
-            count > 1 || separate
-              ? renderBatches(device.createCommandEncoder(), count, true)
-              : shade(device.createCommandEncoder()),
-        };
+        return { replaceDraft };
       }
       return shade(cmd);
+    }
+
+    function replaceDraft(count: number) {
+      budget?.beginMsaa();
+      if (budget && count > 1) budget.active = true;
+      return count > 1 || separate || budget?.active
+        ? renderBatches(device.createCommandEncoder(), Math.max(1, count), true)
+        : shade(device.createCommandEncoder());
+    }
+
+    async function renderDraft(
+      encoder: GPUCommandEncoder,
+      plan: ShadingBudget,
+    ) {
+      const id = generation;
+      normalsPass(encoder, 0, 1);
+      device.queue.submit([encoder.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      if (id !== generation || isLost()) return false;
+      if (!(await shadeRanges(device.createCommandEncoder(), "draft", plan)))
+        return false;
+      return { replaceDraft };
+    }
+
+    async function shadeRanges(
+      encoder: GPUCommandEncoder,
+      stage: "draft" | "color",
+      plan: ShadingBudget,
+    ) {
+      const id = generation;
+      let first = 0;
+      while (first < plan.divisions) {
+        const end = plan.end(first);
+        plan.begin(first, end, performance.now());
+        // The caller waits for the last batch after recording any comparison.
+        if (shade(encoder, stage, first, plan.divisions, undefined, end))
+          return true;
+        device.queue.submit([encoder.finish()]);
+        await device.queue.onSubmittedWorkDone();
+        if (id !== generation || isLost()) return false;
+        plan.finish(performance.now());
+        first = end;
+        encoder = device.createCommandEncoder();
+      }
+      return false;
     }
 
     function normalsPass(cmd: GPUCommandEncoder, part: number, count: number) {
@@ -1708,7 +1766,9 @@ export async function renderer(
       // color batch resolves MSAA, updates the running average and presents.
       for (const stage of ["normals", "depth", "color"] as const) {
         if (stage === "normals" && reuseNormals) continue;
-        if (stage === "depth" && n === 1) continue;
+        if (stage === "depth" && n === 1 && !budget?.active) continue;
+        if (stage === "color" && budget?.active)
+          return shadeRanges(encoder, "color", budget);
         const byTile = separate && stage === "color";
         const steps = byTile
           ? (multisample ??= multisampleTargets(width, height, true)).tiles
@@ -1743,11 +1803,12 @@ export async function renderer(
       part = 0,
       count = 1,
       tileIndex?: number,
+      until = part + 1,
     ) {
       const draft = stage === "draft";
       const depthOnly = stage === "depth";
       const drawDepth = depthOnly || count === 1;
-      const last = !depthOnly && part === count - 1;
+      const last = !depthOnly && until === count;
       const loadOp = part && !depthOnly ? "load" : "clear";
       const storeOp = last || depthOnly ? "discard" : "store";
       const targets =
@@ -1811,7 +1872,7 @@ export async function renderer(
         }
         if (!depthOnly) {
           pass.setPipeline(materialPipeline(v, !targets).get());
-          paths(pass, part, count);
+          paths(pass, part, count, undefined, until);
         }
         if (!last) {
           pass.end();
