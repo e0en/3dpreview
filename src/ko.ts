@@ -72,11 +72,13 @@ const labels: Record<string, string> = {
     "출력 가능 여부 확인과 G-code 내보내기는 지원하지 않습니다.",
   "Requires WebGPU. G-code and BGCode up to 1 GiB, other files up to 200 MiB.":
     "WebGPU가 필요합니다. G-code와 BGCode는 최대 1 GiB, 그 외 파일은 최대 200 MiB까지 열 수 있습니다.",
-  "Not affiliated with Prusa Research or Printables.":
-    "Prusa Research나 Printables의 공식 앱이 아닙니다.",
+  "This is an independent project unaffiliated with Prusa Research or Printables.":
+    "이 앱은 독립 프로젝트이며 Prusa Research나 Printables의 공식 앱이 아닙니다.",
   "Created by e0en": "만든 이 e0en",
   "Source code on GitHub": "GitHub에서 소스 코드 보기",
   "Third-party licenses": "오픈 소스 라이선스",
+  "This preview does not check printability.":
+    "출력 가능 여부는 검사하지 않습니다.",
   "Get started": "시작하기",
   Done: "확인",
   "Open file": "파일 열기",

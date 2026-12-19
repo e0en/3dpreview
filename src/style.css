@@ -1359,6 +1359,21 @@ footer svg {
 .caption .repair {
   padding-top: 5px;
 }
+.about-dialog .independent {
+  font-size: 12px;
+  margin-top: 12px;
+}
+.intro-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 22px;
+}
+.intro-actions button {
+  height: 44px;
+  border-radius: 8px;
+  padding: 0 4px;
+}
 .about-dialog .intro {
   margin-top: 16px;
   color: inherit;

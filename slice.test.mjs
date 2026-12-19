@@ -15,7 +15,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 import { zipSync, strToU8 } from "fflate";
-import { chromium } from "playwright-core";
+import { chromium, devices } from "playwright-core";
 import init from "manifold-3d";
 import {
   colorMix,
@@ -852,6 +852,7 @@ test(
       async (t) => {
         const page = await browser.newPage({
           serviceWorkers: "block",
+          userAgent: devices["iPhone 13"].userAgent,
           viewport: { width: 375, height: 812 },
           hasTouch: true,
         });
@@ -886,6 +887,12 @@ test(
         await page.getByText("Starting WebGPU…").waitFor();
         await page.waitForFunction(() => window.demoParsed);
         assert.equal(coreRequests.length, 1);
+        const chooser = page.waitForEvent("filechooser");
+        await page.getByRole("button", { name: "Open file" }).tap();
+        assert.equal(
+          await (await chooser).element().getAttribute("accept"),
+          "application/octet-stream",
+        );
         await page.evaluate(() => window.finishAdapter());
         await page
           .getByText(/WebGPU found no compatible graphics adapter/)
@@ -916,7 +923,7 @@ test(
       for (const { id } of demos) {
         await page.goto(base + "?demo=" + id);
         assert.equal(await page.getByLabel("Demo model").inputValue(), id);
-        assert.equal(await page.locator(".about-dialog[open]").count(), 0);
+        assert.equal(await page.locator("dialog[open]").count(), 0);
       }
       await page.goto(base + "?demo=multicolor&extra=private");
       await page.evaluate(() => {
@@ -942,7 +949,7 @@ test(
       await page.close();
     });
     await t.test(
-      "first visit shows About and the menu reopens it offline",
+      "first visit shows a short introduction and About stays available offline",
       async () => {
         const intro = await browser.newPage({
           viewport: { width: 375, height: 812 },
@@ -964,8 +971,22 @@ test(
           'a[href="/gallery/"], a[href="/about/"]',
         );
         await dialog.waitFor();
-        assert.equal(await extraLinks.count(), 0);
+        assert.equal(await dialog.getByText("Limitations").count(), 0);
+        await dialog.getByText("Files stay on your device.").waitFor();
+        assert.equal(await dialog.getByText(/last (file )?preview/).count(), 0);
+        await dialog.getByText(/does not check printability/).waitFor();
+        await dialog
+          .getByText("Never share renders as photos of prints.")
+          .waitFor();
+        await dialog
+          .getByText(/independent project unaffiliated with Prusa Research/)
+          .waitFor();
+        await dialog.getByRole("button", { name: "Open file" }).waitFor();
+        assert.ok(
+          await dialog.evaluate((el) => el.scrollHeight <= el.clientHeight),
+        );
         await dialog.getByRole("button", { name: "Get started" }).click();
+        await intro.getByRole("button", { name: "Scene", exact: true }).click();
         await intro.evaluate(async () => {
           await navigator.serviceWorker.ready;
         });
@@ -1002,7 +1023,9 @@ test(
           0,
         );
         await dialog
-          .getByText("Not affiliated with Prusa Research or Printables.")
+          .getByText(
+            "This is an independent project unaffiliated with Prusa Research or Printables.",
+          )
           .waitFor();
         assert.equal(
           await dialog.getByText("Credits", { exact: true }).count(),

@@ -5,6 +5,7 @@ import { useTranslation, LanguageProvider } from "./i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ArrowRight,
   Video,
   Share2,
   Link2,
@@ -359,6 +360,7 @@ function App() {
       remember("introSeen", "1");
     }
   }, [firstVisit]);
+  const [demoStartup, setDemoStartup] = useState<Promise<void>>();
   const [turntable, setTurntable] = useState(true);
   const [timelapse, setTimelapse] = useState(false);
   const [seconds, setSeconds] = useState(8);
@@ -482,6 +484,7 @@ function App() {
       .then(async ([shared, preview]) => {
         if (disposed || failed) return;
         if (!preview && !sharedLaunch) {
+          setDemoStartup(ready);
           load({ ready });
           return;
         }
@@ -500,6 +503,7 @@ function App() {
       gpu.current?.destroy();
     };
   }, []);
+  const openDisabled = !!fatal || (!model && busy && !demoStartup);
   const starting = busy && !fatal && !sliceFile && !model;
   useEffect(() => {
     if (starting) return;
@@ -514,6 +518,7 @@ function App() {
     worker.current?.terminate();
     worker.current = null;
     setSliceFile(undefined);
+    setDemoStartup(undefined);
     loading(false);
   }
   function openFiles(files: FileList) {
@@ -533,7 +538,7 @@ function App() {
     path,
     example = demo,
     mtl,
-    ready,
+    ready = gpu.current ? undefined : demoStartup,
   }: {
     source?: File;
     path?: string;
@@ -930,9 +935,9 @@ function App() {
         <dialog
           ref={dialog}
           className="about-dialog"
+          onClose={() => setFirstVisit(false)}
           aria-labelledby="about-title"
           onKeyDown={(e) => e.stopPropagation()}
-          onClose={() => setFirstVisit(false)}
         >
           <form method="dialog">
             <div className="row">
@@ -943,59 +948,99 @@ function App() {
               </button>
             </div>
             <p className="intro">{t("Preview layers, colors and finishes.")}</p>
-            <p>{t("Open STL, OBJ, STEP, 3MF, G-code or BGCode.")}</p>
-            <p>
-              {t(
-                "Turn on Color mixing under Filament to preview how alternating layers blend.",
-              )}
-            </p>
+            {firstVisit ? (
+              <p>{t("This preview does not check printability.")}</p>
+            ) : (
+              <>
+                <p>{t("Open STL, OBJ, STEP, 3MF, G-code or BGCode.")}</p>
+                <p>
+                  {t(
+                    "Turn on Color mixing under Filament to preview how alternating layers blend.",
+                  )}
+                </p>
+              </>
+            )}
             <div className="privacy">
               <ShieldCheck />
               {t("Files stay on your device.")}
             </div>
-            <p>
-              {t(
-                "This browser keeps your last file preview. You can reopen or delete it from the demo screen.",
-              )}
-            </p>
-            <p className="render-note">{t(renderWarning)}</p>
-            <h3>{t("Limitations")}</h3>
-            <ul>
-              <li>
-                {t("Mixed colors are approximate and may vary with zoom.")}
-              </li>
-              <li>{t("No printability checks or G-code export.")}</li>
-              <li>
+            {!firstVisit && (
+              <p>
                 {t(
-                  "Requires WebGPU. G-code and BGCode up to 1 GiB, other files up to 200 MiB.",
+                  "This browser keeps your last file preview. You can reopen or delete it from the demo screen.",
                 )}
-              </li>
-            </ul>
-            <p>{t("Not affiliated with Prusa Research or Printables.")}</p>
-            <div className="row actions">
-              <div className="license-links">
-                <a
-                  href="https://2501.dev/"
-                  target="_blank"
-                  rel="author noopener"
-                >
-                  {t("Created by e0en")} · 2501.dev <ExternalLink />
-                </a>
-                <a
-                  href="https://github.com/e0en/3dpreview"
-                  target="_blank"
-                  rel="noopener"
-                >
-                  {t("Source code on GitHub")} <ExternalLink />
-                </a>
-                <a href="/licenses.txt" target="_blank" rel="noopener">
-                  {t("Third-party licenses")} <ExternalLink />
-                </a>
-              </div>
-              <button className="primary">
-                {firstVisit ? t("Get started") : t("Done")}
-              </button>
-            </div>
+              </p>
+            )}
+            <p className="render-note">{t(renderWarning)}</p>
+            {firstVisit ? (
+              <>
+                <p className="independent">
+                  {t(
+                    "This is an independent project unaffiliated with Prusa Research or Printables.",
+                  )}
+                </p>
+                <div className="intro-actions">
+                  <button
+                    type="button"
+                    className="outline"
+                    disabled={openDisabled}
+                    onClick={() => {
+                      dialog.current!.close();
+                      input.current?.click();
+                    }}
+                  >
+                    <FolderOpen />
+                    {t("Open file")}
+                  </button>
+                  <button className="primary">
+                    {t("Get started")}
+                    <ArrowRight />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <h3>{t("Limitations")}</h3>
+                <ul>
+                  <li>
+                    {t("Mixed colors are approximate and may vary with zoom.")}
+                  </li>
+                  <li>{t("No printability checks or G-code export.")}</li>
+                  <li>
+                    {t(
+                      "Requires WebGPU. G-code and BGCode up to 1 GiB, other files up to 200 MiB.",
+                    )}
+                  </li>
+                </ul>
+                <p>
+                  {t(
+                    "This is an independent project unaffiliated with Prusa Research or Printables.",
+                  )}
+                </p>
+                <div className="row actions">
+                  <div className="license-links">
+                    <a
+                      href="https://2501.dev/"
+                      target="_blank"
+                      rel="author noopener"
+                    >
+                      {t("Created by e0en")} · 2501.dev <ExternalLink />
+                    </a>
+                    <a
+                      href="https://github.com/e0en/3dpreview"
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      {t("Source code on GitHub")} <ExternalLink />
+                    </a>
+                    <a href="/licenses.txt" target="_blank" rel="noopener">
+                      {t("Third-party licenses")} <ExternalLink />
+                    </a>
+                  </div>
+                  <button className="primary">{t("Done")}</button>
+                </div>
+              </>
+            )}
           </form>
         </dialog>
         <input
@@ -1004,7 +1049,9 @@ function App() {
           multiple
           hidden
           accept={
-            ios ? undefined : ".stl,.obj,.mtl,.step,.stp,.3mf,.gcode,.bgcode"
+            ios
+              ? "application/octet-stream"
+              : ".stl,.obj,.mtl,.step,.stp,.3mf,.gcode,.bgcode,model/stl,model/obj,model/mtl,model/3mf,model/step"
           }
           onChange={(e) => {
             if (e.target.files) openFiles(e.target.files);
@@ -1016,7 +1063,7 @@ function App() {
           aria-label={t("Open file")}
           title={t("Open STL, OBJ, STEP, 3MF, G-code or BGCode")}
           onClick={() => input.current?.click()}
-          disabled={!!fatal || (!model && busy)}
+          disabled={openDisabled}
         >
           <FolderOpen />
           <span>{t("Open file")}</span>
