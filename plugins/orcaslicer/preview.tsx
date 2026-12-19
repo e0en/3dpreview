@@ -13,7 +13,13 @@ function Preview() {
   const t = useTranslation();
   const gpu = useRef<ReturnType<typeof nativePreview> | null>(null);
   const [model, setModel] = useState<Slice>();
-  const [samples, progress] = useState(0);
+  const [{ samples, total }, setProgress] = useState({
+    samples: 0,
+    total: targetSamples,
+  });
+  function progress(samples: number, settled = false) {
+    setProgress({ samples, total: settled ? samples : targetSamples });
+  }
   const [transparent, setTransparent] = useState(false);
   const preview = usePreview({ gpu, model });
   const alpha = useRef(transparent);
@@ -46,7 +52,7 @@ function Preview() {
         icon={icon}
         name="3DPreview"
         save={{
-          disabled: !model || samples !== targetSamples || preview.spinning,
+          disabled: !model || samples !== total || preview.spinning,
           onClick: () => gpu.current?.save(),
         }}
       >
@@ -72,7 +78,7 @@ function Preview() {
                   ? "Exported file"
                   : "Latest slice",
               )}
-              <small>{samples ? samples + " / " + targetSamples : "…"}</small>
+              <small>{samples ? samples + " / " + total : "…"}</small>
             </>
           )
         }

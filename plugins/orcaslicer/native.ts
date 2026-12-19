@@ -57,7 +57,7 @@ export function nativeView(v: View, transparent: boolean) {
 export function nativePreview(
   canvas: HTMLCanvasElement,
   load: (slice?: Slice) => void,
-  progress: (samples: number) => void,
+  progress: (samples: number, settled?: boolean) => void,
   notify: (message: string) => void,
   transparent: () => boolean,
 ) {
@@ -177,9 +177,15 @@ export function nativePreview(
       const before = performance.now();
       readingStill = !motion;
       request(JSON.stringify({ ...options, samples }), (data) => {
+        const bytes = width * height * 4;
+        const settled =
+          !motion &&
+          data instanceof ArrayBuffer &&
+          data.byteLength === bytes + 1 &&
+          new Uint8Array(data)[bytes] === 1;
         if (
           !(data instanceof ArrayBuffer) ||
-          data.byteLength !== width * height * 4
+          (!settled && data.byteLength !== bytes)
         ) {
           notify("Invalid preview frame");
           return;
@@ -190,7 +196,7 @@ export function nativePreview(
           canvas.height = height;
         }
         ctx.putImageData(
-          new ImageData(new Uint8ClampedArray(data), width, height),
+          new ImageData(new Uint8ClampedArray(data, 0, bytes), width, height),
           0,
           0,
         );
@@ -198,9 +204,9 @@ export function nativePreview(
         const now = performance.now();
         if (motion) quality.sample(before, now - before);
         else {
-          progress(samples);
+          progress(samples, settled);
           // Keep early feedback, then transfer one full RGBA frame per four samples.
-          if (samples < targetSamples)
+          if (!settled && samples < targetSamples)
             timer = window.setTimeout(
               () => frame(Math.min(samples + 4, samples * 2, targetSamples)),
               refinementDelay(samples, now - start),

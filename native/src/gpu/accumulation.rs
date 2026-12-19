@@ -2,6 +2,7 @@ use super::*;
 
 /// Match the browser's copyFrame pass. Keep RGB and coverage linear until display.
 pub(super) struct Accumulation {
+    pub(super) checkpoint: Option<convergence::Checkpoint>,
     pub(super) completed: u32,
     pub(super) scene: [f32; scene::FLOATS],
     pub(super) transparent: bool,
@@ -48,6 +49,7 @@ impl Accumulation {
             pipeline: pipeline.clone(),
             scene,
             transparent,
+            checkpoint: None,
             completed: 0,
             bindings,
             average,

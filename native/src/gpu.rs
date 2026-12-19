@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use wgpu::{util::DeviceExt, *};
 
 mod accumulation;
+mod convergence;
 mod ground;
 mod motion;
 pub use ground::Background;
@@ -121,6 +122,7 @@ pub struct Renderer {
     cutout: RenderPipeline,
     print: ShaderModule,
     accumulate: OnceLock<RenderPipeline>,
+    compare: OnceLock<ComputePipeline>,
     orbit: OnceLock<RenderPipeline>,
     lights: Vec<Light>,
     cache: Mutex<Cache>,
@@ -248,7 +250,7 @@ impl Targets {
         let pitch = (size.width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = d.create_buffer(&BufferDescriptor {
             label: None,
-            size: u64::from(pitch) * u64::from(size.height),
+            size: u64::from(pitch) * u64::from(size.height) + 4,
             usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -612,6 +614,7 @@ impl Renderer {
             cutout,
             print,
             accumulate: OnceLock::new(),
+            compare: OnceLock::new(),
             orbit: OnceLock::new(),
             floor: OnceLock::new(),
             transmission,
@@ -849,6 +852,24 @@ impl Renderer {
 
     /// Reuse the caller's RGBA storage across frames. Calls on one renderer are serialized.
     pub fn render_into(&self, m: &Model, v: &View, pixels: &mut Vec<u8>) -> Result<()> {
+        self.render_frame(m, v, pixels, false).map(|_| ())
+    }
+
+    /// Return the requested RGBA frame and whether further live refinement can stop.
+    /// Explicit exports never use this hint.
+    pub fn render_preview(&self, m: &Model, v: &View) -> Result<(Vec<u8>, bool)> {
+        let mut pixels = Vec::new();
+        let settled = self.render_frame(m, v, &mut pixels, true)?;
+        Ok((pixels, settled))
+    }
+
+    fn render_frame(
+        &self,
+        m: &Model,
+        v: &View,
+        pixels: &mut Vec<u8>,
+        preview: bool,
+    ) -> Result<bool> {
         let d = &self.device;
         ensure!((1..=256).contains(&v.samples), "invalid sample count");
         let (width, height) = (v.width, v.height);
@@ -886,14 +907,22 @@ impl Renderer {
             .lock()
             .map_err(|_| anyhow::anyhow!("renderer needs reset"))?;
         pixels.clear();
-        pixels.try_reserve((width * height * 4) as usize)?;
+        pixels.try_reserve((width * height * 4) as usize + usize::from(preview))?;
         if width.max(height) > edge {
             pixels.resize((width * height * 4) as usize, 0);
         }
+        let adaptive = preview
+            && width.max(height) <= edge
+            && width * height <= 4_194_304
+            && !v.moving
+            && !v.transparent
+            && v.background.is_some()
+            && v.normal_debug == NormalDebug::Off;
+        let mut settled = false;
         for tile in crate::tiles::plan(width, height, edge) {
-            self.render_tile(m, v, tile, &mut cache, pixels)?;
+            settled = self.render_tile(m, v, tile, &mut cache, pixels, adaptive)?;
         }
-        Ok(())
+        Ok(settled)
     }
 
     fn render_tile(
@@ -903,7 +932,8 @@ impl Renderer {
         tile: crate::tiles::Tile,
         cache: &mut Cache,
         pixels: &mut Vec<u8>,
-    ) -> Result<()> {
+        adaptive: bool,
+    ) -> Result<bool> {
         let d = &self.device;
         let limit = d.limits().max_texture_dimension_2d;
         let [width, height] = tile.extent;
@@ -923,6 +953,9 @@ impl Renderer {
             .as_ref()
             .is_none_or(|id| !Arc::ptr_eq(id, &m.revision))
         {
+            if let Some(t) = targets {
+                t.average = None;
+            }
             buffers.clear();
             sections.clear();
             *volume = None;
@@ -1203,7 +1236,7 @@ impl Renderer {
         // A preview can request a few more samples at a time, leaving room
         // for camera changes between batches. Never resume across tiles.
         let previous = targets.average.take();
-        let average = (samples > 1).then(|| {
+        let mut average = (samples > 1).then(|| {
             previous
                 .filter(|a| {
                     a.scene == data && a.completed < samples && a.transparent == v.transparent
@@ -1316,6 +1349,16 @@ impl Renderer {
             );
         }
         let pitch = (width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
+        let compared = adaptive
+            && average.as_mut().is_some_and(|acc| {
+                convergence::Checkpoint::record(
+                    &mut acc.checkpoint,
+                    self,
+                    targets,
+                    &mut cmd,
+                    samples,
+                )
+            });
         let buffer = &targets.readback;
         cmd.copy_texture_to_buffer(
             targets.output.as_image_copy(),
@@ -1337,6 +1380,7 @@ impl Renderer {
         d.poll(PollType::Wait)?;
         rx.recv()??;
         let mapped = buffer.slice(..).get_mapped_range();
+        let settled = compared && mapped[mapped.len() - 4..] == [0; 4];
         let [dx, dy] = tile.crop;
         let [cols, rows] = tile.size;
         for (i, row) in mapped
@@ -1363,10 +1407,13 @@ impl Renderer {
             && width * height <= 4_194_304
             && let Some(mut acc) = average
         {
+            if settled {
+                acc.checkpoint = None;
+            }
             acc.completed = samples;
             targets.average = Some(acc);
         }
-        Ok(())
+        Ok(settled)
     }
 }
 

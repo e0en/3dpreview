@@ -65,7 +65,7 @@ test(
       }),
     );
     await page.goto(pathToFileURL(file).href);
-    const finished = () => page.getByText("64 / 64", { exact: true }).waitFor();
+    const finished = () => page.getByText(/^(4|8|16|32|64) \/ \1$/).waitFor();
     await finished();
     assert.equal(frames.at(-1).background, "studio");
     assert.equal(frames.at(-1).layers, 240);
@@ -138,6 +138,31 @@ test(
         document.querySelector(".caption small")?.textContent.includes("…"),
       );
       assert.equal(await overlay.count(), 0);
+    }
+    if (hardware) {
+      // Hold the next still in flight until a second drag has drawn locally.
+      await page.evaluate(() => {
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (data) {
+          if (!data.startsWith("{")) return send.call(this, data);
+          WebSocket.prototype.send = send;
+          window.releaseStill = () => send.call(this, data);
+        };
+      });
+      await page.mouse.up();
+      await page.waitForFunction(() => !!window.releaseStill);
+      await page.evaluate(() => {
+        const blit = WebGL2RenderingContext.prototype.blitFramebuffer;
+        window.blits = 0;
+        WebGL2RenderingContext.prototype.blitFramebuffer = function (...args) {
+          window.blits++;
+          return blit.apply(this, args);
+        };
+      });
+      await page.mouse.down();
+      await page.mouse.move(420, 340);
+      await page.waitForFunction(() => window.blits > 0);
+      await page.evaluate(() => window.releaseStill());
     }
     await page.mouse.up();
     await finished();

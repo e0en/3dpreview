@@ -82,7 +82,7 @@ fn newest(root: &Path) -> Result<Option<Slice>> {
 
 struct Still {
     view: View,
-    pixels: tungstenite::Bytes,
+    pixels: Option<tungstenite::Bytes>,
 }
 
 #[derive(Default)]
@@ -178,10 +178,15 @@ impl Session {
         let renderer = self.renderer.as_ref().context("GPU unavailable")?;
         // One local frame in flight. Share the RGBA buffer with the save path
         // and defer PNG compression until the user actually exports.
-        let frame = tungstenite::Bytes::from(renderer.render(model, &view)?);
+        let (mut rgba, settled) = renderer.render_preview(model, &view)?;
+        // Only a converged preview carries a trailing byte. Keep PNG data separate.
+        if settled {
+            rgba.push(1);
+        }
+        let frame = tungstenite::Bytes::from(rgba);
         self.still = (!view.moving).then(|| Still {
             view,
-            pixels: frame.clone(),
+            pixels: (!settled).then(|| frame.clone()),
         });
         Ok(Message::Binary(frame))
     }
@@ -203,14 +208,21 @@ impl Session {
         ))
     }
 
-    fn save(&self, output: &Path) -> Result<Message> {
-        let still = self.still.as_ref().context("Wait for a still frame")?;
+    fn save(&mut self, output: &Path) -> Result<Message> {
+        let still = self.still.as_mut().context("Wait for a still frame")?;
+        if still.pixels.is_none() {
+            let renderer = self.renderer.as_ref().context("GPU unavailable")?;
+            let model = self.model.as_ref().context("missing slice")?;
+            still.view.samples = 64;
+            still.pixels = Some(renderer.render(model, &still.view)?.into());
+        }
+        let pixels = still.pixels.as_ref().context("missing export frame")?;
         fs::create_dir_all(output)?;
         let stamp = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)?
             .as_millis();
         let path = output.join(format!("fdm-preview-{stamp}.png"));
-        fdm_preview::save_png(&path, still.view.width, still.view.height, &still.pixels)?;
+        fdm_preview::save_png(&path, still.view.width, still.view.height, pixels)?;
         Ok(Message::text(json!({"saved":path}).to_string()))
     }
 }
@@ -304,6 +316,59 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn converged_preview_resumes_to_full_quality_for_png() -> Result<()> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/convergence-{}", std::process::id()));
+        let mut session = Session {
+            model: Some(Model::from_bytes(
+                b"M83\n;LAYER_CHANGE\nG0 Z0.2\nG1 X10 E1\n",
+                None,
+            )?),
+            ..Default::default()
+        };
+        // A tile with fewer than 52 pixels must settle even with high edge contrast.
+        let frame = |samples, azimuth, transparent| {
+            json!({
+                "width":7,"height":7,"background":"studio","samples":samples,
+                "azimuth":azimuth,"transparent":transparent
+            })
+            .to_string()
+        };
+        let len = 7 * 7 * 4;
+        for (samples, angle, alpha) in [
+            (2, 0, true),
+            (4, 0, true),
+            (2, 0, false),
+            (4, 30, false),
+            (2, 30, false),
+        ] {
+            assert_eq!(
+                session
+                    .render(&frame(samples, angle, alpha))?
+                    .into_data()
+                    .len(),
+                len
+            );
+        }
+        let early = session.render(&frame(4, 30, false))?.into_data();
+        assert_eq!(&early[len..], &[1]);
+        let reply = session.save(&root)?;
+        let info: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
+        let file = fs::File::open(info["saved"].as_str().unwrap())?;
+        let mut reader = png::Decoder::new(std::io::BufReader::new(file)).read_info()?;
+        let mut pixels = vec![0; len];
+        reader.next_frame(&mut pixels)?;
+        session.renderer.as_ref().unwrap().clear_cache();
+        assert_eq!(
+            session.render(&frame(64, 30, false))?.into_data().as_ref(),
+            pixels
+        );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn snapshots_follow_completed_slices_and_ignore_other_files() -> Result<()> {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(format!("target/test-{}", std::process::id()));
@@ -342,7 +407,7 @@ mod tests {
                 height: 1,
                 ..Default::default()
             },
-            pixels: tungstenite::Bytes::from_static(&[42, 17, 0, 128]),
+            pixels: Some(tungstenite::Bytes::from_static(&[42, 17, 0, 128])),
         });
         let reply = s.save(&root)?;
         let info: serde_json::Value = serde_json::from_str(reply.to_text()?)?;
