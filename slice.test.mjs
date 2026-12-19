@@ -34,6 +34,7 @@ import {
   nextShadowRows,
   ShadingBudget,
   MotionQuality,
+  MotionQueue,
   previewSize,
   refinementDelay,
   wallPrepassHeight,
@@ -2834,6 +2835,66 @@ test("motion warms up before reprojection and recovers without oscillating", () 
   assert.deepEqual(frames(9, 8), temporal);
   assert.deepEqual(frames(1, 8), reduced);
   assert.deepEqual(frames(10, 11), full);
+});
+
+test("batched GPU notifications allow bounded motion and preserve full quality", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const queue = new MotionQueue(true);
+  const quality = new MotionQuality();
+  const full = quality.settings(true);
+  const errors = [];
+  const track = () => {
+    const work = Promise.withResolvers();
+    queue.track(work.promise, quality, now, (err) => errors.push(err));
+    return work;
+  };
+
+  for (let batch = 0; batch < 4; batch++) {
+    const work = [];
+    for (let i = 0; i < 6; i++) {
+      assert.equal(queue.pending, undefined);
+      work.push(track());
+      now += 100 / 6;
+    }
+    work.forEach((w) => w.resolve());
+    await Promise.all(work.map((w) => w.promise));
+  }
+  assert.deepEqual(quality.settings(true), full);
+
+  const backlog = Array.from({ length: 8 }, track);
+  const blocked = queue.pending;
+  assert.ok(blocked);
+  now += 320;
+  backlog[0].resolve();
+  await blocked;
+  assert.equal(queue.pending, undefined);
+  const next = track();
+  assert.ok(queue.pending);
+  backlog.slice(1).forEach((w) => w.resolve());
+  await Promise.all(backlog.map((w) => w.promise));
+  assert.equal(quality.settings(true).scale, 0.9);
+  assert.deepEqual(quality.settings(false), full);
+  next.reject("lost");
+  await Promise.resolve();
+  assert.deepEqual(errors, ["lost"]);
+  assert.equal(queue.pending, undefined);
+});
+
+test("prompt GPU notifications still gate every motion frame", async () => {
+  const queue = new MotionQueue(false);
+  const work = Promise.withResolvers();
+  queue.track(
+    work.promise,
+    new MotionQuality(),
+    performance.now(),
+    assert.fail,
+  );
+  const blocked = queue.pending;
+  assert.ok(blocked);
+  work.resolve();
+  await blocked;
+  assert.equal(queue.pending, undefined);
 });
 
 test("native previews keep MSAA when readback fits the 30 fps budget", () => {

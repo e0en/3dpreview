@@ -10,6 +10,7 @@ import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
 import {
   MotionQuality,
+  MotionQueue,
   ShadingBudget,
   previewSize,
   wallPrepassHeight,
@@ -959,8 +960,8 @@ export async function renderer(
   }
   let batches = 0;
   let quality = new MotionQuality(mobile),
-    pending: Promise<void> | undefined,
     lastView: View | undefined;
+  const motionQueue = new MotionQueue(slowNotifications);
   function exportTarget(
     size: { width: number; height: number } | undefined,
     transparent = false,
@@ -1216,7 +1217,7 @@ export async function renderer(
     parts = 0,
     budget?: ShadingBudget,
   ) {
-    if (isLost() || !model || (moving && pending)) return;
+    if (isLost() || !model || (moving && motionQueue.pending)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
     const transparent = offscreen?.transparent;
     const { clientWidth: w, clientHeight: h } = offscreen ?? canvas;
@@ -1978,12 +1979,10 @@ export async function renderer(
       device.queue.submit([cmd.finish()]);
       if (!moving && !exporting && !draft) previewSamples = sample + 1;
       if (moving) {
-        const measurement = quality;
-        pending = device.queue.onSubmittedWorkDone().then(
-          () => {
-            pending = undefined;
-            measurement.sample(start, performance.now() - start);
-          },
+        motionQueue.track(
+          device.queue.onSubmittedWorkDone(),
+          quality,
+          start,
           (error) => {
             if (!isLost())
               onError("WebGPU submission failed. " + String(error));
@@ -2005,7 +2004,7 @@ export async function renderer(
       resetSamples();
     },
     get pending() {
-      return pending ?? preparing;
+      return motionQueue.pending ?? preparing;
     },
     load,
     discardFile,
