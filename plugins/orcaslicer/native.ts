@@ -70,6 +70,7 @@ export function nativePreview(
   let previousCamera: View["cam"] | undefined;
   let pending: Promise<void> | undefined,
     revision = 0,
+    readingStill = false,
     loaded = false,
     timer = 0;
   function stopRefinement() {
@@ -81,6 +82,7 @@ export function nativePreview(
     if (socket.readyState !== WebSocket.OPEN) return;
     pending = new Promise<void>((resolve) => {
       const done = () => {
+        readingStill = false;
         pending = undefined;
         resolve();
       };
@@ -173,6 +175,7 @@ export function nativePreview(
         if (!current()) return;
       }
       const before = performance.now();
+      readingStill = !motion;
       request(JSON.stringify({ ...options, samples }), (data) => {
         if (
           !(data instanceof ArrayBuffer) ||
@@ -212,7 +215,10 @@ export function nativePreview(
     fitZoom,
     stopRefinement,
     get pending() {
-      return pending;
+      // Local motion can interrupt readback. Native fallback still queues in frame().
+      return readingStill && orbit.ready && !transparent()
+        ? undefined
+        : pending;
     },
     async save() {
       const id = revision;

@@ -55,6 +55,9 @@ export function motionPreview(
     ]);
   }
   return {
+    get ready() {
+      return !!ready;
+    },
     hide,
     dispose,
     async prepare(view: View, read: Read, current: () => boolean) {
