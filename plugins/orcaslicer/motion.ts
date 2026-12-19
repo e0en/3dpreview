@@ -95,11 +95,7 @@ export function motionPreview(
           gl.paths(paths);
         }
         targets?.dispose();
-        targets = gl.configure(
-          base.clientWidth,
-          base.clientHeight,
-          view.cam.zoom,
-        );
+        targets = gl.configure(base.clientWidth, base.clientHeight, view);
         targets.draw(view.cam);
         gl.reset();
         ready = next;

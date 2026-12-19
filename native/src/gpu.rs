@@ -117,7 +117,7 @@ pub struct Renderer {
     fill: ComputePipeline,
     reduce: ComputePipeline,
     roof: RenderPipeline,
-    paths: [OnceLock<[RenderPipeline; 4]>; 2],
+    paths: [OnceLock<[RenderPipeline; 2]>; 2],
     debug_display: OnceLock<RenderPipeline>,
     cutout: RenderPipeline,
     print: ShaderModule,
@@ -139,6 +139,7 @@ struct Light {
 #[derive(Default)]
 struct Cache {
     revision: Option<Arc<()>>,
+    shades: Vec<(ShadeKey, RenderPipeline)>,
     paths: Vec<Buffer>,
     sections: Vec<Buffer>,
     profile: Option<[f32; 2]>,
@@ -305,6 +306,17 @@ fn print_pipeline(
     format: TextureFormat,
     count: u32,
 ) -> RenderPipeline {
+    specialized_pipeline(device, print, name, format, count, &[])
+}
+
+fn specialized_pipeline(
+    device: &Device,
+    print: &ShaderModule,
+    name: &str,
+    format: TextureFormat,
+    count: u32,
+    features: &[(&str, f64)],
+) -> RenderPipeline {
     let buffers = [VertexBufferLayout {
         array_stride: 60,
         step_mode: VertexStepMode::Instance,
@@ -410,7 +422,7 @@ fn print_pipeline(
                 } else if vertical {
                     &[("verticalBlur", 1.)]
                 } else {
-                    &[]
+                    features
                 },
                 ..Default::default()
             },
@@ -420,16 +432,14 @@ fn print_pipeline(
     })
 }
 
-fn path_pipelines(device: &Device, print: &ShaderModule, detailed: bool) -> [RenderPipeline; 4] {
-    let (normal, shade) = if detailed {
-        ("sectionNormal", "sectionShade")
+fn path_pipelines(device: &Device, print: &ShaderModule, detailed: bool) -> [RenderPipeline; 2] {
+    let normal = if detailed {
+        "sectionNormal"
     } else {
-        ("surfaceNormal", "shade")
+        "surfaceNormal"
     };
     [
         print_pipeline(device, print, normal, TextureFormat::Rgba8Unorm, 1),
-        print_pipeline(device, print, shade, TextureFormat::Rgba16Float, 4),
-        print_pipeline(device, print, shade, TextureFormat::Rgba16Float, 1),
         print_pipeline(
             device,
             print,
@@ -438,6 +448,72 @@ fn path_pipelines(device: &Device, print: &ShaderModule, detailed: bool) -> [Ren
             4,
         ),
     ]
+}
+
+#[derive(PartialEq)]
+struct ShadeKey {
+    detailed: bool,
+    samples: u32,
+    effects: [(&'static str, f64); 6],
+}
+
+impl ShadeKey {
+    fn new(data: &[f32], detailed: bool, moving: bool) -> Self {
+        // Use resolved uniforms so imported profiles and preset defaults count too.
+        let mut silk = false;
+        let mut particles = false;
+        let mut flags = 0u32;
+        for slot in 0..scene::MATERIALS_COUNT {
+            let i =
+                scene::MATERIALS + slot * scene::MATERIALS_STRIDE + crate::layout::material::FINISH;
+            silk |= data[i + 1] > 0.;
+            particles |= data[i + 2] > 0.;
+            flags |= data[i + 3] as u32;
+        }
+        Self {
+            detailed,
+            samples: if moving { 1 } else { 4 },
+            effects: [
+                ("useTransmission", data[scene::TRANSMITTING] as f64),
+                ("useSilk", f64::from(silk)),
+                ("useParticles", f64::from(particles)),
+                ("useGlitter", f64::from(flags & 1 != 0)),
+                ("useColorMix", f64::from(flags & 4 != 0)),
+                ("useCarbon", f64::from(flags & 2 != 0)),
+            ],
+        }
+    }
+
+    fn pipeline(
+        self,
+        cache: &mut Vec<(Self, RenderPipeline)>,
+        d: &Device,
+        print: &ShaderModule,
+    ) -> RenderPipeline {
+        if let Some(i) = cache.iter().position(|(key, _)| key == &self) {
+            let hit = cache.remove(i);
+            cache.push(hit);
+        } else {
+            let pipeline = specialized_pipeline(
+                d,
+                print,
+                if self.detailed {
+                    "sectionShade"
+                } else {
+                    "shade"
+                },
+                TextureFormat::Rgba16Float,
+                self.samples,
+                &self.effects,
+            );
+            // Bound compiled variants when switching among mixed palettes.
+            if cache.len() == 8 {
+                cache.remove(0);
+            }
+            cache.push((self, pipeline));
+        }
+        cache.last().unwrap().1.clone()
+    }
 }
 
 impl Renderer {
@@ -943,6 +1019,7 @@ impl Renderer {
         let light = self.lights.get(v.light).context("invalid light")?;
         let Cache {
             revision,
+            shades,
             paths: buffers,
             sections,
             profile,
@@ -1076,7 +1153,8 @@ impl Renderer {
             .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
         let pipelines = self.paths[usize::from(detailed)]
             .get_or_init(|| path_pipelines(d, &self.print, detailed));
-        let (normal, shade) = (&pipelines[0], &pipelines[1 + usize::from(v.moving)]);
+        let [normal, depth] = pipelines;
+        let shade = &ShadeKey::new(&data, detailed, v.moving).pipeline(shades, d, &self.print);
         let scene = |p: &RenderPipeline, section: Option<&Buffer>| {
             group(
                 d,
@@ -1085,7 +1163,6 @@ impl Renderer {
                     .chain(section.map(|b| (3, b.as_entire_binding()))),
             )
         };
-        let depth = &pipelines[3];
         let detailed_groups: Vec<_> = sections
             .iter()
             .take(chunks)
@@ -1468,6 +1545,47 @@ fn scene_layout_matches_wgsl() {
     let layout: serde_json::Value =
         serde_json::from_str(include_str!("../../src/sceneLayout.json")).unwrap();
     assert_eq!(layout, reflected);
+}
+
+#[test]
+#[ignore = "requires Node.js"]
+fn shader_overrides_match_web_presets() -> Result<()> {
+    let output = std::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+        import { material, presets, shaderFeatures } from '../src/material.ts';
+        const rows = Object.entries(presets).map(([name, preset]) =>
+            [name, shaderFeatures([material(preset.id)], name === 'mix')]);
+        console.log(JSON.stringify(rows));
+    "#,
+        ])
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let rows: Vec<(crate::Preset, serde_json::Value)> = serde_json::from_slice(&output.stdout)?;
+    for (preset, expected) in rows {
+        let mut data = [0.; scene::FLOATS];
+        let material = crate::Material {
+            preset,
+            ..Default::default()
+        };
+        crate::finish::write_materials(
+            &mut data,
+            std::iter::once((&material, [26, 56, 81], None)),
+            preset == crate::Preset::Mix,
+            &[0],
+            &Default::default(),
+        )?;
+        for (name, value) in ShadeKey::new(&data, false, false).effects {
+            assert_eq!(expected[name].as_f64(), Some(value), "{name}");
+        }
+    }
+    Ok(())
 }
 
 #[test]

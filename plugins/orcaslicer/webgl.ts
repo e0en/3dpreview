@@ -2,7 +2,7 @@ import layouts from "../../src/sceneLayout.json";
 import { orbitUniforms } from "../../src/sceneUniforms";
 import { gridSize, pathAttributes, stride } from "../../src/pathLayout";
 import { previewSize, reflectionSize } from "../../src/quality";
-import type { View } from "../../src/material";
+import { shaderFeatures, type View } from "../../src/material";
 
 declare const __MOTION_SHADERS__: Record<string, string>;
 const { Scene: s } = layouts;
@@ -22,14 +22,22 @@ type Direction = (
   component: number,
 ) => number;
 
-function program(gl: GL, vertex: string, fragment: string) {
+function program(
+  gl: GL,
+  vertex: string,
+  fragment: string,
+  source = __MOTION_SHADERS__[fragment],
+) {
   const p = gl.createProgram()!;
   for (const [stage, name] of [
     [gl.VERTEX_SHADER, vertex],
     [gl.FRAGMENT_SHADER, fragment],
   ] as const) {
     const shader = gl.createShader(stage)!;
-    gl.shaderSource(shader, __MOTION_SHADERS__[name]);
+    gl.shaderSource(
+      shader,
+      stage === gl.FRAGMENT_SHADER ? source : __MOTION_SHADERS__[name],
+    );
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS))
       throw Error(name + ": " + gl.getShaderInfoLog(shader));
@@ -79,8 +87,27 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
     throw Error("WebGL 2 float targets unavailable");
   const g: GL = gl;
   g.disable(g.DITHER);
-  const normal = program(g, "path", "normal"),
-    shade = program(g, "path", "shade");
+  const normal = program(g, "path", "normal");
+  const shades = new Map<string, ReturnType<typeof program>>();
+  function materialPipeline(view: View) {
+    const effects = shaderFeatures(view.materials, view.blend);
+    const key = Object.values(effects).join("");
+    let shade = shades.get(key);
+    if (!shade) {
+      // Naga emits the remaining WGSL overrides as named GLSL constants.
+      let source = __MOTION_SHADERS__.shade;
+      for (const [name, enabled] of Object.entries(effects)) {
+        if (!enabled)
+          source = source.replace(
+            "const bool " + name + " = true;",
+            "const bool " + name + " = false;",
+          );
+      }
+      shade = program(g, "path", "shade", source);
+      shades.set(key, shade);
+    }
+    return shade;
+  }
   const floor = program(g, "screen", "floor"),
     reflection = program(g, "screen", "reflection");
   const horizontal = program(g, "screen", "horizontal"),
@@ -252,7 +279,9 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
   }
   let previous: Float32Array | undefined;
   let phase = 0;
-  function configure(width: number, height: number, zoom: number) {
+  function configure(width: number, height: number, view: View) {
+    const zoom = view.cam.zoom,
+      shade = materialPipeline(view);
     const size = previewSize(width, height, devicePixelRatio, 1, 4096);
     const w = Math.min(size.width, Math.round(width * 1.25)),
       h = Math.min(size.height, Math.round(height * 1.25));
