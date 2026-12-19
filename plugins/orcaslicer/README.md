@@ -1,6 +1,6 @@
 # 3DPreview for OrcaSlicer
 
-Open a native Rust and wgpu rendering of the last sliced plate inside OrcaSlicer. The page reads extrusion paths and filament colors from Orca's temporary G-code. Preview settings only affect the image. The plugin never sends commands to a printer.
+Preview the last sliced plate inside OrcaSlicer. WebGL 2 handles camera movement on supported systems. The native Rust and wgpu renderer produces the first frame, refined stills and saved PNGs. The page reads extrusion paths and filament colors from Orca's temporary G-code. Preview settings only affect the image. The plugin never sends commands to a printer.
 
 ## Install for the current Linux user
 
@@ -38,25 +38,31 @@ The host renderer follows the selected file and opens a local page in the defaul
 4. In **Filament**, select the G-code tool and adjust its color and finish. The initial finish is PLA. In **Scene**, adjust the lighting, choose a background or surface, and toggle supports, the wipe tower and the skirt or brim individually.
 5. Pause rotation and wait for the counter to reach 64 / 64. **Save PNG** saves the current scene under `~/Pictures/FDM Preview` by default. For a cutout, select **Transparent background** beside the save button before saving. Label shared images as renders.
 
-The tab and 3dpreview.2501.dev share the React header, settings dialog, viewport, sidebar and preview state. Use the gear button for language and appearance. With **Automatic** selected, the tab follows OrcaSlicer’s UI language and falls back to English. The standalone browser preview uses the browser language. Choosing English or Korean overrides automatic selection until you switch back. Fit view uses the same Rust camera calculations in both hosts. It runs offline and draws native frames on a 2D canvas without browser WebGPU. The tab follows Orca's slices and supports PNG export. The website's file importer, demo models, banana and video export are outside the plugin. Preferences and saved scenes use the host web view's local storage when available and do not sync with the website.
+The tab and 3dpreview.2501.dev share the React header, settings dialog, viewport, sidebar and preview state. Use the gear button for language and appearance. With **Automatic** selected, the tab follows OrcaSlicer’s UI language and falls back to English. The standalone browser preview uses the browser language. Choosing English or Korean overrides automatic selection until you switch back. Fit view uses the same Rust camera calculations in both hosts. Both renderers work offline without browser WebGPU. The tab follows Orca's slices and supports PNG export. The website's file importer, demo models, banana and video export are outside the plugin. Preferences and saved scenes use the host web view's local storage when available and do not sync with the website.
 
 ## Integration limits
 
-- The 0.4.0 page was tested in the OrcaSlicer 2.5.4 Linux x86-64 Flatpak. The previous page also worked in 2.5.1 through 2.5.3. The installed version reads the current Flatpak instance's private `/tmp/orcaslicer_<uid>/orcaslicer_model` directory. It leaves Orca's temporary directory and recovery settings unchanged.
+- The 0.5.0 page was tested in the OrcaSlicer 2.5.4 Linux x86-64 Flatpak. The previous page also worked in 2.5.1 through 2.5.3. The installed version reads the current Flatpak instance's private `/tmp/orcaslicer_<uid>/orcaslicer_model` directory. It leaves Orca's temporary directory and recovery settings unchanged.
 - The renderer checks the latest hidden G-code in the session's project Metadata directories about every 1.5 seconds. Orca's file layout and filament usage footer are version dependent. Reslice after edits or a failed slice. Switching plates alone can leave the previous result on screen. A new slice resets the camera, layer and filament overrides.
-- The page uses a session-specific loopback WebSocket. The renderer reads up to 256 MiB of G-code. Frames use lossless RGBA with a 3.5 megapixel target and at most 4096 pixels per side. Motion starts at full resolution with 4× MSAA. Repeated frames over the 30 fps budget reduce resolution first, then enable temporal reprojection for camera movement. At rest, the renderer accumulates up to 64 HDR samples and yields between batches for new input.
+- The page uses a session-specific loopback WebSocket. The renderer reads up to 256 MiB of G-code.
+- After the first native frame, the page requests the visible scene, shadow, density grid and lighting. It uploads paths in chunks of at most 15 MiB and keeps them until the slice changes. Each GPU copy of the paths costs 60 bytes per segment. Layer and visibility changes refresh the density grid. Camera movement reuses the uploaded scene.
+- On a WebGL 2 device with floating-point render targets, the page renders opaque camera motion locally with temporal antialiasing at up to 1.25 times the viewport dimensions. The material pass tests against a copy of the normal pass depth. The first native frame after motion replaces the WebGL canvas. At rest, wgpu accumulates up to 64 HDR samples and sends lossless RGBA frames with a 3.5 megapixel target and at most 4096 pixels per side.
+- During preparation, when editing scene settings, or when WebGL is unavailable or loses its context, movement uses the adaptive native renderer. Transparent backgrounds, light transmission and ColorMix also use native rendering. Ordinary multicolor PLA prints support local WebGL motion.
 
 ## Build a release
 
-Only maintainers need Rust, Node.js 24, npm, Git and Zig (tested with 0.14.1). Run from the web repository root on Linux x86-64. The last command links against Zig's glibc 2.28 target and writes the executable archive and its SHA-256 checksum under `build/`. It uses the tracked source file list from Git. No local OrcaSlicer is required for packaging.
+Only maintainers need Rust, Node.js 24, npm, Git, naga-cli 31.0.1 and Zig (tested with 0.14.1). Run from the web repository root on Linux x86-64. The last command links against Zig's glibc 2.28 target and writes the executable archive and its SHA-256 checksum under `build/`. It uses the tracked source file list from Git. No local OrcaSlicer is required for packaging.
 
 ```sh
 npm ci
 rustup target add wasm32-unknown-unknown
+cargo install naga-cli --version 31.0.1 --locked
 node studio.mjs
 python3 plugins/orcaslicer/build.py
 (cd build && sha256sum -c fdm-preview-linux-x86_64.pyz.sha256)
 ```
+
+The bundle compiles the website’s WGSL to GLSL ES 3.00 with Naga. The installer contains the compiled shaders and camera WebAssembly. Users do not need the build tools.
 
 ## Temporary development sessions
 
@@ -64,6 +70,6 @@ For a profile without the permanent plugin, bundle the page with `node plugins/o
 
 ## Verify
 
-After building the release, run `npm run core` then `node --test plugins/orcaslicer/preview.test.mjs` with Chromium and a compatible GPU to exercise the bundled page with browser WebGPU disabled. Run `python3 -m unittest discover -s plugins/orcaslicer` to test installation, updates, permissions and removal. Run `cargo test --locked --release --manifest-path plugins/orcaslicer/Cargo.toml --target-dir native/target` to check file detection, reslicing, frame limits and saving.
+After building the release, run `npm run core` then `node --test plugins/orcaslicer/preview.test.mjs` to exercise native fallback with browser WebGPU and WebGL disabled. On a GPU-backed X11 display, run the same test with `ORCA_WEBGL=1` to verify WebGL motion, geometry reuse, the transition to native stills and PNG output. Run `python3 -m unittest discover -s plugins/orcaslicer` to test installation, updates, permissions and removal. Run `cargo test --locked --release --manifest-path plugins/orcaslicer/Cargo.toml --target-dir native/target` to check file detection, reslicing, frame limits and saving.
 
 For a manual check, launch the normal icon twice, closing the app between runs. Verify that the page is available both times and that `fdm-orca` runs only after opening the page and exits with OrcaSlicer. Slice a 48 mm tall Benchy at 0.20 mm with a 0.20 mm first layer. Compare the final layer number and color with Orca's Preview. The X1 Carbon, A1 mini and P1S profiles produced 240 layers in OrcaSlicer 2.5.4. With P1S, add a cube in a second filament, arrange both objects and keep the prime tower away from exclusion zones. Check the two colors, then hide the tower. For a Prusa CORE One, reslice a 25 mm cube after changing layer height from 0.20 to 0.15 mm and check that the preview updates. These checks require no printer connection.
