@@ -150,6 +150,18 @@ Run **Actions → OrcaSlicer wheels → Run workflow** to build and test without
 
 To publish, set `VERSION` in `plugins/orcaslicer/build.py` to a three-part release number, update the example filenames in this guide and include the changes in the release commit. Push a matching tag such as `orcaslicer-v0.9.3` on that commit. The tag must match exactly. Use a new version for each release.
 
-The workflow prepares the web assets once, builds on Linux x64, Windows x64 and macOS, and starts each packaged renderer with a simulated Orca host. The macOS job checks both architectures and the ad hoc signature. Linux also runs the installer, software Vulkan and browser tests. The workflow checks the six release files before publishing them with the repository token. Only the publication job has write access. It checks that the tag still points at the tested commit. An existing release is never overwritten.
+The workflow prepares the web assets once, builds on Linux x64, Windows x64 and macOS, and starts each packaged renderer with a simulated Orca host. The macOS job checks both architectures and the ad hoc signature. Linux also runs the installer, software Vulkan and browser tests. The workflow checks the six release files before publishing them with the repository token. Only the GitHub publication job has repository write access. It checks that the tag still points at the tested commit. An existing release is never overwritten.
 
 These tests do not launch OrcaSlicer. Follow the manual checks above for the embedded web view, permission dialogs, graphics hardware and printer profiles.
+
+## Orca Cloud Plugin Hub
+
+In builds with cloud plugin support, sign in to Orca Cloud and open **File → Plugins → Browse plugins**. Find **3DPreview**, select **Subscribe**, then return to **Plugins → Refresh** and check **Activate**. Remove any previous local copy first. Slice a plate and open **3DPreview**. The same renderer permissions and macOS security guidance apply.
+
+### Connect the publisher
+
+Create the initial public listing under **Plugins → Shared** using the three wheels from one tested GitHub release. For Cloud uploads only, replace the final platform tags `manylinux_2_28_x86_64`, `win_amd64` and `macosx_12_0_universal2` with `linux_x86_64`, `win_x86_64` and `macosx_universal` respectively. Keep the wheel contents unchanged.
+
+In **Edit plugin → GitHub publishing**, connect `e0en/3dpreview`. Set the GitHub Actions repository variable `ORCACLOUD_PLUGIN_ID` to the ID between `/plugins/` and `/releases` in the Release workflow URL. Without this variable, the Cloud job is skipped.
+
+Each newer `orcaslicer-vX.Y.Z` tag publishes the same tested wheels after GitHub Releases succeeds. Only the Cloud job can request the short-lived GitHub identity token for Orca Cloud. If the upload fails, check the [Orca Cloud publishing guide](https://cloud.orcaslicer.com/wiki/) and the listing version before rerunning the failed job. Orca Cloud requires a strictly higher version. A manual test run does not publish.

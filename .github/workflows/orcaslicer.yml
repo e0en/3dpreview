@@ -194,3 +194,56 @@ jobs:
             --title "3DPreview for OrcaSlicer $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             dist/*.whl dist/*.whl.sha256
+
+  orcacloud:
+    needs: [assets, publish]
+    if: github.event_name == 'push' && vars.ORCACLOUD_PLUGIN_ID != ''
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.assets.outputs.version }}
+      PLUGIN_ID: ${{ vars.ORCACLOUD_PLUGIN_ID }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: orcaslicer-${{ needs.assets.outputs.version }}
+          path: dist
+      - name: Prepare the tested wheels for Plugin Hub
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          [[ "$PLUGIN_ID" =~ ^[A-Za-z0-9_-]+$ ]]
+          [[ "$ORCA_RELEASE_TAG" == "orcaslicer-v$VERSION" ]]
+          prepare() {
+            local wheel="fdm_preview-${VERSION}-cp312-cp312-$1.whl"
+            sha256sum "$wheel" | diff - "$wheel.sha256"
+            mv "$wheel" "fdm_preview-${VERSION}-cp312-cp312-$2.whl"
+          }
+          prepare manylinux_2_28_x86_64 linux_x86_64
+          prepare win_amd64 win_x86_64
+          prepare macosx_12_0_universal2 macosx_universal
+          test "$(du -cb ./*.whl | tail -1 | cut -f1)" -le 100000000
+      - name: Publish the GitHub release to Orca Cloud
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          metadata=$(gh release view "$ORCA_RELEASE_TAG" --json body |
+            jq -ce --arg v "$VERSION" '{version: $v, changelog: (.body // "")[:4000]}')
+          token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -er '.value | select(length > 0)')
+          echo "::add-mask::$token"
+          args=(--form-string "metadata=$metadata")
+          for suffix in linux_x86_64 win_x86_64 macosx_universal; do
+            args+=(-F "files=@fdm_preview-${VERSION}-cp312-cp312-$suffix.whl")
+          done
+          status=$(curl -sS -o "$RUNNER_TEMP/orcacloud.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $token" "${args[@]}" \
+            "https://api.orcaslicer.com/api/v1/plugin-publish/plugins/$PLUGIN_ID/releases")
+          echo "Orca Cloud HTTP $status for 3DPreview $VERSION"
+          test "$status" = 201
