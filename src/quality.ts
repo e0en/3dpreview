@@ -90,3 +90,17 @@ export function autoPngSamples(firstTwoMs: number) {
   }
   return 4;
 }
+
+export function reflectionSize(
+  width: number,
+  height: number,
+  glass: boolean,
+  enabled: boolean,
+) {
+  if (!enabled) return [1, 1];
+  const divisor = Math.max(
+    glass ? 4 : 8,
+    Math.max(width, height) / (glass ? 480 : 240),
+  );
+  return [Math.ceil(width / divisor), Math.ceil(height / divisor)];
+}

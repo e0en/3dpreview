@@ -1,6 +1,7 @@
 import code from "./density.wgsl?raw";
-import { stride } from "./path";
-export const gridSize = 160;
+
+import { gridSize, stride } from "./pathLayout";
+export { gridSize };
 
 export async function densityGrid(
   device: GPUDevice,

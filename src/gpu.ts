@@ -12,6 +12,7 @@ import {
   MotionQuality,
   previewSize,
   wallPrepassHeight,
+  reflectionSize,
   autoPngSamples,
   refinementDelay,
 } from "./quality";
@@ -34,7 +35,7 @@ import {
   shaderFeatures,
   type View,
 } from "./material";
-import { stride, type Model } from "./path";
+import { pathAttributes, stride, type Model } from "./path";
 
 const { Scene: s, OrbitCamera: orbitLayout } = layouts;
 
@@ -499,19 +500,13 @@ export async function renderer(
   const pipelineLayout = device.createPipelineLayout({
     bindGroupLayouts: [layout, lighting],
   });
-  const attributes: GPUVertexAttribute[] = [
-    "float32x3",
-    "float32x3",
-    "float32x2",
-    "float32",
-    "float32x2",
-    "float32x2",
-    "float32x2",
-  ].map((f, i) => ({
-    shaderLocation: i,
-    format: f as GPUVertexFormat,
-    offset: [0, 12, 24, 32, 36, 44, 52][i],
-  }));
+  const attributes: GPUVertexAttribute[] = pathAttributes.map(
+    ({ size, offset }, shaderLocation) => ({
+      shaderLocation,
+      offset,
+      format: size === 1 ? "float32" : size === 2 ? "float32x2" : "float32x3",
+    }),
+  );
   const vertex: GPUVertexState = {
     module,
     entryPoint: "path",
@@ -1222,12 +1217,7 @@ export async function renderer(
       (glass || surface === "paper" || surface === "flat");
     const fullWidth = offscreen?.size?.width ?? width,
       fullHeight = offscreen?.size?.height ?? height;
-    const divisor = Math.max(
-      glass ? 4 : 8,
-      Math.max(fullWidth, fullHeight) / (glass ? 480 : 240),
-    );
-    const rw = reflect ? Math.ceil(fullWidth / divisor) : 1,
-      rh = reflect ? Math.ceil(fullHeight / divisor) : 1;
+    const [rw, rh] = reflectionSize(fullWidth, fullHeight, glass, reflect);
     if (!reflection || reflection.width !== rw || reflection.height !== rh) {
       reflection?.destroy();
       reflection = imageTarget(rw, rh);

@@ -1,6 +1,7 @@
 import layouts from "../../src/sceneLayout.json";
 import { orbitUniforms } from "../../src/sceneUniforms";
-import { previewSize } from "../../src/quality";
+import { gridSize, pathAttributes, stride } from "../../src/pathLayout";
+import { previewSize, reflectionSize } from "../../src/quality";
 import type { View } from "../../src/material";
 
 declare const __MOTION_SHADERS__: Record<string, string>;
@@ -130,30 +131,31 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
   const textures: Bindings = {
     "1:0": texture(64, 32, g.RGBA16F, g.TEXTURE_2D_ARRAY, 5, 1, true),
     "1:1": texture(512, 256, g.RGBA16F, T, 1, 7, true),
-    "1:3": texture(160, 160, g.RGBA8, g.TEXTURE_3D, 160, 5),
-    "2:0": texture(480, 480),
+    "1:3": texture(gridSize, gridSize, g.RGBA8, g.TEXTURE_3D, gridSize, 5),
+    "2:0": texture(gridSize * 3, gridSize * 3),
   };
   let oak: Texture | undefined;
   let scene = new Float32Array(s.floats),
     count = 0;
   const chunks: { vao: WebGLVertexArrayObject; count: number }[] = [];
+  let uploaded = 0;
   function paths(data: ArrayBuffer) {
-    if (!data.byteLength || data.byteLength % 60)
+    const bytes = stride * 4;
+    if (!data.byteLength || data.byteLength % bytes)
       throw Error("Invalid motion paths");
     const vao = g.createVertexArray()!;
     g.bindVertexArray(vao);
     g.bindBuffer(g.ARRAY_BUFFER, g.createBuffer());
     g.bufferData(g.ARRAY_BUFFER, data, g.STATIC_DRAW);
-    let offset = 0;
-    [3, 3, 2, 1, 2, 2, 2].forEach((size, i) => {
+    pathAttributes.forEach(({ size, offset }, i) => {
       g.enableVertexAttribArray(i);
-      g.vertexAttribPointer(i, size, g.FLOAT, false, 60, offset);
+      g.vertexAttribPointer(i, size, g.FLOAT, false, bytes, offset);
       g.vertexAttribDivisor(i, 1);
-      offset += size * 4;
     });
     g.bindVertexArray(null);
     check();
-    chunks.push({ vao, count: data.byteLength / 60 });
+    chunks.push({ vao, count: data.byteLength / bytes });
+    uploaded += data.byteLength / bytes;
   }
   function update(data: ArrayBuffer, density: boolean, lighting: boolean) {
     count = new DataView(data).getUint32(0, true);
@@ -191,7 +193,7 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
       }
     }
     upload(textures["2:0"]);
-    if (density) upload(textures["1:3"], 5, 160);
+    if (density) upload(textures["1:3"], 5, gridSize);
     if (lighting) {
       upload(textures["1:0"], 1, 5, true);
       upload(textures["1:1"], 7, 1, true);
@@ -257,12 +259,8 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
     canvas.width = Math.min(width, w);
     canvas.height = Math.min(height, h);
     const glass = scene[s.background + 3] === 4;
-    const divisor = Math.max(
-      glass ? 4 : 8,
-      Math.max(w, h) / (glass ? 480 : 240),
-    );
-    const mw = Math.ceil(w / divisor),
-      mh = Math.ceil(h / divisor);
+    const reflect = glass || scene[s.background + 3] <= 1;
+    const [mw, mh] = reflectionSize(w, h, glass, reflect);
     const pre = target([texture(w, h)], texture(w, h, g.DEPTH_COMPONENT32F));
     const hdr = target(
       [texture(w, h, g.RGBA16F)],
@@ -299,11 +297,15 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
         g.bindBuffer(g.UNIFORM_BUFFER, buffers[i]);
         g.bufferSubData(g.UNIFORM_BUFFER, 0, data);
       }
-      full(mirror, reflection);
-      textures["2:1"] = mirror.colors[0];
-      full(temp, horizontal);
-      textures["2:1"] = temp.colors[0];
-      full(mirror, vertical);
+      if (reflect && cam.el > 0) {
+        full(mirror, reflection);
+        if (!glass) {
+          textures["2:1"] = mirror.colors[0];
+          full(temp, horizontal);
+          textures["2:1"] = temp.colors[0];
+          full(mirror, vertical);
+        }
+      }
       textures["2:1"] = mirror.colors[0];
       bind(pre);
       g.clear(g.COLOR_BUFFER_BIT | g.DEPTH_BUFFER_BIT);
@@ -353,6 +355,9 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
     paths,
     update,
     configure,
+    get uploaded() {
+      return uploaded;
+    },
     get chunks() {
       return chunks.length;
     },

@@ -1,4 +1,4 @@
-import type { View } from "../../src/material";
+import { backgrounds, type View } from "../../src/material";
 import { webglMotion } from "./webgl";
 
 type Backend = ReturnType<typeof webglMotion>;
@@ -68,7 +68,10 @@ export function motionPreview(
           gl = webglMotion(canvas, direction);
         }
         const volume = JSON.stringify([view.layer, view.hidden]);
-        const light = JSON.stringify([view.light, view.bg]);
+        const light = JSON.stringify([
+          view.light,
+          backgrounds[view.bg].floor === "oak",
+        ]);
         const grid = volume !== density,
           lights = lighting !== light;
         const data = await read(JSON.stringify([grid, lights]));
@@ -82,7 +85,7 @@ export function motionPreview(
         const count = gl.update(data, grid, lights);
         density = volume;
         lighting = light;
-        while (gl.chunks * (1 << 18) < count) {
+        while (gl.uploaded < count) {
           const paths = await read("paths:" + gl.chunks);
           if (!current()) return;
           if (!paths) throw Error("Missing motion geometry");

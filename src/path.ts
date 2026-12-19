@@ -12,7 +12,7 @@ export function checkFileSize(name: string, size: number) {
 
 export type ReportMemory = (workingBytes: number) => void;
 
-export const stride = 15;
+export { stride, pathAttributes } from "./pathLayout.ts";
 export const chunkSize = 65536;
 export type Model = {
   chunks: Float32Array[];
