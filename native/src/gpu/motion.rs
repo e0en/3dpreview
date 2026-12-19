@@ -66,7 +66,8 @@ impl Renderer {
         let volume = cache.volume.as_ref().context("missing volume")?;
         ensure!(!view.colors.is_empty(), "empty palette");
         let light = self.lights.get(view.light).context("unknown light")?;
-        let data = Self::scene_data(light.scene, model, view, cache.profile)?;
+        ensure!(!view.banana, "use native motion for the scale reference");
+        let data = Self::scene_data(light.scene, model, view, cache.profile, None)?;
         ensure!(
             model.sections.is_empty()
                 && !model.mixing.active()

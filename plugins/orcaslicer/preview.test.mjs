@@ -230,6 +230,24 @@ test(
       ],
       255,
     );
+    const reference = page.getByRole("switch", { name: "Banana for scale" });
+    await reference.click();
+    await finished();
+    assert.equal(frames.at(-1).banana, true);
+    const shown = await page
+      .locator("canvas")
+      .first()
+      .evaluate((c) => c.toDataURL());
+    await reference.click();
+    await finished();
+    assert.equal(frames.at(-1).banana, false);
+    assert.notEqual(
+      await page
+        .locator("canvas")
+        .first()
+        .evaluate((c) => c.toDataURL()),
+      shown,
+    );
     assert.deepEqual(errors, []);
   },
 );

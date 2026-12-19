@@ -900,8 +900,8 @@ function App() {
         />
       )}
       <PreviewPanel
+        fileInput
         preview={preview}
-        banana
         plate={plate}
         videoButton={videoButton}
         onEscape={() => setPlates([])}

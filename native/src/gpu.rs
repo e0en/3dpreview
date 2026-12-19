@@ -8,6 +8,7 @@ mod accumulation;
 mod convergence;
 mod ground;
 mod motion;
+mod reference;
 pub use ground::Background;
 const SCENE: &str = include_str!("../../src/scene.wgsl");
 const GRID: u32 = 160;
@@ -36,6 +37,7 @@ pub struct View {
     /// Preserve the viewport framing when changing the output aspect ratio.
     #[serde(skip)]
     pub output_aspect: bool,
+    pub banana: bool,
     /// Render pixels per display pixel for layer and surface filtering.
     pub display_scale: f32,
     /// Camera angles in degrees.
@@ -81,6 +83,7 @@ impl Default for View {
             height: 768,
             viewport: None,
             output_aspect: false,
+            banana: false,
             display_scale: 1.,
             azimuth: -60.,
             elevation: 22.,
@@ -116,6 +119,7 @@ pub struct Renderer {
     queue: Queue,
     uniforms: Buffer,
     floor: OnceLock<ground::Floor>,
+    reference: Option<reference::Reference>,
     transmission: ComputePipeline,
     deposit: ComputePipeline,
     fill: ComputePipeline,
@@ -153,6 +157,7 @@ struct Cache {
 }
 
 struct Volume {
+    banana: bool,
     count: usize,
     hidden: u32,
     density: TextureView,
@@ -328,12 +333,18 @@ fn specialized_pipeline(
         attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32,4=>Float32x2,5=>Float32x2,6=>Float32x2],
     }];
 
+    let banana = name == "banana";
+    let mesh = [VertexBufferLayout {
+        array_stride: 24,
+        step_mode: VertexStepMode::Vertex,
+        attributes: &vertex_attr_array![0=>Float32x3,1=>Float32x3],
+    }];
     let depth = matches!(name, "sectionDepth" | "depth");
     let detailed = matches!(name, "sectionShade" | "sectionNormal" | "sectionDepth");
     let cutout = name == "resolveOrbit";
     let vertical = name == "verticalBlur";
     let name = match name {
-        "sectionShade" => "shade",
+        "sectionShade" | "banana" => "shade",
         "sectionNormal" | "sectionDepth" | "depth" => "surfaceNormal",
         "sceneOrbit" => "resolveOrbit",
         "verticalBlur" => "blurReflection",
@@ -362,7 +373,7 @@ fn specialized_pipeline(
         pass_op: StencilOperation::IncrementClamp,
         ..Default::default()
     };
-    let test = count == 4 && name == "shade";
+    let test = count == 4 && name == "shade" && !banana;
     let mut targets = vec![Some(color)];
     if orbit {
         targets.push(Some(TextureFormat::Rgba16Float.into()));
@@ -373,7 +384,9 @@ fn specialized_pipeline(
         layout: None,
         vertex: VertexState {
             module: print,
-            entry_point: Some(if screen {
+            entry_point: Some(if banana {
+                "banana"
+            } else if screen {
                 "screen"
             } else if roof {
                 "footprint"
@@ -382,11 +395,21 @@ fn specialized_pipeline(
             } else {
                 "path"
             }),
-            buffers: if screen { &[] } else { &buffers },
+            buffers: if screen {
+                &[]
+            } else if banana {
+                &mesh
+            } else {
+                &buffers
+            },
             compilation_options: Default::default(),
         },
         primitive: PrimitiveState {
-            topology: PrimitiveTopology::TriangleStrip,
+            topology: if banana {
+                PrimitiveTopology::TriangleList
+            } else {
+                PrimitiveTopology::TriangleStrip
+            },
             ..Default::default()
         },
         depth_stencil: ((!screen && !roof) || name == "floorColor").then_some(DepthStencilState {
@@ -698,6 +721,7 @@ impl Renderer {
             compare: OnceLock::new(),
             orbit: OnceLock::new(),
             floor: OnceLock::new(),
+            reference: None,
             transmission,
             deposit,
             fill,
@@ -714,6 +738,7 @@ impl Renderer {
         m: &Model,
         v: &View,
         profile: Option<[f32; 2]>,
+        reference: Option<&reference::Reference>,
     ) -> Result<[f32; scene::FLOATS]> {
         let size = [v.width as f64, v.height as f64];
         let viewport = v.viewport.map_or(size, |dims| dims.map(f64::from));
@@ -724,12 +749,13 @@ impl Renderer {
             v.zoom.into(),
         );
         let columns = (v.blend || m.mixing.active()) && m.tools.len() > 1;
+        let (low, high) = reference.map_or((m.low, m.high), |r| r.place(m, &mut data));
         crate::camera::write(
             &mut data,
             [v.azimuth as f64, v.elevation as f64],
             frame,
-            m.low,
-            m.high,
+            low,
+            high,
             GRID,
             if columns { 768 } else { 0 },
         );
@@ -1098,7 +1124,12 @@ impl Renderer {
             });
             *revision = Some(m.revision.clone());
         }
-        let mut data = Self::scene_data(light.scene, m, v, *profile)?;
+        let reference = if v.banana {
+            Some(self.reference.as_ref().context("Missing scale reference")?)
+        } else {
+            None
+        };
+        let mut data = Self::scene_data(light.scene, m, v, *profile, reference)?;
         if tile.extent != [v.width, v.height] {
             data[scene::TILE..scene::TILE + 4].copy_from_slice(
                 &[tile.origin[0], tile.origin[1], v.width, v.height].map(|n| n as f32),
@@ -1118,16 +1149,20 @@ impl Renderer {
             .map(|(i, buffer)| (buffer, (count - i * chunk_size).min(chunk_size) as u32))
             .collect();
         let mut cmd = d.create_command_encoder(&Default::default());
-        if volume
-            .as_ref()
-            .is_none_or(|grid| grid.count != count || grid.hidden != hidden)
-        {
+        if volume.as_ref().is_none_or(|grid| {
+            grid.count != count || grid.hidden != hidden || grid.banana != v.banana
+        }) {
             if let Some(t) = targets {
                 t.history = None;
             }
             *saved = None;
-            let (density, mass) = self.volume(&mut cmd, uniforms, &paths);
+            let mut deposits = paths.clone();
+            if let Some(r) = reference {
+                deposits.push((&r.mass, (r.mass.size() / 60) as u32));
+            }
+            let (density, mass) = self.volume(&mut cmd, uniforms, &deposits);
             *volume = Some(Volume {
+                banana: v.banana,
                 count,
                 hidden,
                 density,
@@ -1203,6 +1238,42 @@ impl Renderer {
         let floor = v
             .background
             .and_then(|_| self.ground(&mut cmd, &data, v, density, shadow));
+        let surface_groups = |shade: &RenderPipeline, material: BindGroup| {
+            let lighting = group(
+                d,
+                shade.get_bind_group_layout(1),
+                [
+                    (0, tex(&light.irradiance)),
+                    (1, tex(&light.environment)),
+                    (2, BindingResource::Sampler(&self.panorama)),
+                    (3, tex(density)),
+                    (4, BindingResource::Sampler(&self.linear)),
+                    (5, tex(&targets.depth)),
+                    (6, tex(self.oak(v, light))),
+                    (7, tex(&targets.normals)),
+                    (9, mass.as_entire_binding()),
+                ],
+            );
+            let ground = group(
+                d,
+                shade.get_bind_group_layout(2),
+                [(
+                    0,
+                    tex(if v.background.is_some() {
+                        &shadow.as_ref().unwrap().map
+                    } else {
+                        &light.environment
+                    }),
+                )],
+            );
+
+            [material, lighting, ground]
+        };
+        let bindings = surface_groups(shade, material);
+        let peel = reference.map(|r| {
+            let p = r.pipeline(self, v.moving);
+            (r, p, surface_groups(p, scene(p, None)))
+        });
         let draw = |cmd: &mut CommandEncoder,
                     pipeline: &RenderPipeline,
                     color: &TextureView,
@@ -1261,6 +1332,11 @@ impl Renderer {
                 }
             }
             if pipeline == shade
+                && let Some((r, p, groups)) = &peel
+            {
+                r.draw(&mut pass, p, groups);
+            }
+            if pipeline == shade
                 && v.normal_debug == NormalDebug::Off
                 && let Some((p, groups)) = &floor
             {
@@ -1305,33 +1381,6 @@ impl Renderer {
             );
             *columns_ready = true;
         }
-        let lighting = group(
-            d,
-            shade.get_bind_group_layout(1),
-            [
-                (0, tex(&light.irradiance)),
-                (1, tex(&light.environment)),
-                (2, BindingResource::Sampler(&self.panorama)),
-                (3, tex(density)),
-                (4, BindingResource::Sampler(&self.linear)),
-                (5, tex(&targets.depth)),
-                (6, tex(self.oak(v, light))),
-                (7, tex(&targets.normals)),
-                (9, mass.as_entire_binding()),
-            ],
-        );
-        let ground = group(
-            d,
-            shade.get_bind_group_layout(2),
-            [(
-                0,
-                tex(if v.background.is_some() {
-                    &shadow.as_ref().unwrap().map
-                } else {
-                    &light.environment
-                }),
-            )],
-        );
         // A preview can request a few more samples at a time, leaving room
         // for camera changes between batches. Never resume across tiles.
         let previous = saved.take();
@@ -1348,7 +1397,7 @@ impl Renderer {
                 })
         });
         let normals = [prepass];
-        let bindings = [material, lighting, ground];
+
         let pan = [data[scene::PAN], data[scene::PAN + 1]];
         let start = average.as_ref().map_or(0, |a| a.completed);
         for sample in start..samples {
@@ -1641,7 +1690,7 @@ fn web_scene_camera_and_material_parity() -> Result<()> {
         ..Default::default()
     };
     view.materials[31].preset = crate::Preset::Clear;
-    let native = Renderer::scene_data([0.; scene::FLOATS], &model, &view, None)?;
+    let native = Renderer::scene_data([0.; scene::FLOATS], &model, &view, None, None)?;
     let output = std::process::Command::new("node").args(["--input-type=module","-e",r#"
         import { binary } from './tests/bridge.mjs';
         import { renderCore } from '../src/bridge.ts';

@@ -163,6 +163,23 @@ impl Session {
         self.load(&bytes, file)
     }
 
+    fn renderer(&mut self, view: &View) -> Result<(&Renderer, &Model)> {
+        let model = self.model.as_ref().context("Slice a plate first")?;
+        if self.renderer.is_none() {
+            self.renderer = Some(pollster::block_on(Renderer::new())?);
+        }
+        let renderer = self.renderer.as_mut().context("GPU unavailable")?;
+        if view.banana {
+            renderer.set_scale_reference(
+                serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/bounds")))?,
+                include_bytes!(concat!(env!("OUT_DIR"), "/vertices")),
+                include_bytes!(concat!(env!("OUT_DIR"), "/indices")),
+                include_bytes!(concat!(env!("OUT_DIR"), "/mass")),
+            );
+        }
+        Ok((renderer, model))
+    }
+
     fn render(&mut self, text: &str) -> Result<Message> {
         ensure!(text.len() <= 32768, "View is too large");
         let view: View = serde_json::from_str(text)?;
@@ -172,11 +189,7 @@ impl Session {
                 && view.width * view.height <= 4096 * 1024,
             "Invalid render dimensions"
         );
-        let model = self.model.as_ref().context("Slice a plate first")?;
-        if self.renderer.is_none() {
-            self.renderer = Some(pollster::block_on(Renderer::new())?);
-        }
-        let renderer = self.renderer.as_ref().context("GPU unavailable")?;
+        let (renderer, model) = self.renderer(&view)?;
         // One local frame in flight. Share the RGBA buffer with the save path
         // and defer PNG compression until the user actually exports.
         let (mut rgba, settled) = renderer.render_preview(model, &view)?;

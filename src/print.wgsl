@@ -334,7 +334,7 @@ fn particleHash(value:u32)->u32 {
 }
 fn random01(key:u32)->f32 { return f32(particleHash(key)>>8u)/16777216.; }
 
-override strandTilt:f32 = 0.;
+override strandTilt:f32 = 1.;
 
 // Anchor tilt to distance along a continuous extrusion, including across joins.
 fn strandNormal(f:Varying,n:vec3f,amount:f32)->vec3f {

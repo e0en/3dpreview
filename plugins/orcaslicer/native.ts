@@ -54,6 +54,7 @@ export function nativeView(v: View, transparent: boolean) {
     light: v.light,
     temperature: v.temperature,
     intensity: v.intensity,
+    banana: v.banana,
     blend: v.blend,
     layers: v.layer,
     hidden: ["Support", "Tower", "Brim"].filter((_, i) => v.hidden & (1 << i)),
@@ -206,7 +207,7 @@ export function nativePreview(
       h = canvas.clientHeight;
     if (!loaded || !w || !h || document.hidden) return;
     progress(0);
-    if (motion && orbit.draw(view)) {
+    if (motion && !view.banana && orbit.draw(view)) {
       if (released && !pending) {
         released = false;
         localMotion = true;
@@ -239,7 +240,7 @@ export function nativePreview(
       if (id !== revision || document.hidden) return;
       if (
         samples === 2 &&
-        (view.blend || view.materials.some((m) => m.clear > 0))
+        (view.banana || view.blend || view.materials.some((m) => m.clear > 0))
       ) {
         if (orbit.allocated) {
           orbit.dispose();

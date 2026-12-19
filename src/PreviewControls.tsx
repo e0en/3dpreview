@@ -477,6 +477,7 @@ export function PreviewSettings({
   edit,
   notify,
   home,
+  fileInput,
   demoMaterial,
 }: Controls & {
   model?: Pick<Model, "tools" | "colors" | "colorMix">;
@@ -486,7 +487,8 @@ export function PreviewSettings({
   expand: (active: boolean) => void;
   edit: (patch: Partial<Material>) => void;
   notify: (text: string) => void;
-  home?: (banana: boolean) => View["cam"];
+  home: (banana: boolean) => View["cam"];
+  fileInput?: boolean;
   demoMaterial?: Material;
 }) {
   const t = useTranslation();
@@ -893,29 +895,24 @@ export function PreviewSettings({
                 <i />
               </button>
             ))}
-            {home && (
-              <>
-                {" "}
-                <hr />
-                <button
-                  className="row switch"
-                  role="switch"
-                  aria-checked={state.banana}
-                  onClick={() =>
-                    change({ banana: !state.banana, cam: home(!state.banana) })
-                  }
-                >
-                  {t("Banana for scale")}
-                  <i />
-                </button>
-              </>
-            )}{" "}
+            <hr />
+            <button
+              className="row switch"
+              role="switch"
+              aria-checked={state.banana}
+              onClick={() =>
+                change({ banana: !state.banana, cam: home(!state.banana) })
+              }
+            >
+              {t("Banana for scale")}
+              <i />
+            </button>
             <p>
               {t(
                 "Drag to rotate. Pinch or scroll to zoom. To pan, tap once, then immediately drag with one finger, or Shift-drag with a mouse.",
               )}
             </p>
-            {home && (
+            {fileInput && (
               <p>
                 {t(
                   "Open STL, OBJ, STEP, 3MF, G-code or BGCode. Use Slice settings to adjust nozzle diameter, layer height and infill, or enable Spiral vase. Select a tool to edit its filament.",

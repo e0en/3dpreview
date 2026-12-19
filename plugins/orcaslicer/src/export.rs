@@ -64,8 +64,8 @@ impl Session {
         view.output_aspect = true;
         view.moving = false;
         view.temporal = false;
-        let renderer = self.renderer.as_ref().context("Wait for a preview")?;
-        let pixels = renderer.render(self.model.as_ref().context("Missing slice")?, &view)?;
+        let (renderer, model) = self.renderer(&view)?;
+        let pixels = renderer.render(model, &view)?;
         Ok(Message::Binary(pixels.into()))
     }
 }

@@ -250,9 +250,9 @@ export function PreviewPanel({
   details,
   children,
   videoButton,
+  fileInput,
   demoMaterial,
   onEscape,
-  banana = false,
 }: {
   preview: ReturnType<typeof usePreview>;
   title: ReactNode;
@@ -260,9 +260,9 @@ export function PreviewPanel({
   details?: ReactNode;
   children?: ReactNode;
   videoButton?: ReactNode;
+  fileInput?: boolean;
   demoMaterial?: Material;
   onEscape?: () => void;
-  banana?: boolean;
 }) {
   const t = useTranslation();
   const {
@@ -350,7 +350,8 @@ export function PreviewPanel({
       <PreviewSettings
         {...controls}
         {...{ model, slot, select, open, expand, edit, notify, demoMaterial }}
-        home={banana ? home : undefined}
+        home={home}
+        fileInput={fileInput}
       />
     </>
   );
