@@ -11,13 +11,10 @@ import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
 import {
   MotionQuality,
-  ShadingBudget,
   previewSize,
   wallPrepassHeight,
   reflectionSize,
   autoPngSamples,
-  refinementBatches,
-  nextShadowRows,
   refinementDelay,
 } from "./quality";
 import studioURL from "./studio.bin?url";
@@ -329,6 +326,8 @@ export async function renderer(
       .then((blob) => createImageBitmap(blob)),
     loadRenderCore(),
   ]);
+  type ShadingBudget = ReturnType<typeof renderCore.shadingBudget>;
+  const { nextShadowRows, refinementBatches } = renderCore;
   const probe = renderCore.unpackLighting(new Uint8Array(packedLighting));
   const layout = device.createBindGroupLayout({
     entries: [
@@ -983,7 +982,7 @@ export async function renderer(
     const start = performance.now();
     const budget =
       adaptiveShading && !moving && !exporting && !msaaTile
-        ? new ShadingBudget()
+        ? renderCore.shadingBudget()
         : undefined;
     const first = frame(
       v,

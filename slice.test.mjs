@@ -30,9 +30,6 @@ import {
 } from "./src/material.ts";
 import {
   autoPngSamples,
-  refinementBatches,
-  nextShadowRows,
-  ShadingBudget,
   MotionQuality,
   previewSize,
   refinementDelay,
@@ -344,7 +341,8 @@ import { renderCore, slicer } from "./src/bridge.ts";
 import { writeMaterials } from "./src/sceneUniforms.ts";
 import layouts from "./src/sceneLayout.json" with { type: "json" };
 const rendererCore = renderCore(binary);
-const { cameraFrame, fitZoom } = rendererCore;
+const { cameraFrame, fitZoom, nextShadowRows, refinementBatches } =
+  rendererCore;
 function packed(model, slot, material) {
   const s = layouts.Scene;
   const u = new Float32Array(s.floats);
@@ -570,7 +568,7 @@ test("camera input interrupts refinement until the last pointer lifts", async (t
 });
 
 test("adaptive shading shrinks slow ranges and advances through a full sample", () => {
-  const budget = new ShadingBudget();
+  const budget = rendererCore.shadingBudget();
   assert.equal(budget.end(0), 8);
   budget.begin(0, 8, 0);
   budget.finish(128);

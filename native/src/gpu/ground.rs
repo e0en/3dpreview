@@ -157,7 +157,8 @@ impl Renderer {
         v: &View,
         density: &TextureView,
         shadow: &mut Option<Shadow>,
-    ) -> Option<(RenderPipeline, Vec<BindGroup>)> {
+        adaptive: bool,
+    ) -> Result<Option<(RenderPipeline, Vec<BindGroup>)>> {
         let d = &self.device;
         let floor = self.floor();
         let light = &self.lights[v.light];
@@ -193,14 +194,19 @@ impl Renderer {
         let draw = |cmd: &mut CommandEncoder,
                     p: &RenderPipeline,
                     out: &TextureView,
-                    groups: Vec<BindGroup>| {
+                    groups: &[BindGroup],
+                    rows: Option<(u32, u32, u32)>| {
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: out,
                     resolve_target: None,
                     depth_slice: None,
                     ops: Operations {
-                        load: LoadOp::Clear(Color::TRANSPARENT),
+                        load: if rows.is_some_and(|(y, _, _)| y > 0) {
+                            LoadOp::Load
+                        } else {
+                            LoadOp::Clear(Color::TRANSPARENT)
+                        },
                         store: StoreOp::Store,
                     },
                 })],
@@ -210,7 +216,15 @@ impl Renderer {
             for (i, g) in groups.iter().enumerate() {
                 pass.set_bind_group(i as u32, g, &[]);
             }
-            pass.draw(0..3, 0..1);
+            if let Some((y, height, band)) = rows {
+                // Interleave the six bands to measure the center as well as the edges.
+                for row in (y..GRID * 3).step_by(band as usize) {
+                    pass.set_scissor_rect(0, row, GRID * 3, height.min(GRID * 3 - row));
+                    pass.draw(0..3, 0..1);
+                }
+            } else {
+                pass.draw(0..3, 0..1);
+            }
         };
         let sampler = BindingResource::Sampler(&self.linear);
         // The shadow lives in model space. Only transmitting materials tint it.
@@ -227,25 +241,37 @@ impl Renderer {
                 density.clone()
             };
             let p = &floor.light;
-            draw(
-                cmd,
+            let groups = bind(
                 p,
-                &map,
-                bind(
-                    p,
-                    vec![
-                        (0, tex(&light.irradiance)),
-                        (2, BindingResource::Sampler(&self.panorama)),
-                        (3, tex(density)),
-                        (4, sampler.clone()),
-                        (8, tex(&dye)),
-                    ],
-                ),
+                vec![
+                    (0, tex(&light.irradiance)),
+                    (2, BindingResource::Sampler(&self.panorama)),
+                    (3, tex(density)),
+                    (4, sampler.clone()),
+                    (8, tex(&dye)),
+                ],
             );
+            if adaptive {
+                self.flush(cmd)?;
+                let band = (GRID * 3).div_ceil(6);
+                let mut height = 8;
+                let mut y = 0;
+                while y < band {
+                    height = height.min(band - y);
+                    draw(cmd, p, &map, &groups, Some((y, height, band)));
+                    y += height;
+                    if y < band {
+                        let elapsed = self.flush(cmd)?;
+                        height = crate::schedule::next_shadow_rows(height, elapsed, band - y);
+                    }
+                }
+            } else {
+                draw(cmd, p, &map, &groups, None);
+            }
             *shadow = Some(Shadow { key, map });
         }
         if v.transparent {
-            return None;
+            return Ok(None);
         }
         let [w, h] =
             [3, 4].map(|i| data[scene::DIRECTIONS + i * scene::DIRECTIONS_STRIDE + 3] as u32);
@@ -256,7 +282,8 @@ impl Renderer {
                 cmd,
                 p,
                 &mirror,
-                bind(p, vec![(3, tex(density)), (4, sampler.clone())]),
+                &bind(p, vec![(3, tex(density)), (4, sampler.clone())]),
+                None,
             );
             if data[scene::BACKGROUND + 3] != 4. {
                 let scratch = target(w, h);
@@ -267,7 +294,7 @@ impl Renderer {
                 {
                     let mut groups = bind(p, vec![(4, sampler.clone())]);
                     groups.push(group(d, p.get_bind_group_layout(2), [(1, tex(src))]));
-                    draw(cmd, p, dst, groups);
+                    draw(cmd, p, dst, &groups, None);
                 }
             }
         }
@@ -285,6 +312,6 @@ impl Renderer {
             p.get_bind_group_layout(2),
             [(0, tex(&shadow.as_ref().unwrap().map)), (1, tex(&mirror))],
         ));
-        Some((p.clone(), groups))
+        Ok(Some((p.clone(), groups)))
     }
 }

@@ -63,6 +63,7 @@ impl Batch {
 use std::cell::RefCell;
 #[derive(Default)]
 struct Job {
+    shading: crate::schedule::Budget,
     input: Vec<u8>,
     png: Option<fdm_core::png::Stream<PngOutput>>,
     model: Model,
@@ -734,4 +735,25 @@ pub extern "C" fn camera(
         );
         job.scene.as_ptr()
     })
+}
+
+// Each renderer owns a separate WASM instance and one active refinement.
+#[unsafe(no_mangle)]
+pub extern "C" fn shade_reset() -> u32 {
+    JOB.with_borrow_mut(|j| j.shading = Default::default());
+    crate::schedule::DIVISIONS
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn shade_end(first: u32) -> u32 {
+    JOB.with_borrow(|j| j.shading.end(first))
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn shade_msaa() {
+    JOB.with_borrow_mut(|j| j.shading.begin_msaa())
+}
+#[unsafe(no_mangle)]
+pub extern "C" fn shade_record(first: u32, end: u32, elapsed: f64) {
+    if first < end && end <= crate::schedule::DIVISIONS {
+        JOB.with_borrow_mut(|j| j.shading.record(first, end, elapsed))
+    }
 }

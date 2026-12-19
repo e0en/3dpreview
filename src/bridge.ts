@@ -27,6 +27,16 @@ type Core = CameraCore & {
   png_tiles(width: number, height: number): number;
   sample_weight(sample: number): number;
   jitter(sample: number, radius: number, vertical: boolean): number;
+  shade_reset(): number;
+  shade_end(first: number): number;
+  shade_msaa(): void;
+  shade_record(first: number, end: number, ms: number): void;
+  next_shadow_rows(
+    previous: number,
+    elapsed: number,
+    remaining: number,
+  ): number;
+  refinement_batches(ms: number): number;
   camera_frame(
     w: number,
     h: number,
@@ -374,6 +384,25 @@ export function renderCore(module: WebAssembly.Module) {
       });
     },
     cameraFrame,
+    nextShadowRows: core.next_shadow_rows,
+    refinementBatches: core.refinement_batches,
+    shadingBudget() {
+      let pending: { first: number; end: number; start: number } | undefined;
+      return {
+        active: false,
+        divisions: core.shade_reset(),
+        end: core.shade_end,
+        beginMsaa: core.shade_msaa,
+        begin(first: number, end: number, start: number) {
+          pending = { first, end, start };
+        },
+        finish(now: number) {
+          if (!pending) return;
+          core.shade_record(pending.first, pending.end, now - pending.start);
+          pending = undefined;
+        },
+      };
+    },
     jitter: core.jitter,
     sampleWeight: core.sample_weight,
     fitZoom: zoomFor(core),

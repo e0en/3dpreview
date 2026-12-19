@@ -1,6 +1,7 @@
 //! Native FDM preview. Distances are in millimetres.
 mod bgcode;
 mod camera;
+mod schedule;
 mod container;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;

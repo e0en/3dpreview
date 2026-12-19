@@ -13,6 +13,8 @@ pub use ground::Background;
 const SCENE: &str = include_str!("../../src/scene.wgsl");
 const GRID: u32 = 160;
 use crate::layout::{orbitcamera, scene};
+use crate::schedule::{Budget, DIVISIONS, refinement_batches};
+use std::time::Instant;
 
 #[derive(Clone, Copy, Default, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -146,6 +148,8 @@ struct Light {
 
 #[derive(Default)]
 struct Cache {
+    budget: Budget,
+    sample_ms: f64,
     revision: Option<Arc<()>>,
     shades: Vec<(ShadeKey, RenderPipeline)>,
     paths: Vec<Buffer>,
@@ -1083,6 +1087,14 @@ impl Renderer {
         (chunks, chunk_size)
     }
 
+    fn flush(&self, cmd: &mut CommandEncoder) -> Result<f64> {
+        let next = self.device.create_command_encoder(&Default::default());
+        let start = Instant::now();
+        self.queue.submit([std::mem::replace(cmd, next).finish()]);
+        self.device.poll(PollType::Wait)?;
+        Ok(start.elapsed().as_secs_f64() * 1000.)
+    }
+
     fn render_tile(
         &self,
         m: &Model,
@@ -1100,6 +1112,8 @@ impl Renderer {
         ensure!((1..=m.layers.len()).contains(&layer), "invalid layer count");
         let light = self.lights.get(v.light).context("invalid light")?;
         let Cache {
+            budget,
+            sample_ms,
             revision,
             shades,
             paths: buffers,
@@ -1114,6 +1128,8 @@ impl Renderer {
             .is_none_or(|id| !Arc::ptr_eq(id, &m.revision))
         {
             *saved = None;
+            *budget = Budget::default();
+            *sample_ms = 0.;
             buffers.clear();
             sections.clear();
             *volume = None;
@@ -1235,9 +1251,11 @@ impl Renderer {
             .first()
             .cloned()
             .unwrap_or_else(|| [scene(normal, None), scene(shade, None), scene(depth, None)]);
-        let floor = v
-            .background
-            .and_then(|_| self.ground(&mut cmd, &data, v, density, shadow));
+        let floor = if v.background.is_some() {
+            self.ground(&mut cmd, &data, v, density, shadow, adaptive)?
+        } else {
+            None
+        };
         let surface_groups = |shade: &RenderPipeline, material: BindGroup| {
             let lighting = group(
                 d,
@@ -1279,32 +1297,52 @@ impl Renderer {
                     color: &TextureView,
                     resolve_target: Option<&TextureView>,
                     z: Option<&TextureView>,
-                    groups: &[BindGroup]| {
+                    groups: &[BindGroup],
+                    range: std::ops::Range<u32>| {
+            let first = range.start == 0;
+            let last = range.end == DIVISIONS;
+            let window = |n: u32| count * n as usize / DIVISIONS as usize;
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: color,
-                    resolve_target,
+                    resolve_target: resolve_target.filter(|_| last),
                     depth_slice: None,
                     ops: Operations {
-                        load: LoadOp::Clear(Color::TRANSPARENT),
+                        load: if first {
+                            LoadOp::Clear(Color::TRANSPARENT)
+                        } else {
+                            LoadOp::Load
+                        },
                         store: StoreOp::Store,
                     },
                 })],
                 depth_stencil_attachment: z.map(|view| RenderPassDepthStencilAttachment {
                     view,
                     depth_ops: Some(Operations {
-                        load: LoadOp::Clear(1.),
+                        load: if first {
+                            LoadOp::Clear(1.)
+                        } else {
+                            LoadOp::Load
+                        },
                         store: StoreOp::Store,
                     }),
                     stencil_ops: (pipeline == shade && !v.moving).then_some(Operations {
-                        load: LoadOp::Clear(0),
-                        store: StoreOp::Discard,
+                        load: if first {
+                            LoadOp::Clear(0)
+                        } else {
+                            LoadOp::Load
+                        },
+                        store: if last {
+                            StoreOp::Discard
+                        } else {
+                            StoreOp::Store
+                        },
                     }),
                 }),
                 ..Default::default()
             });
             let roof = pipeline == &self.roof;
-            let prepass = (pipeline == shade && !v.moving).then_some(depth);
+            let prepass = (first && pipeline == shade && !v.moving).then_some(depth);
             for stage in prepass.into_iter().chain([pipeline]) {
                 pass.set_pipeline(stage);
                 if stage == depth {
@@ -1327,9 +1365,27 @@ impl Renderer {
                         };
                         pass.set_bind_group(0, &detailed_groups[i][slot], &[]);
                     }
+                    // The depth prepass covers the entire model once. Only the
+                    // color pass is split, preserving the stencil across ranges.
+                    let instances = if stage == depth {
+                        0..*count
+                    } else {
+                        let local = |n| {
+                            window(n)
+                                .saturating_sub(i * chunk_size)
+                                .min(*count as usize) as u32
+                        };
+                        local(range.start)..local(range.end)
+                    };
+                    if instances.is_empty() {
+                        continue;
+                    }
                     pass.set_vertex_buffer(0, buf.slice(..));
-                    pass.draw(0..if roof { 4 } else { 18 }, 0..*count);
+                    pass.draw(0..if roof { 4 } else { 18 }, instances);
                 }
+            }
+            if !last {
+                return;
             }
             if pipeline == shade
                 && let Some((r, p, groups)) = &peel
@@ -1378,6 +1434,7 @@ impl Renderer {
                 None,
                 None,
                 &[bindings],
+                0..DIVISIONS,
             );
             *columns_ready = true;
         }
@@ -1400,6 +1457,12 @@ impl Renderer {
 
         let pan = [data[scene::PAN], data[scene::PAN + 1]];
         let start = average.as_ref().map_or(0, |a| a.completed);
+        let measure = Instant::now();
+        let parts = if adaptive {
+            refinement_batches(*sample_ms)
+        } else {
+            0
+        };
         for sample in start..samples {
             if sample > 0 {
                 // Submit before changing the shared camera uniform for the next sample.
@@ -1413,22 +1476,40 @@ impl Renderer {
                 self.queue
                     .write_buffer(uniforms, 0, bytemuck::cast_slice(&data));
             }
-            draw(
-                &mut cmd,
-                normal,
-                &targets.normals,
-                None,
-                Some(&targets.depth),
-                &normals,
-            );
-            draw(
-                &mut cmd,
-                shade,
-                targets.multisample.as_ref().unwrap_or(&targets.hdr),
-                targets.multisample.as_ref().map(|_| &targets.hdr),
-                Some(&targets.shade_depth),
-                &bindings,
-            );
+            let passes = parts.max(1);
+            for i in 0..passes {
+                draw(
+                    &mut cmd,
+                    normal,
+                    &targets.normals,
+                    None,
+                    Some(&targets.depth),
+                    &normals,
+                    (i * DIVISIONS / passes)..((i + 1) * DIVISIONS / passes),
+                );
+                if parts > 0 {
+                    self.flush(&mut cmd)?;
+                }
+            }
+            let split = adaptive && *sample_ms > 40.;
+            let mut first = 0;
+            while first < DIVISIONS {
+                let end = if split { budget.end(first) } else { DIVISIONS };
+                draw(
+                    &mut cmd,
+                    shade,
+                    targets.multisample.as_ref().unwrap_or(&targets.hdr),
+                    targets.multisample.as_ref().map(|_| &targets.hdr),
+                    Some(&targets.shade_depth),
+                    &bindings,
+                    first..end,
+                );
+                if split {
+                    let elapsed = self.flush(&mut cmd)?;
+                    budget.record(first, end, elapsed);
+                }
+                first = end;
+            }
             if let Some(acc) = &average {
                 acc.blend(d, targets, &mut cmd, sample);
             }
@@ -1497,6 +1578,7 @@ impl Renderer {
                 None,
                 None,
                 &[display],
+                0..DIVISIONS,
             );
         }
         let pitch = (width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -1530,6 +1612,9 @@ impl Renderer {
         });
         d.poll(PollType::Wait)?;
         rx.recv()??;
+        if adaptive {
+            *sample_ms = measure.elapsed().as_secs_f64() * 1000. / f64::from(samples - start);
+        }
         let mapped = buffer.slice(..).get_mapped_range();
         let settled = compared && mapped[mapped.len() - 4..] == [0; 4];
         let [dx, dy] = tile.crop;
@@ -1974,5 +2059,46 @@ fn belt_error_tracks_exterior_normals_and_preserves_coverage() -> Result<()> {
             .iter()
             .all(|p| p[0] == p[1] && p[1] == p[2])
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
+fn adaptive_shadow_and_path_ranges_preserve_the_full_msaa_frame() -> Result<()> {
+    let gpu = pollster::block_on(Renderer::new())?;
+    let mut model = Model::default();
+    for i in 0..137 {
+        let y = f64::from(i % 64) * 0.3;
+        model.push_path(
+            &[[0., y, 0.2], [10., y, 0.2]],
+            0.45,
+            0.2,
+            (i % 2) as u8,
+            Feature::Wall,
+            0,
+        )?;
+    }
+    let view = View {
+        width: 197,
+        height: 149,
+        samples: 4,
+        background: Some(Background::Studio),
+        ..Default::default()
+    };
+    let expected = gpu.render(&model, &view)?;
+    {
+        let mut cache = gpu.cache.lock().unwrap();
+        cache.sample_ms = 350.;
+        cache.volume = None;
+    }
+    let (actual, _) = gpu.render_preview(&model, &view)?;
+    assert_eq!(actual.len(), expected.len());
+    let max = actual
+        .iter()
+        .zip(&expected)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    assert_eq!(max, 0);
     Ok(())
 }

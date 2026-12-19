@@ -79,25 +79,6 @@ export class MotionQuality {
   }
 }
 
-// Aim for 40 ms per submission and spread the remaining rows across equal batches.
-export function nextShadowRows(
-  previous: number,
-  elapsedMs: number,
-  remaining: number,
-) {
-  const capacity = Math.max(
-    1,
-    Math.floor((previous * 40) / Math.max(1, elapsedMs)),
-  );
-  return Math.ceil(remaining / Math.ceil(remaining / capacity));
-}
-
-// Keep fast frames in one submission. Above a display interval, separate the
-// normal pass. For slower frames, aim for ~33 ms per pass across three stages.
-export function refinementBatches(frameMs: number) {
-  return frameMs <= 1000 / 60 ? 0 : Math.min(8, Math.ceil(frameMs / 100));
-}
-
 export function refinementDelay(completed: number, elapsed: number) {
   return completed === 16 ? Math.max(0, 350 - elapsed) : 0;
 }
@@ -122,46 +103,4 @@ export function reflectionSize(
     Math.max(width, height) / (glass ? 480 : 240),
   );
   return [Math.ceil(width / divisor), Math.ceil(height / divisor)];
-}
-
-// Keep path order for equal-depth fragments. Learn which ranges are expensive
-// across jittered samples of the same view, including the final floor pass.
-export class ShadingBudget {
-  readonly divisions = 64;
-  private costs = new Float32Array(this.divisions);
-  private estimate = 4;
-  private pending?: { first: number; end: number; start: number };
-  active = false;
-
-  end(first: number) {
-    let end = first;
-    let ms = 0;
-    while (end < this.divisions) {
-      const cost = this.costs[end] || this.estimate;
-      if (end > first && ms + cost > 32) break;
-      ms += cost;
-      end++;
-    }
-    return end;
-  }
-
-  // Use a conservative estimate for the first 4× MSAA sample, then replace
-  // it with measured costs as each range finishes.
-  beginMsaa() {
-    for (let i = 0; i < this.costs.length; i++) this.costs[i] *= 2;
-  }
-
-  begin(first: number, end: number, start: number) {
-    this.pending = { first, end, start };
-  }
-
-  finish(now: number) {
-    if (!this.pending) return;
-    const { first, end, start } = this.pending;
-    this.pending = undefined;
-    const cost = Math.max(1, now - start) / (end - first);
-    this.costs.fill(cost, first, end);
-    // Grow cautiously when the next range has never been measured.
-    this.estimate = Math.max(2, cost);
-  }
 }
