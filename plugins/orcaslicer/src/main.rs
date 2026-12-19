@@ -4,9 +4,10 @@ use fdm_preview::{Model, Renderer, View};
 use serde_json::json;
 use std::{
     fs,
-    io::{Read, Seek, SeekFrom, Write},
+    io::{BufRead, Read, Seek, SeekFrom, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 use tungstenite::{
@@ -88,6 +89,8 @@ struct Still {
 
 #[derive(Default)]
 struct Session {
+    generation: Option<u64>,
+    post_processed: bool,
     model: Option<Model>,
     source: Option<Slice>,
     renderer: Option<Renderer>,
@@ -106,7 +109,7 @@ impl Session {
         let [low, high] = model.bounds();
         let [el, width, height] = model.rotation_bounds();
         let info = json!({
-            "layers":model.layers().len(), "tools":slots,
+            "postProcessed":self.post_processed, "layers":model.layers().len(), "tools":slots,
             "low":low, "high":high, "framing":{"el":el,"width":width,"height":height},
         });
         self.still = None;
@@ -129,14 +132,22 @@ impl Session {
             newest(root)?
         };
         let Some(file) = source else {
-            self.still = None;
-            self.source = None;
-            self.model = None;
-            if let Some(renderer) = &self.renderer {
-                renderer.clear_cache();
-            }
-            return Ok(Message::text(r#"{"empty":true}"#));
+            return Ok(self.clear());
         };
+        self.read_slice(file, exported)
+    }
+
+    fn clear(&mut self) -> Message {
+        self.still = None;
+        self.source = None;
+        self.model = None;
+        if let Some(renderer) = &self.renderer {
+            renderer.clear_cache();
+        }
+        Message::text(r#"{"empty":true}"#)
+    }
+
+    fn read_slice(&mut self, file: Slice, exported: bool) -> Result<Message> {
         if self.source.as_ref() == Some(&file) {
             return Ok(Message::text(r#"{"unchanged":true}"#));
         }
@@ -257,7 +268,67 @@ impl Session {
     }
 }
 
-fn serve(stream: TcpStream, root: &Path, output: &Path, token: &str) -> Result<()> {
+#[derive(Clone, Default)]
+struct Event {
+    generation: u64,
+    path: PathBuf,
+}
+
+impl Session {
+    fn sync_event(&mut self, root: &Path, event: Event) -> Result<Message> {
+        if self.generation == Some(event.generation) {
+            return Ok(Message::text(r#"{"unchanged":true}"#));
+        }
+        if event.path.as_os_str().is_empty() {
+            self.generation = Some(event.generation);
+            return Ok(self.clear());
+        }
+        // Only the parent pipe supplies paths. Never accept paths from WebSocket clients.
+        let path = event.path.canonicalize()?;
+        #[cfg(not(windows))]
+        ensure!(path == event.path, "Invalid slice path");
+        ensure!(
+            path.extension().is_some_and(|ext| ext == "gcode"),
+            "Expected G-code"
+        );
+        // Windows canonical paths carry a verbatim prefix. Compare the resolved
+        // file and directory in the same namespace, including for junctions.
+        let post_processed = !root.canonicalize().is_ok_and(|dir| path.starts_with(dir));
+        if post_processed {
+            ensure!(
+                path.parent() == std::env::current_exe()?.canonicalize()?.parent(),
+                "Unexpected snapshot directory"
+            );
+        }
+        let meta = path.metadata()?;
+        ensure!(meta.is_file(), "Expected a G-code file");
+        // A new event may reuse both the filename and the filesystem timestamp.
+        self.source = None;
+        self.post_processed = post_processed;
+        let reply = self.read_slice(
+            Slice {
+                path,
+                modified: meta.modified()?,
+                bytes: meta.len(),
+            },
+            true,
+        )?;
+        if self.source.is_none() {
+            // The input changed during the read. Retry on the next sync.
+            return Ok(reply);
+        }
+        self.generation = Some(event.generation);
+        Ok(reply)
+    }
+}
+
+fn serve(
+    stream: TcpStream,
+    root: &Path,
+    output: &Path,
+    token: &str,
+    events: Option<&Mutex<Event>>,
+) -> Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_secs(4)))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -304,7 +375,13 @@ fn serve(stream: TcpStream, root: &Path, output: &Path, token: &str) -> Result<(
             Message::Text(text) if text == "release" => session.buffers(false),
             Message::Text(text) if text == "prepare" => session.buffers(true),
             Message::Text(text) if text == "save" => session.save(output),
-            Message::Text(text) if text == "sync" => session.sync(root),
+            Message::Text(text) if text == "sync" => match events {
+                Some(events) => {
+                    let event = events.lock().unwrap().clone();
+                    session.sync_event(root, event)
+                }
+                None => session.sync(root),
+            },
             Message::Text(text) if text.starts_with("motion:") => session.motion(&text[7..]),
             Message::Text(text) => session.render(&text),
             _ => continue,
@@ -333,7 +410,18 @@ fn main() -> Result<()> {
     );
     // Flatpak can outlive its main window. The page holds the only writer
     // of this pipe, so even a crashed Orca process releases the renderer.
-    if mode.as_deref() == Some("--page".as_ref()) {
+    let events = (mode.as_deref() == Some("--events".as_ref()))
+        .then(|| Arc::new(Mutex::new(Event::default())));
+    if let Some(events) = events.clone() {
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                let mut event = events.lock().unwrap();
+                event.generation += 1;
+                event.path = line.into();
+            }
+            std::process::exit(0);
+        });
+    } else if mode.as_deref() == Some("--page".as_ref()) {
         std::thread::spawn(|| {
             let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
             std::process::exit(0);
@@ -347,7 +435,7 @@ fn main() -> Result<()> {
     println!("ws://{}{token}", listener.local_addr()?);
     std::io::stdout().flush()?;
     for stream in listener.incoming() {
-        match serve(stream?, &root, &output, &token) {
+        match serve(stream?, &root, &output, &token, events.as_deref()) {
             Ok(()) if mode.as_deref() == Some("--file".as_ref()) => break,
             Ok(()) => {}
             Err(e) => eprintln!("FDM Preview: {e}"),
@@ -410,6 +498,48 @@ mod tests {
             session.render(&frame(64, 30, false))?.into_data().as_ref(),
             pixels
         );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn events_load_only_the_announced_file_and_replay_on_reconnect() -> Result<()> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("target/event-{}", std::process::id()));
+        fs::create_dir_all(&root)?;
+        let path = root.join("test.gcode");
+        let code = "M83\n;LAYER_CHANGE\nG0 Z0.2\nG1 X10 E1\n";
+        fs::write(&path, code)?;
+        let mut session = Session::default();
+        let mut event = Event {
+            generation: 1,
+            path: path.clone(),
+        };
+        assert!(
+            session
+                .sync_event(&root.join("other"), event.clone())
+                .is_err()
+        );
+        session.sync_event(&root, event.clone())?;
+        fs::write(&path, format!("{code};LAYER_CHANGE\nG0 Z0.4\nG1 X20 E1\n"))?;
+        assert_eq!(
+            session.sync_event(&root, event.clone())?,
+            Message::text(r#"{"unchanged":true}"#)
+        );
+        assert_eq!(session.model.as_ref().unwrap().layers().len(), 1);
+        event.generation += 1;
+        session.sync_event(&root, event.clone())?;
+        assert_eq!(session.model.as_ref().unwrap().layers().len(), 2);
+        let mut reopened = Session::default();
+        reopened.sync_event(&root, event.clone())?;
+        assert_eq!(reopened.model.as_ref().unwrap().layers().len(), 2);
+        event.path.clear();
+        event.generation += 1;
+        assert_eq!(
+            session.sync_event(&root, event)?,
+            Message::text(r#"{"empty":true}"#)
+        );
+        assert!(session.model.is_none());
         fs::remove_dir_all(root)?;
         Ok(())
     }

@@ -18,11 +18,20 @@ COMMAND = "__COMMAND__"
 ENDPOINT = "__SESSION__"
 server = None
 lifetime = None
+if COMMAND == "wheel":
+    from . import events
+
+    COMMAND = events.COMMAND
+    HTML = (events.HERE / "preview.html").read_text(encoding="utf-8")
+else:
+    events = None
 
 
 def stop():
     global lifetime, server
     if lifetime is not None:
+        if events:
+            events.attach(None)
         os.close(lifetime)
         lifetime = None
     if server is not None:
@@ -35,18 +44,27 @@ def start():
     if not COMMAND or (server is not None and server.poll() is None):
         return ENDPOINT
     stop()
+    if events and os.name != "nt" and not os.access(events.BINARY, os.X_OK):
+        events.BINARY.chmod(0o755)
     # Use raw descriptors so the plugin only needs its command permission.
     reader, writer = os.pipe()
     try:
         control, lifetime = os.pipe()
         try:
-            server = subprocess.Popen(COMMAND, stdin=control, stdout=writer)
+            server = subprocess.Popen(
+                COMMAND,
+                stdin=control,
+                stdout=writer,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
         finally:
             os.close(control)
             os.close(writer)
         ENDPOINT = os.read(reader, 256).decode().strip()
         if not ENDPOINT.startswith("ws://127.0.0.1:"):
             raise RuntimeError("Renderer failed to start")
+        if events:
+            events.attach(lifetime)
         return ENDPOINT
     except Exception:
         stop()
@@ -68,7 +86,13 @@ class Preview(orca.pages.PagesPluginCapabilityBase):
         return "3DPreview"
 
     def get_icon(self):
+        if events:
+            return str(events.HERE / "tab.png")
         return "__ICON__"
+
+    def on_lifecycle_event(self, event, ctx):
+        if events:
+            events.lifecycle(event, ctx)
 
     def get_ui(self):
         try:
@@ -83,6 +107,10 @@ class Preview(orca.pages.PagesPluginCapabilityBase):
 class Package(orca.base):
     def register_capabilities(self):
         orca.register_capability(Preview)
+        if events:
+            orca.register_capability(events.Pipeline)
 
     def on_unload(self):
         stop()
+        if events:
+            events.publish()

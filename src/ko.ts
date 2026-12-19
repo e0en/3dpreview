@@ -1,5 +1,6 @@
 const labels: Record<string, string> = {
   "Latest slice": "최근 슬라이스",
+  "Post-processed": "후처리 결과",
   "Exported file": "내보낸 파일",
   "Slice a plate in OrcaSlicer to start.":
     "OrcaSlicer에서 플레이트를 슬라이스해 주세요.",

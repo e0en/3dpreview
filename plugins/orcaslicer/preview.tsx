@@ -66,7 +66,9 @@ function Preview() {
               {t(
                 document.body.dataset.exported === "yes"
                   ? "Exported file"
-                  : "Latest slice",
+                  : model.postProcessed
+                    ? "Post-processed"
+                    : "Latest slice",
               )}
               <small>{samples ? samples + " / " + total : "…"}</small>
             </>

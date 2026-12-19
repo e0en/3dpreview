@@ -46,7 +46,7 @@ npm run preview
 `npm run build` and `npm run dev` compile the Rust core for WebAssembly. After editing Rust during a dev session, run `npm run core` and reload. The browser and native app share streaming G-code, BGCode and plate decoding, STL, OBJ and 3MF import, path planning, paint and tool assignment, filament mixing and extrusion geometry. Browser workers share a compiled WASM module and keep separate working memory. They use occt-import-js for STEP, Manifold for cross sections and the shared Rust spatial index for nearest-face queries. The browser renders the paths with WebGPU.
 
 For the standalone renderer, Rust library and C ABI, see [Native FDM preview](native/README.md).
-To inspect the latest slice in OrcaSlicer 2.5 or later on Linux, see [3DPreview for OrcaSlicer](plugins/orcaslicer/README.md).
+To preview a sliced plate in OrcaSlicer, [download a wheel](https://github.com/e0en/3dpreview/releases) for Linux x64, Windows x64 or macOS and follow the [installation guide](plugins/orcaslicer/README.md).
 
 ## Still rendering
 

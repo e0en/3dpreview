@@ -27,6 +27,7 @@ export type Slice = Bounds & {
   tools: number[];
   colors: string[];
   layers: number;
+  postProcessed?: boolean;
 };
 type Reply = Bounds & {
   error?: string;
@@ -34,6 +35,7 @@ type Reply = Bounds & {
   empty?: boolean;
   slicing?: boolean;
   layers: number;
+  postProcessed?: boolean;
   tools?: { id: number; color: string | null }[];
 };
 
@@ -206,6 +208,7 @@ export function nativePreview(
           colors,
           tools: reply.tools.map((t) => t.id),
           layers: reply.layers,
+          postProcessed: reply.postProcessed,
         });
       }
     });
