@@ -186,7 +186,7 @@ impl Session {
         ensure!(
             (1..=MAX_SIDE).contains(&view.width)
                 && (1..=MAX_SIDE).contains(&view.height)
-                && view.width * view.height <= 4096 * 1024,
+                && view.width * view.height <= Renderer::MAX_PREVIEW_PIXELS,
             "Invalid render dimensions"
         );
         let (renderer, model) = self.renderer(&view)?;

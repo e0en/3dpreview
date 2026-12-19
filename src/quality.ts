@@ -6,12 +6,13 @@ export function previewSize(
   pixelRatio: number,
   motionScale: number,
   limit: number,
+  pixelBudget = livePixelBudget,
 ) {
   const scale =
     motionScale *
     Math.min(
       Math.max(pixelRatio, 1.5),
-      Math.sqrt(livePixelBudget / (w * h)),
+      Math.sqrt(pixelBudget / (w * h)),
       limit / Math.max(w, h),
     );
   return {

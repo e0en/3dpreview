@@ -347,6 +347,34 @@ test(
   },
 );
 
+test("dense Orca stills use physical pixels within the refinement budget", async (t) => {
+  const first = Promise.withResolvers();
+  const { page, load } = await offlinePreview(t, (ws, request) => {
+    if (request === "sync")
+      ws.send(
+        JSON.stringify({
+          low: [0, 0, 0],
+          high: [62, 71, 120],
+          framing: { el: 22, width: 90, height: 130 },
+          layers: 1199,
+          tools: [{ id: 0, color: "#69A980" }],
+        }),
+      );
+    else first.resolve(JSON.parse(request));
+  });
+  await page.setViewportSize({ width: 1264, height: 1328 });
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "devicePixelRatio", { value: 2 }),
+  );
+  await load("en");
+  const { width, height, viewport } = await first.promise;
+  assert.deepEqual(
+    [width, height],
+    viewport.map((side) => side * 2),
+  );
+  assert.ok(width * height > 4 * 1024 * 1024);
+});
+
 test("Automatic follows the slicer, falls back to English and respects a saved choice", async (t) => {
   const { page, load } = await offlinePreview(t);
   async function open(locale, expected) {

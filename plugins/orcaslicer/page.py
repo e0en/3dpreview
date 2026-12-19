@@ -4,7 +4,7 @@
 # name = "3DPreview"
 # description = "Render the latest sliced plate locally"
 # author = "FDM Preview"
-# version = "0.8.1"
+# version = "0.8.2"
 # ///
 import os
 import subprocess

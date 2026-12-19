@@ -549,6 +549,10 @@ impl ShadeKey {
 }
 
 impl Renderer {
+    /// Keep progressive accumulation and convergence for every accepted preview,
+    /// including the rounding margin around the page's five megapixel target.
+    pub const MAX_PREVIEW_PIXELS: u32 = 5 * 1024 * 1024;
+
     pub async fn new() -> Result<Self> {
         Self::for_paths(false).await
     }
@@ -1029,7 +1033,7 @@ impl Renderer {
         }
         let adaptive = preview
             && width.max(height) <= edge
-            && width * height <= 4_194_304
+            && width * height <= Self::MAX_PREVIEW_PIXELS
             && !v.moving
             && !v.transparent
             && v.background.is_some()
@@ -1640,7 +1644,7 @@ impl Renderer {
         drop(mapped);
         buffer.unmap();
         if tile.size == [v.width, v.height]
-            && width * height <= 4_194_304
+            && width * height <= Self::MAX_PREVIEW_PIXELS
             && let Some(mut acc) = average
         {
             if settled {
