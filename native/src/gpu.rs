@@ -33,6 +33,9 @@ pub struct View {
     pub height: u32,
     /// CSS viewport before supersampling. Standalone renders use the output size.
     pub viewport: Option<[u32; 2]>,
+    /// Preserve the viewport framing when changing the output aspect ratio.
+    #[serde(skip)]
+    pub output_aspect: bool,
     /// Render pixels per display pixel for layer and surface filtering.
     pub display_scale: f32,
     /// Camera angles in degrees.
@@ -77,6 +80,7 @@ impl Default for View {
             width: 1024,
             height: 768,
             viewport: None,
+            output_aspect: false,
             display_scale: 1.,
             azimuth: -60.,
             elevation: 22.,
@@ -713,7 +717,12 @@ impl Renderer {
     ) -> Result<[f32; scene::FLOATS]> {
         let size = [v.width as f64, v.height as f64];
         let viewport = v.viewport.map_or(size, |dims| dims.map(f64::from));
-        let frame = crate::camera::frame(viewport, viewport, v.pan.map(f64::from), v.zoom.into());
+        let frame = crate::camera::frame(
+            viewport,
+            if v.output_aspect { size } else { viewport },
+            v.pan.map(f64::from),
+            v.zoom.into(),
+        );
         let columns = (v.blend || m.mixing.active()) && m.tools.len() > 1;
         crate::camera::write(
             &mut data,

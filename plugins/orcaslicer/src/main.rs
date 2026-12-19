@@ -1,3 +1,4 @@
+mod export;
 use anyhow::{Context, Result, ensure};
 use fdm_preview::{Model, Renderer, View};
 use serde_json::json;
@@ -271,9 +272,22 @@ fn serve(stream: TcpStream, root: &Path, output: &Path, token: &str) -> Result<(
     .map_err(|_| anyhow::anyhow!("WebSocket handshake rejected"))?;
     socket.get_mut().set_read_timeout(None)?;
     let mut session = Session::default();
+    let mut upload = None;
     loop {
         let result = match socket.read()? {
             Message::Close(_) => return Ok(()),
+            Message::Text(text) if text.starts_with("export:") => session.export_frame(&text[7..]),
+            Message::Text(text) if text.starts_with("upload:") => {
+                upload = None;
+                export::Upload::new(output, &text[7..]).map(|file| {
+                    upload = Some(file);
+                    Message::text("{}")
+                })
+            }
+            Message::Binary(data) => upload
+                .as_mut()
+                .context("No active export")
+                .and_then(|file: &mut export::Upload| file.append(&data)),
             Message::Text(text) if text == "release" => session.buffers(false),
             Message::Text(text) if text == "prepare" => session.buffers(true),
             Message::Text(text) if text == "save" => session.save(output),

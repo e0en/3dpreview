@@ -69,7 +69,7 @@ def main():
         "--output",
         type=Path,
         default=Path.home() / "Pictures/FDM Preview",
-        help="Directory for saved PNGs",
+        help="Directory for saved images and videos",
     )
     parser.add_argument("files", type=Path, nargs="*")
     args = parser.parse_args()

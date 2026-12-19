@@ -1,6 +1,6 @@
 # 3DPreview for OrcaSlicer
 
-Preview the last sliced plate inside OrcaSlicer. WebGL 2 handles camera movement on supported systems. The native Rust and wgpu renderer produces the first frame, refined stills and saved PNGs. The page reads extrusion paths and filament colors from Orca's temporary G-code. Preview settings only affect the image. The plugin never sends commands to a printer.
+Preview the last sliced plate inside OrcaSlicer. WebGL 2 handles camera movement on supported systems. The native Rust and wgpu renderer produces the first frame, refined stills and export frames. The page reads extrusion paths and filament colors from Orca's temporary G-code. Preview settings only affect the image. The plugin never sends commands to a printer.
 
 ## Install for the current Linux user
 
@@ -10,11 +10,11 @@ The plugin requires OrcaSlicer 2.5 or later with Python Pages enabled. Use the s
 python3 fdm-preview-linux-x86_64.pyz
 ```
 
-Launch the usual OrcaSlicer icon. **3DPreview** starts one renderer inside the Flatpak on first use. The installed copy works independently of the archive and source checkout. The installer grants the plugin permission for the specific renderer command, including its input directory and PNG destination. Closing OrcaSlicer releases the control pipe and stops the renderer.
+Launch the usual OrcaSlicer icon. **3DPreview** starts one renderer inside the Flatpak on first use. The installed copy works independently of the archive and source checkout. The installer grants the plugin permission for the specific renderer command, including its input directory and export destination. Closing OrcaSlicer releases the control pipe and stops the renderer.
 
 The installer rejects versions below 2.5 when Flatpak reports a version. It also checks for the Python Pages class name in the standard Orca executable when present and runs the bundled binary inside the Flatpak before replacing the plugin. These checks do not guarantee that every host API or slice format is compatible. The renderer needs glibc 2.28 or newer in its execution environment and a wgpu-compatible graphics driver.
 
-Run the same command to update the plugin. Pass `--output PATH` for a PNG directory writable inside the Flatpak or `--datadir PATH` for a different Orca profile. The default install directory is `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/fdm-preview`. To remove the plugin, close OrcaSlicer and run the following command. Saved images are kept.
+Run the same command to update the plugin. Pass `--output PATH` for an export directory writable inside the Flatpak or `--datadir PATH` for a different Orca profile. The default install directory is `~/.var/app/com.orcaslicer.OrcaSlicer/config/OrcaSlicer/orca_plugins/fdm-preview`. To remove the plugin, close OrcaSlicer and run the following command. Saved images are kept.
 
 ```sh
 python3 fdm-preview-linux-x86_64.pyz --uninstall
@@ -36,9 +36,9 @@ The host renderer follows the selected file and opens a local page in the defaul
 2. Open **3DPreview** in the top bar. Widen the window if the tab is missing. Bambu profiles can have an extra Calibration tab.
 3. Drag to orbit, right-drag or Shift-drag to pan, and scroll to zoom. Move **Layer** to inspect infill. Use **Play turntable** for continuous rotation or **Fit view** to reset the camera.
 4. In **Filament**, select the G-code tool and adjust its color and finish. The initial finish is PLA. In **Scene**, adjust the lighting, choose a background or surface, and toggle supports, the wipe tower and the skirt or brim individually.
-5. Pause rotation and wait for both numbers in the sample counter to match. **Save PNG** saves the current scene under `~/Pictures/FDM Preview` by default. For a cutout, select **Transparent background** beside the save button before saving. Label shared images as renders.
+5. Choose **Save PNG** to set the resolution, quality and transparent background. Choose **Export video** for a turntable, layer timelapse or both. Video encoding requires an available WebCodecs encoder. **Download** writes a watermarked file to `~/Pictures/FDM Preview` by default. Label shared images as renders.
 
-The tab and 3dpreview.2501.dev share the React header, settings dialog, viewport, sidebar and preview state. Use the gear button for language and appearance. With **Automatic** selected, the tab follows OrcaSlicer’s UI language and falls back to English. The standalone browser preview uses the browser language. Choosing English or Korean overrides automatic selection until you switch back. Fit view uses the same Rust camera calculations in both hosts. Both renderers work offline without browser WebGPU. The tab follows Orca's slices and supports PNG export. The website's file importer, demo models, banana and video export are outside the plugin. Preferences and saved scenes use the host web view's local storage when available and do not sync with the website.
+The tab and 3dpreview.2501.dev share the React header, settings dialog, viewport, sidebar and preview state. Use the gear button for language and appearance. With **Automatic** selected, the tab follows OrcaSlicer’s UI language and falls back to English. The standalone browser preview uses the browser language. Choosing English or Korean overrides automatic selection until you switch back. Fit view uses the same Rust camera calculations in both hosts. Both renderers work offline without browser WebGPU. The tab follows Orca's slices and shares the website's export dialog, watermark and video encoder. The website's file importer and demo models are outside the plugin. Preferences and saved scenes use the host web view's local storage when available and do not sync with the website.
 
 ## Integration limits
 
@@ -47,7 +47,7 @@ The tab and 3dpreview.2501.dev share the React header, settings dialog, viewport
 - The page uses a session-specific loopback WebSocket. The renderer reads up to 256 MiB of G-code.
 - After the first native frame, the page requests the visible scene, shadow, density grid and lighting. It uploads paths in chunks of at most 15 MiB and keeps them until the slice changes. Each GPU copy of the paths costs 60 bytes per segment. Layer and visibility changes refresh the density grid. Camera movement reuses the uploaded scene.
 - Both renderers specialize the shared filament shader for the active material effects. After 800 ms at rest with WebGL motion ready, the native renderer releases its duplicate geometry and temporary frame buffers. The next drag starts restoring geometry while WebGL draws. A converged HDR image stays available for PNG export until the view changes.
-- On a WebGL 2 device with floating-point render targets, the page renders opaque camera motion locally with temporal antialiasing at up to 1.25 times the viewport dimensions. The material pass tests against a copy of the normal pass depth. The first native frame after motion replaces the WebGL canvas. At rest, wgpu tests visibility at each MSAA sample before shading. Opaque previews use the web renderer’s convergence shader to stop when local RGB changes settle. PNG export completes all 64 samples, including after early convergence. The renderer accumulates up to 64 HDR samples and sends lossless RGBA frames with a 3.5 megapixel target and at most 4096 pixels per side.
+- On a WebGL 2 device with floating-point render targets, the page renders opaque camera motion locally with temporal antialiasing at up to 1.25 times the viewport dimensions. The material pass tests against a copy of the normal pass depth. The first native frame after motion replaces the WebGL canvas. At rest, wgpu tests visibility at each MSAA sample before shading. Opaque previews use the web renderer’s convergence shader to stop when local RGB changes settle. PNG export uses the selected sample count or the shared automatic quality policy. The renderer accumulates up to 64 HDR samples and sends lossless RGBA frames with a 3.5 megapixel target and at most 4096 pixels per side.
 - During preparation, when editing scene settings, or when WebGL is unavailable or loses its context, movement uses the adaptive native renderer. Transparent backgrounds, light transmission and ColorMix also use native rendering. Ordinary multicolor PLA prints support local WebGL motion.
 
 ## Build a release

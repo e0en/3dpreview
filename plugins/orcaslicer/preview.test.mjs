@@ -203,23 +203,23 @@ test(
     );
     await finished();
     assert.ok(Math.abs(frames.at(-1).zoom - home.zoom) < 1e-6);
-    await page.getByTitle("Transparent background").click();
-    await page.waitForFunction(
-      () =>
-        document
-          .querySelector("canvas")
-          .getContext("2d")
-          .getImageData(0, 0, 1, 1).data[3] === 0,
-    );
-    await finished();
-    if (hardware) assert.equal(await overlay.count(), 0);
     await page.getByRole("button", { name: "Save PNG" }).click();
+    const dialog = page.getByRole("dialog", { name: "Save PNG" });
+    await dialog
+      .getByRole("switch", { name: "Transparent background" })
+      .click();
+    await dialog.getByLabel("Resolution").selectOption("1280x720");
+    await dialog.getByLabel("Quality").selectOption("4");
+    await dialog.getByRole("button", { name: "Download" }).click();
+    await dialog.waitFor({ state: "hidden" });
     const path = (
       await page.locator(".viewport [role=status]").innerText()
     ).trim();
     const { data, info } = await sharp(path)
       .raw()
       .toBuffer({ resolveWithObject: true });
+    assert.equal(info.width, 1280);
+    assert.equal(info.height, 720);
     assert.equal(data[3], 0);
     assert.equal(
       data[

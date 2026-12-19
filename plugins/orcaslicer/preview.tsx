@@ -1,12 +1,12 @@
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { SquareDashed } from "lucide-react";
+import { useExportSession, usePreviewExport } from "../../src/PreviewExport";
 import { LanguageProvider, useTranslation } from "../../src/i18n";
 import { PreviewHeader } from "../../src/PreviewHeader";
 import { PreviewPanel, usePreview } from "../../src/PreviewPanel";
 import icon from "../../public/icon.svg?inline";
 import "../../src/style.css";
-import "./preview.css";
+
 import { nativePreview, targetSamples, type Slice } from "./native";
 
 function Preview() {
@@ -20,16 +20,15 @@ function Preview() {
   function progress(samples: number, settled = false) {
     setProgress({ samples, total: settled ? samples : targetSamples });
   }
-  const [transparent, setTransparent] = useState(false);
-  const preview = usePreview({ gpu, model });
-  const alpha = useRef(transparent);
-  useLayoutEffect(() => {
-    progress(0);
-    if (alpha.current !== transparent) {
-      alpha.current = transparent;
-      preview.frames.render(true);
-    }
-  }, [preview.state, transparent]);
+  const session = useExportSession();
+  const preview = usePreview({ gpu, model, ...session });
+  const { save, videoButton, exportModal } = usePreviewExport(
+    preview,
+    session,
+    gpu,
+    "fdm-preview",
+  );
+  useLayoutEffect(() => progress(0), [preview.state]);
   useEffect(() => {
     const renderer = nativePreview(
       preview.canvas.current!,
@@ -41,35 +40,26 @@ function Preview() {
       },
       progress,
       preview.notify,
-      () => alpha.current,
+      () => !!session.recording.current,
     );
     gpu.current = renderer;
-    return () => renderer.destroy();
+    return () => {
+      session.recording.current?.abort();
+      renderer.destroy();
+    };
   }, []);
   return (
     <main className={preview.wide ? "wide" : ""}>
       <PreviewHeader
         icon={icon}
         name="3DPreview"
-        save={{
-          disabled: !model || samples !== total || preview.spinning,
-          onClick: () => gpu.current?.save(),
-        }}
-      >
-        <button
-          className="outline"
-          title={t("Transparent background")}
-          aria-label={t("Transparent background")}
-          aria-pressed={transparent}
-          onClick={() => setTransparent(!transparent)}
-        >
-          <SquareDashed />
-        </button>
-      </PreviewHeader>
-
+        save={save}
+        afterSave={!preview.wide && videoButton}
+      />
+      {exportModal}
       <PreviewPanel
         preview={preview}
-        transparent={transparent}
+        videoButton={videoButton}
         title={
           model && (
             <>

@@ -1,7 +1,0 @@
-header .outline[aria-pressed="true"] {
-  background: var(--selected);
-  color: #f45908;
-}
-.viewport.transparent {
-  background: repeating-conic-gradient(#eee 0% 25%, white 0% 50%) 0 0/24px 24px;
-}

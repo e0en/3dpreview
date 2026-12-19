@@ -17,7 +17,7 @@ export async function encodeVideo(
   draw: (
     ctx: CanvasRenderingContext2D,
     pose: ReturnType<typeof framePose>,
-  ) => void,
+  ) => void | Promise<void>,
   progress: (fraction: number) => void,
 ) {
   const canvas = Object.assign(document.createElement("canvas"), size);
@@ -48,7 +48,8 @@ export async function encodeVideo(
     let lastUpdate = performance.now();
     for (let i = 0; i < count; i++) {
       signal.throwIfAborted();
-      draw(ctx, framePose(motion, i, count));
+      await draw(ctx, framePose(motion, i, count));
+      signal.throwIfAborted();
       await source.add(i / fps, 1 / fps);
       if (performance.now() - lastUpdate > 80) {
         progress((i + 1) / count);

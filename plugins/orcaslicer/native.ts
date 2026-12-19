@@ -6,7 +6,14 @@ import {
   renderMaterial,
   type View,
 } from "../../src/material";
-import { previewSize, MotionQuality, refinementDelay } from "../../src/quality";
+import { prepareWatermark, pngCanvas, watermark } from "../../src/watermark";
+import type { ExportProgress } from "../../src/PreviewExport";
+import {
+  autoPngSamples,
+  previewSize,
+  MotionQuality,
+  refinementDelay,
+} from "../../src/quality";
 
 declare const __CAMERA_WASM__: number[];
 const cameraModule = new WebAssembly.Module(new Uint8Array(__CAMERA_WASM__));
@@ -59,7 +66,7 @@ export function nativePreview(
   load: (slice?: Slice) => void,
   progress: (samples: number, settled?: boolean) => void,
   notify: (message: string) => void,
-  transparent: () => boolean,
+  recording: () => boolean,
 ) {
   const socket = new WebSocket(document.body.dataset.endpoint!);
   socket.binaryType = "arraybuffer";
@@ -89,7 +96,10 @@ export function nativePreview(
     request("release", () => {});
   }
   // The renderer answers each request in order. Keep only one frame in flight.
-  function request(text: string, receive: (data: Reply | ArrayBuffer) => void) {
+  function request(
+    text: string | Blob,
+    receive: (data: Reply | ArrayBuffer) => void,
+  ) {
     if (socket.readyState !== WebSocket.OPEN) return;
     pending = new Promise<void>((resolve) => {
       const done = () => {
@@ -104,7 +114,11 @@ export function nativePreview(
       socket.onmessage = ({ data }) => {
         done();
         const result = data instanceof ArrayBuffer ? data : JSON.parse(data);
-        if (result.error && !text.startsWith("motion:")) notify(result.error);
+        if (
+          result.error &&
+          !(typeof text === "string" && text.startsWith("motion:"))
+        )
+          notify(result.error);
         else receive(result);
       };
       socket.send(text);
@@ -118,8 +132,43 @@ export function nativePreview(
     await pending;
     return bytes;
   }
+  let saving = false;
+  async function exchange(data: string | Blob) {
+    while (pending) await pending;
+    let result: Reply | ArrayBuffer | undefined;
+    request(data, (value) => {
+      result = value;
+    });
+    await pending;
+    if (!result) throw Error("Renderer unavailable.");
+    return result;
+  }
+  async function pixels(
+    view: View,
+    size: { width: number; height: number },
+    transparent: boolean,
+    samples: number,
+  ) {
+    const { width, height } = size;
+    const frame = await exchange(
+      "export:" +
+        JSON.stringify({
+          ...nativeView(view, transparent),
+          width,
+          height,
+          samples,
+          viewport: [canvas.clientWidth, canvas.clientHeight],
+        }),
+    );
+    if (
+      !(frame instanceof ArrayBuffer) ||
+      frame.byteLength !== width * height * 4
+    )
+      throw Error("Invalid export frame");
+    return new ImageData(new Uint8ClampedArray(frame), width, height);
+  }
   function sync() {
-    if (pending || document.hidden) return;
+    if (pending || saving || recording() || document.hidden) return;
     request("sync", (reply) => {
       if (reply instanceof ArrayBuffer) return;
       if (reply.empty && loaded) {
@@ -149,14 +198,15 @@ export function nativePreview(
   socket.onopen = sync;
   socket.onerror = () => notify("Renderer disconnected. Reopen 3DPreview.");
   const poll = window.setInterval(sync, 1500);
-  function draw(view: View, motion: boolean) {
+  function draw(view: View, motion = false) {
+    if (saving || recording()) return;
     stopRefinement();
     const id = revision;
     const w = canvas.clientWidth,
       h = canvas.clientHeight;
     if (!loaded || !w || !h || document.hidden) return;
     progress(0);
-    if (motion && !transparent() && orbit.draw(view)) {
+    if (motion && orbit.draw(view)) {
       if (released && !pending) {
         released = false;
         localMotion = true;
@@ -175,7 +225,7 @@ export function nativePreview(
       4096,
     );
     const options = {
-      ...nativeView(view, transparent()),
+      ...nativeView(view, false),
       width,
       height,
       viewport: [w, h],
@@ -189,9 +239,7 @@ export function nativePreview(
       if (id !== revision || document.hidden) return;
       if (
         samples === 2 &&
-        (options.transparent ||
-          view.blend ||
-          view.materials.some((m) => m.clear > 0))
+        (view.blend || view.materials.some((m) => m.clear > 0))
       ) {
         if (orbit.allocated) {
           orbit.dispose();
@@ -253,16 +301,78 @@ export function nativePreview(
     stopRefinement,
     get pending() {
       // Local motion can interrupt readback. Native fallback still queues in frame().
-      return localMotion && orbit.ready && !transparent() ? undefined : pending;
+      return localMotion && orbit.ready ? undefined : pending;
     },
-    async save() {
-      const id = revision;
-      if (pending) await pending;
-      if (id === revision && loaded)
-        request("save", (reply) => {
-          if (!(reply instanceof ArrayBuffer) && reply.saved)
+    async exportPng(
+      view: View,
+      size: { width: number; height: number } | undefined,
+      transparent: boolean,
+      progress: ExportProgress,
+    ) {
+      stopRefinement();
+      const { width, height } =
+        size ??
+        previewSize(
+          canvas.clientWidth,
+          canvas.clientHeight,
+          devicePixelRatio,
+          1,
+          4096,
+        );
+      const output = pngCanvas(width, height);
+      await prepareWatermark();
+      const start = performance.now();
+      let count = progress.samples || 64;
+      const tiled = Math.max(width, height) > 2048;
+      let samples = tiled && progress.samples ? count : Math.min(count, 2);
+      while (true) {
+        progress.signal.throwIfAborted();
+        const frame = await pixels(view, output.canvas, transparent, samples);
+        progress.signal.throwIfAborted();
+        if (!progress.samples && samples === 2)
+          count = autoPngSamples(performance.now() - start);
+        progress.update(samples / count);
+        if (samples === count) {
+          output.putImageData(frame, 0, 0);
+          watermark(output);
+          return new Promise<Blob>((resolve, reject) =>
+            output.canvas.toBlob((blob) =>
+              blob ? resolve(blob) : reject(Error("PNG encoding failed.")),
+            ),
+          );
+        }
+        // Large exports are tiled and cannot resume an earlier accumulation.
+        samples = tiled ? count : Math.min(samples + 4, count);
+      }
+    },
+    videoTarget(size: { width: number; height: number }) {
+      stopRefinement();
+      return {
+        async draw(view: View, output: CanvasRenderingContext2D) {
+          output.putImageData(await pixels(view, size, false, 1), 0, 0);
+          watermark(output);
+        },
+      };
+    },
+    async saveFile(blob: Blob, name: string) {
+      saving = true;
+      stopRefinement();
+      try {
+        await exchange(
+          "upload:" + JSON.stringify([name.split(".").pop(), blob.size]),
+        );
+        for (let offset = 0; offset < blob.size; offset += 32768) {
+          const reply = await exchange(blob.slice(offset, offset + 32768));
+          if (!(reply instanceof ArrayBuffer) && reply.saved) {
             notify(reply.saved);
-        });
+            return;
+          }
+        }
+        throw Error("Incomplete export.");
+      } finally {
+        saving = false;
+        if (!recording() && orbit.ready) releaseIdle(revision);
+      }
     },
     destroy() {
       stopRefinement();

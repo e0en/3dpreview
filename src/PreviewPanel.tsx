@@ -253,7 +253,6 @@ export function PreviewPanel({
   demoMaterial,
   onEscape,
   banana = false,
-  transparent = false,
 }: {
   preview: ReturnType<typeof usePreview>;
   title: ReactNode;
@@ -264,7 +263,6 @@ export function PreviewPanel({
   demoMaterial?: Material;
   onEscape?: () => void;
   banana?: boolean;
-  transparent?: boolean;
 }) {
   const t = useTranslation();
   const {
@@ -291,11 +289,10 @@ export function PreviewPanel({
     edit,
   } = preview;
   const controls = { state, change, spin, liveAngle };
-  const dark =
-    !transparent && isDark(backgrounds[state.bg].color ?? state.customColor);
+  const dark = isDark(backgrounds[state.bg].color ?? state.customColor);
   return (
     <>
-      <section className={transparent ? "viewport transparent" : "viewport"}>
+      <section className="viewport">
         <PreviewViewport
           {...controls}
           {...{
