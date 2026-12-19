@@ -18,7 +18,7 @@ import {
 import studioURL from "./studio.bin?url";
 
 import layouts from "./sceneLayout.json";
-import { writeMaterials } from "./sceneUniforms";
+import { orbitUniforms, writeMaterials } from "./sceneUniforms";
 import lights from "./studio.json";
 
 import scene from "./scene.wgsl?raw";
@@ -1323,18 +1323,9 @@ export async function renderer(
         }));
       }
       phase = 1 - phase;
-      const camera = new Float32Array(orbitLayout.floats);
-      for (const axis of ["right", "up", "eye"] as const)
-        camera.set(u.subarray(s[axis], s[axis] + 4), orbitLayout[axis]);
-      camera.set([x, y], orbitLayout.pans);
-      const params = previous ?? new Float32Array(orbitLayout.floats);
-      params.set([x, y], orbitLayout.pans + 2);
-      device.queue.writeBuffer(previousCamera, 0, params);
-      previous = camera;
-      // Keep the subpixel shift small to preserve fine filament texture.
-      const offset = phase ? 0.25 : -0.25;
-      u[s.pan] += offset / width;
-      u[s.pan + 1] += offset / height;
+      const orbitState = orbitUniforms(u, previous, x, y, width, height, phase);
+      device.queue.writeBuffer(previousCamera, 0, orbitState.params);
+      previous = orbitState.camera;
     }
 
     if (sample) {
