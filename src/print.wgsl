@@ -190,8 +190,12 @@ fn conePath(p:vec3f,dir:vec3f,aperture:f32)->vec2f {
   }
   return vec2f(openArea,mass);
 }
-fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32)->f32 {
-  return conePath(p,dir,aperture).x;
+// A closed cone can still transmit light through the remaining material.
+fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32,slot:u32,transmitting:bool)->vec3f {
+  let path=conePath(p,dir,aperture);
+  let covered=1.-path.x;
+  if(!transmitting || covered<=0.){return vec3f(path.x);}
+  return path.x+covered*slab(s.media[slot],path.y/covered).transmission;
 }
 fn sky(r:vec3f,width:f32)->vec3f {
   return textureSampleLevel(environment,panoramaSampler,panorama(r),width*6.).rgb;
@@ -213,15 +217,8 @@ fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32,sheen:bool)->vec3f 
     }
     light=mix(light,ground,weight);
   }
-  // A closed cone can still transmit light through the remaining material.
   let transmitting=useTransmission && s.materials[slot].finish.x>0.;
-  let path=conePath(origin,ray,width*width);
-  let covered=1.-path.x;
-  if(transmitting && covered>0.){
-    let through=slab(s.media[slot],path.y/covered).transmission;
-    return light*(path.x+covered*through);
-  }
-  return light*path.x;
+  return light*coneVisibility(origin,ray,width*width,slot,transmitting);
 }
 fn surfaceReflection(origin:vec3f,n:vec3f,axis:vec3f,width:f32,sigma:f32,slot:u32,sheen:bool)->vec3f {
   if(sigma<=.001){return reflectedRay(origin,n,width,slot,sheen);}
@@ -267,17 +264,34 @@ fn thickness(start:vec3f)->f32 {
   }
   return total*2.*s.center.w;
 }
-fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3f,local:vec3f,detail:f32,rough:f32,calibrated:bool,mixedWall:bool)->vec3f {
+// Integrate the refracted beam through successively coarser density levels
+// as scattering widens its footprint. Air gaps add no optical thickness.
+fn refractedThickness(start:vec3f,ray:vec3f,scatterPerMM:f32)->f32 {
+  let pitch=s.center.w;
+  let size=pitch*s.size.w;
+  let stop=volumeInterval(start,ray,vec3f(size)).y;
+  let step=2.*pitch;
+  var spread=0.;
+  var travel=0.;
+  let count=i32(floor(stop/step+.5));
+  for(var j=0;j<count;j++){
+    let t=(f32(j)+.5)*step;
+    let uv=(start+t*ray)/size+.5;
+    let lod=log2(max(1.,spread/pitch));
+    let fill=textureSampleLevel(density,volumeSampler,uv,lod).r;
+    spread+=step*.24*(1.-exp(-scatterPerMM*(travel+.5*step*fill)));
+    travel+=step*fill;
+  }
+  return travel;
+}
+
+fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3f,local:vec3f,detail:f32,rough:f32,volume:bool,calibrated:bool,mixedWall:bool)->vec3f {
   let start=f.world-s.center.xyz;
   let normal=normalize(mix(shell,local,mix(.18,1.,detail)));
-  let ray=normalize(mix(-s.eye.xyz,refract(-s.eye.xyz,normal,1./1.5),.3));
+  var ray=refract(-s.eye.xyz,normal,1./1.55);
+  if(!volume){ray=normalize(mix(-s.eye.xyz,refract(-s.eye.xyz,normal,1./1.5),.3));}
   let wall=mix(f.dim.x,f.dim.y,abs(shell.z))/max(.28,abs(dot(shell,s.eye.xyz)));
   let mm=max(wall,thickness(start)+.5*wall);
-  let peak=max(.0001,max(pigment.r,max(pigment.g,pigment.b)));
-  let tint=pigment/peak;
-  let edge=1.-clamp(dot(normal,s.eye.xyz),0.,1.);
-  let extinction=pow(transmission,mm);
-  let through=extinction*(1.-.85*edge*edge);
   // Air gaps scatter more light at the joins than at the crown of a bead.
   // Average the flank slope when individual layers are smaller than a pixel.
   let cosine=clamp(dot(local,shell),0.,1.);
@@ -296,6 +310,16 @@ fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3
     if(s.background.w>0.){ground*=groundLight(hit);}
     background=mix(background,ground,1.-smoothstep(-blur,blur,ray.z));
   }
+  if(volume){
+    let medium=s.media[f.slot];
+    let travel=refractedThickness(start,ray,medium.scatterPerMM);
+    return volumeLight(medium,wall,mm,travel,diffuse,background);
+  }
+  let peak=max(.0001,max(pigment.r,max(pigment.g,pigment.b)));
+  let tint=pigment/peak;
+  let edge=1.-clamp(dot(normal,s.eye.xyz),0.,1.);
+  let extinction=pow(transmission,mm);
+  let through=extinction*(1.-.85*edge*edge);
   let haze=transmission*smoothstep(.55,.95,min(tint.r,min(tint.g,tint.b)));
   let body=pigment*diffuse+vec3f(.04,.08,.15)*haze;
   // Light scattered near the surface passes through less pigment than the direct beam.
@@ -581,15 +605,17 @@ override useCarbon:bool = true;
   let uvA=panorama(normalize(cos(spread)*n+sin(spread)*axis));
   let uvB=panorama(normalize(cos(spread)*n-sin(spread)*axis));
   let origin=f.world+shell*(1.2*s.center.w);
+  // Layer mixtures and particles compute their pigment per fragment.
+  let volume=useTransmission && !fruit && m.finish.x>0. && (bits&12u)==0u && m.finish.z==0.;
   var diffuse=vec3f(0);
   var covered=0.;
   for(var i=0u;i<5u;i++){
     let sector=.5*(textureSampleLevel(irradiance,panoramaSampler,uvA,i,0.)+
                    textureSampleLevel(irradiance,panoramaSampler,uvB,i,0.));
     let dir=s.directions[i].xyz;
-    let vis=coneVisibility(origin,normalize(dir+n*max(0.,.3-dot(n,dir))),.32*s.light.x);
-    diffuse+=sector.rgb*vis;
-    covered+=sector.a*(1.-vis);
+    let vis=coneVisibility(origin,normalize(dir+n*max(0.,.3-dot(n,dir))),.32*s.light.x,f.slot,volume);
+    diffuse+=sector.rgb*vis.rgb;
+    covered+=sector.a*(1.-dot(vis,vec3f(.2126,.7152,.0722)));
   }
   let floorInfluence=smoothstep(-.173648,0.,s.eye.z);
   let floorRGB=vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
@@ -604,14 +630,14 @@ override useCarbon:bool = true;
       let down=vec3f(angles[i]*sqrt(1.-elevation*elevation),-elevation);
       let cosine=dot(n,down);
       if(cosine<=0.){continue;}
-      let visibility=coneVisibility(origin,down,.60);
+      let visibility=coneVisibility(origin,down,.60,f.slot,volume);
       let q=origin-s.center.xyz;
       let distance=max(0.,q.z+s.size.z)/elevation;
       let hit=q+down*distance;
       var ground=linear(s.background.rgb);
       if(s.background.w>0.){ground*=filteredGroundLight(hit,.48*distance);}
-      bounce+=cosine*visibility*ground;
-      blocked+=cosine*(1.-visibility);
+      bounce+=cosine*visibility.rgb*ground;
+      blocked+=cosine*(1.-dot(visibility,vec3f(.2126,.7152,.0722)));
       weight+=cosine;
     }
     let form=floorInfluence*.5*(1.-n.z)/max(.001,weight);
@@ -653,7 +679,7 @@ override useCarbon:bool = true;
   const dielectricF0=(plasticIOR-1.)/(plasticIOR+1.);
   let reflectance=clamp(dielectricF0*dielectricF0*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
-    col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,(bits&8u)!=0u,mixedWall);
+    col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,volume,(bits&8u)!=0u,mixedWall);
   }
   if(useSilk && m.finish.y>0.){
     let silk=surfaceReflection(origin,n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)),f.slot,true);

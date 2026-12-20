@@ -3901,7 +3901,7 @@ test("still refinement detects local changes and compares successive averages", 
   assert.deepEqual(decisions, [false, false, false, true, false, true, false]);
 });
 
-test("ColorMix respects layer thickness, wall resolution and opaque filaments", async (t) => {
+test("Material optics account for layer thickness, wall resolution and scattering", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
     args: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
@@ -3965,6 +3965,11 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       result[15]=f32(wallTransition(&seen,15u,true));
       // At an isolated boundary, the original slab returns half the light.
       result[16]=wallLight(false,s.media[0],.1,vec3f(.2),white,white).r;
+      // With no absorption both paths conserve uniform illumination.
+      result[17]=volumeLight(s.media[0],.1,.1,.25,white,white).r;
+      // Against black, the narrow path reflects half. The wide path loses
+      // its forward share of the transmitted quarter to the background.
+      result[18]=volumeLight(s.media[0],.1,.1,.25,white,vec3f(0)).r;
     }`;
   const samples = await page.evaluate(async (code) => {
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
@@ -3976,11 +3981,11 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       },
     });
     const output = device.createBuffer({
-      size: 68,
+      size: 76,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     const readback = device.createBuffer({
-      size: 68,
+      size: 76,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     const column = device.createBuffer({
@@ -4010,11 +4015,13 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
     }
     pass.dispatchWorkgroups(1);
     pass.end();
-    cmd.copyBufferToBuffer(output, 0, readback, 0, 68);
+    cmd.copyBufferToBuffer(output, 0, readback, 0, 76);
     device.queue.submit([cmd.finish()]);
     await readback.mapAsync(GPUMapMode.READ);
     return [...new Float32Array(readback.getMappedRange())];
   }, code);
+  const direct = Math.exp(-1);
+  const wide = 1 - 0.25 * Math.exp(-0.7);
   assert.deepEqual(
     samples.map((x) => Math.round(x * 1000)),
     [
@@ -4035,6 +4042,8 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       1000,
       1000,
       1000,
+      1000,
+      Math.round(1000 * (0.5 * direct + (1 - direct) * wide)),
     ],
   );
 });

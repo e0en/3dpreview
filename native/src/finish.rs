@@ -149,11 +149,7 @@ impl Material {
                 clear as f64 * 100.
             };
             optical = super::material::medium(tint, amount, reference, scatter).map(|n| n as f32);
-            optical[medium::SCATTER_PER_MM] = if profile.is_some() {
-                scatter as f32
-            } else {
-                0.
-            };
+            optical[medium::SCATTER_PER_MM] = scatter as f32;
         }
         Ok((material, optical))
     }
@@ -228,6 +224,7 @@ fn clear_material_has_reflection_extinction_without_color_mixing() -> Result<()>
     let (_, optical) = material.uniforms(color, false, None)?;
     let (_, mixed) = material.uniforms(color, true, None)?;
     assert_eq!(optical, mixed);
+    assert_eq!(optical[medium::SCATTER_PER_MM], 1.);
     assert!(optical[medium::ABSORPTION] > optical[medium::ABSORPTION + 2]);
     Ok(())
 }
