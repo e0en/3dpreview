@@ -3295,6 +3295,24 @@ test("WebGPU preview scheduling", async (t) => {
           GPUDevice.prototype.pushErrorScope = (filter) => scopes.push(filter);
           GPUDevice.prototype.popErrorScope = async () =>
             scopes.pop() === window.failedScope ? new Error("GPU error") : null;
+          const copy = GPUCommandEncoder.prototype.copyBufferToBuffer;
+          GPUCommandEncoder.prototype.copyBufferToBuffer = function (
+            source,
+            offset,
+            target,
+            ...rest
+          ) {
+            if (source.usage & GPUBufferUsage.QUERY_RESOLVE) {
+              target.mapAsync = async () => {};
+              target.getMappedRange = () => {
+                const data = new Uint8Array(target.size);
+                if (!window.backgroundOnly) data[0] = 1;
+                return data.buffer;
+              };
+              return;
+            }
+            return copy.call(this, source, offset, target, ...rest);
+          };
           const textures = new WeakMap();
           const view = GPUTexture.prototype.createView;
           GPUTexture.prototype.createView = function (...args) {
@@ -3358,8 +3376,22 @@ test("WebGPU preview scheduling", async (t) => {
             resolution,
           );
         }
-        await probe.evaluate(() => (window.empty = true));
+        await probe.evaluate(() => (window.backgroundOnly = true));
         await probe.getByRole("button", { name: "Save PNG" }).click();
+        await dialog
+          .getByRole("switch", { name: "Transparent background" })
+          .click();
+        await dialog.getByRole("button", { name: "Download" }).click();
+        await dialog.getByText(/PNG is empty/).waitFor();
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await probe.evaluate(() => {
+          window.backgroundOnly = false;
+          window.empty = true;
+        });
+        await probe.getByRole("button", { name: "Save PNG" }).click();
+        await dialog
+          .getByRole("switch", { name: "Transparent background" })
+          .click();
         await dialog.getByLabel("Resolution").selectOption("720x1280");
         await dialog.getByRole("button", { name: "Download" }).click();
         assert.match(

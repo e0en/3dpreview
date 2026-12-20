@@ -133,6 +133,67 @@ async function readPixels(device: GPUDevice, texture: GPUTexture, tile?: Tile) {
   }
 }
 
+// Opaque backgrounds cover every pixel. Count samples that pass the model's
+// depth and stencil tests before drawing the floor. Keep the queries with the
+// still frame so a cached PNG can use them without repeating the draw.
+function modelVisibility(device: GPUDevice) {
+  const batch = 256; // Each group starts at a 256-byte aligned resolve offset.
+  const sets: GPUQuerySet[] = [];
+  let count = 0;
+  return {
+    reset() {
+      count = 0;
+    },
+    next() {
+      const page = Math.floor(count / batch);
+      const set = (sets[page] ??= device.createQuerySet({
+        type: "occlusion",
+        count: batch,
+      }));
+      const index = count % batch;
+      count++;
+      return { set, index };
+    },
+    async check() {
+      const size = count * 8;
+      if (!size) throw emptyPng();
+      const results = device.createBuffer({
+        size,
+        usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
+      });
+      const read = device.createBuffer({
+        size,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      try {
+        const cmd = device.createCommandEncoder();
+        for (let i = 0; i < count; i += batch)
+          cmd.resolveQuerySet(
+            sets[i / batch],
+            0,
+            Math.min(batch, count - i),
+            results,
+            i * 8,
+          );
+        cmd.copyBufferToBuffer(results, 0, read, 0, size);
+        device.queue.submit([cmd.finish()]);
+        await read.mapAsync(GPUMapMode.READ);
+        if (!new Uint8Array(read.getMappedRange()).some(Boolean))
+          throw emptyPng();
+      } finally {
+        read.destroy();
+        results.destroy();
+      }
+    },
+  };
+}
+
+function emptyPng() {
+  return new PngExportError(
+    "The PNG is empty. Check the framing and visible filaments.",
+  );
+}
+
 function pngBands(width: number, height: number, signal?: AbortSignal) {
   const size = markSize(width, height);
   const markTop = height - Math.ceil(2.25 * size) - Math.round(size);
@@ -187,10 +248,7 @@ function pngBands(width: number, height: number, signal?: AbortSignal) {
             }
             if (y + rows === height) {
               // A transparent tile can be empty even when the full scene is visible.
-              if (!visible)
-                throw new PngExportError(
-                  "The PNG is empty. Check the framing and visible filaments.",
-                );
+              if (!visible) throw emptyPng();
               const ctx = pngCanvas(width, rows);
               ctx.putImageData(new ImageData(data, width, rows), 0, 0);
               watermark(ctx, size);
@@ -767,6 +825,7 @@ export async function renderer(
       ],
     },
   });
+  const visibility = modelVisibility(device);
   let configured = false;
   let refining = false;
   let previewSamples = 0;
@@ -1134,6 +1193,7 @@ export async function renderer(
   ) {
     const { width, height } = size;
     const tiles = renderCore.pngTiles(width, height);
+    visibility.reset();
     const image = pngBands(width, height, progress.signal);
     const target = pngTarget(
       { width: tiles[0].w, height: tiles[0].h },
@@ -1480,6 +1540,7 @@ export async function renderer(
       previous = undefined;
 
     if (!sample) {
+      if (!offscreen?.tile) visibility.reset();
       resetSamples();
     } else if (hdr.width !== width || hdr.height !== height) {
       lastView = undefined;
@@ -2083,7 +2144,12 @@ export async function renderer(
         resolve: GPUTexture,
         tile?: { w: number; h: number },
       ) {
+        const query =
+          stage === "color" && !moving && !transparent && !offscreen?.video
+            ? visibility.next()
+            : undefined;
         const pass = cmd.beginRenderPass({
+          occlusionQuerySet: query?.set,
           colorAttachments: [
             {
               view: (targets?.color ?? hdr).createView(),
@@ -2118,20 +2184,18 @@ export async function renderer(
           paths(pass, part, count);
         }
         if (!depthOnly) {
+          if (query) pass.beginOcclusionQuery(query.index);
           pass.setPipeline(materialPipeline(v, !targets).get());
           paths(pass, part, count, undefined, until);
         }
-        if (!last) {
-          pass.end();
-          return;
-        }
-        if (banana) {
+        if (last && banana) {
           pass.setPipeline(peel());
           pass.setVertexBuffer(0, banana.vertices);
           pass.setIndexBuffer(banana.indices, "uint16");
           pass.drawIndexed(banana.indices.size / 2);
         }
-        if (!normalDebug && !transparent) {
+        if (query) pass.endOcclusionQuery();
+        if (last && !normalDebug && !transparent) {
           pass.setPipeline(floors[Number(!targets)].get());
           pass.draw(3);
         }
@@ -2282,10 +2346,15 @@ export async function renderer(
       // A rejected WebGPU command can still leave a readable, zero-filled buffer.
       const scopes = ["validation", "out-of-memory", "internal"] as const;
       for (const filter of scopes) device.pushErrorScope(filter);
-      const result = await renderPng().then(
-        (blob) => ({ blob }),
-        (failure: unknown) => ({ failure }),
-      );
+      let blob: Blob | undefined;
+      let failure: unknown;
+      try {
+        blob = await renderPng();
+        if (!transparent) await visibility.check();
+      } catch (error) {
+        failure = error;
+        blob = undefined;
+      }
       const errors = await Promise.all(
         scopes.map(() => device.popErrorScope()),
       );
@@ -2296,8 +2365,8 @@ export async function renderer(
           "The GPU could not render the PNG. Try a smaller size or reload.",
           { cause: error },
         );
-      if ("failure" in result) throw result.failure;
-      return result.blob;
+      if (!blob) throw failure;
+      return blob;
 
       async function renderPng() {
         if (standard && Math.max(standard.width, standard.height) > 2048)
