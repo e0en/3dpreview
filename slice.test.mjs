@@ -3969,10 +3969,20 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       // At an isolated boundary, the original slab returns half the light.
       result[16]=wallLight(false,s.media[0],.1,vec3f(.2),white,white).r;
       // With no absorption both paths conserve uniform illumination.
-      result[17]=volumeLight(s.media[0],.1,.1,.25,white,white).r;
+      result[17]=volumeLight(s.media[0],.1,.3,.25,white,white).r;
       // Against black, the narrow path reflects half. The wide path loses
       // its forward share of the transmitted quarter to the background.
-      result[18]=volumeLight(s.media[0],.1,.1,.25,white,vec3f(0)).r;
+      result[18]=volumeLight(s.media[0],.1,.3,.25,white,vec3f(0)).r;
+      let face=vec3f(0,0,1);
+      let ray=vec3f(.8,0,-.6);
+      let entry=crossPlastic(ray,face,false);
+      let exit=crossPlastic(entry.xyz,face,true);
+      let reflected=crossPlastic(ray,face,true);
+      result[19]=entry.x;
+      result[20]=exit.x;
+      result[21]=exit.w;
+      result[22]=reflected.z;
+      result[23]=reflected.w;
     }`;
   const samples = await page.evaluate(async (code) => {
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
@@ -3984,11 +3994,11 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       },
     });
     const output = device.createBuffer({
-      size: 76,
+      size: 96,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     const readback = device.createBuffer({
-      size: 76,
+      size: 96,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     const column = device.createBuffer({
@@ -4018,7 +4028,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
     }
     pass.dispatchWorkgroups(1);
     pass.end();
-    cmd.copyBufferToBuffer(output, 0, readback, 0, 76);
+    cmd.copyBufferToBuffer(output, 0, readback, 0, 96);
     device.queue.submit([cmd.finish()]);
     await readback.mapAsync(GPUMapMode.READ);
     return [...new Float32Array(readback.getMappedRange())];
@@ -4047,6 +4057,11 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       1000,
       1000,
       Math.round(1000 * (0.5 * direct + (1 - direct) * wide)),
+      Math.round(800 / 1.55),
+      800,
+      1000,
+      600,
+      0,
     ],
   );
 });

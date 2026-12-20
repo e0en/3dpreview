@@ -264,6 +264,127 @@ fn thickness(start:vec3f)->f32 {
   }
   return total*2.*s.center.w;
 }
+// Variance of the tangential optical momentum across the strand profile.
+fn entryVariance(aspect:f32,cosine:f32,across:f32)->f32 {
+  var moments=vec2f(0);
+  const samples=8;
+  for(var i=0;i<samples;i++){
+    let h=(f32(i)+.5)*2./f32(samples)-1.;
+    let face=normalize(vec2f(sqrt(1.-h*h),aspect*h));
+    let c=dot(vec2f(cosine,across),face);
+    let tangent=(c-sqrt(plasticIOR*plasticIOR-1.+c*c))*face.y;
+    moments+=vec2f(tangent,tangent*tangent);
+  }
+  moments/=f32(samples);
+  return max(0.,moments.y-moments.x*moments.x);
+}
+
+// Positions, path lengths and the cone diameter are in millimetres.
+fn tracePlastic(f:Varying,frame:SurfaceFrame,normal:vec3f,diffuse:vec3f,rough:f32)->vec3f {
+  let medium=s.media[f.slot];
+  let pitch=s.center.w;
+  let size=pitch*gridDimensions(s);
+  let origin=f.world-s.center.xyz-gridOffset(s);
+  let floorZ=-s.size.z-gridOffset(s).z;
+  let floorInfluence=smoothstep(-.173648,0.,s.eye.z);
+  var point=origin;
+  var ray=normalize(refract(-s.eye.xyz,normal,1./plasticIOR));
+  var inside=true;
+  var peak=0.;
+  var previous=0.;
+  var spread=0.;
+  var travel=0.;
+  // The density splat straddles the rasterized entry surface.
+  var tail=0.;
+  for(var i=0;i<3;i++){
+    let p=origin+s.eye.xyz*((f32(i)+.5)*pitch);
+    tail+=pitch*textureSampleLevel(density,volumeSampler,p/size+.5,0.).r;
+  }
+  var beam=tail;
+  // Cover the desktop path budget of 360 steps at 0.8 cells each.
+  // Read the centre mass and filtered density from the same texture fetch.
+  let step=2.*pitch;
+  for(var i=0;i<144;i++){
+    let uv=point/size+.5;
+    if(any(uv<vec3f(0)) || any(uv>vec3f(1)) || (floorInfluence>0. && point.z<floorZ)){break;}
+    let pair=textureSampleLevel(density,volumeSampler,uv,0.).rg;
+    let m=pair.g;
+    var fill=m;
+    if(spread>pitch){
+      let lod=log2(spread/pitch);
+      fill=mix(m,textureSampleLevel(density,volumeSampler,uv,lod).r,min(1.,lod));
+    }
+    spread+=step*.24*(1.-exp(-medium.scatterPerMM*(travel+.5*step*fill)));
+    travel+=step*fill;
+    // Thin walls can peak below half occupancy. Detect their trailing edge
+    // relative to the local peak, keeping the same medium on total reflection.
+    peak=max(peak,m);
+    let exiting=inside && m<previous && m<=.5*peak;
+    let entering=!inside && m>previous && m>1./255.;
+    if(exiting || entering){
+      let gradient=outward(uv)*select(1.,-1.,exiting);
+      if(dot(gradient,gradient)>1e-10 && dot(ray,gradient)<0.){
+        let boundary=crossPlastic(ray,normalize(gradient),exiting);
+        ray=boundary.xyz;
+        if(boundary.w>0.){
+          inside=entering;
+          peak=m;
+        }
+      }
+    }
+    beam+=step*pair.r;
+    point+=step*ray;
+    previous=m;
+  }
+  let background=exitLight(frame,f.dim,rough,ray,origin,point,floorZ,floorInfluence);
+  return volumeLight(medium,beam,travel+tail,travel,diffuse,background);
+}
+
+// Split the unresolved strand slopes at the horizon. Project the lower
+// interval onto the table from the last refracted segment.
+fn exitLight(frame:SurfaceFrame,dimensions:vec2f,rough:f32,ray:vec3f,origin:vec3f,
+             point:vec3f,floorZ:f32,floorInfluence:f32)->vec3f {
+  let alpha=max(.025,rough*rough);
+  let shell=frame.shell;
+  let cosine=clamp(dot(s.eye.xyz,shell),0.,1.);
+  let across=abs(dot(s.eye.xyz,frame.slope));
+  let dim=select(dimensions,s.beadProfile,s.beadProfile.y>0.);
+  let aspect=dim.x/dim.y;
+  let variance=mix(entryVariance(aspect,cosine,across),entryVariance(1./aspect,cosine,across),frame.top);
+  let sigma=sqrt(max(0.,1.-frame.detail*frame.detail)*variance);
+  var fan=sqrt(3.)*sigma*(frame.slope-ray*dot(frame.slope,ray));
+  if(fan.z<0.){fan=-fan;}
+  var weight=select(0.,1.,ray.z<0.);
+  if(fan.z>1e-6){weight=clamp(.5-.5*ray.z/fan.z,0.,1.);}
+  if(floorInfluence==0.){weight=0.;}
+  var background=vec3f(0);
+  if(weight<1.){
+    let aperture=length(vec2f(alpha,(1.-weight)*sigma));
+    background=(1.-weight)*sky(normalize(ray+weight*fan),min(1.,sqrt(aperture)));
+  }
+  if(weight>0.){
+    let pivot=point-ray*max(0.,dot(point-origin,ray));
+    let down=normalize(ray+(weight-1.)*fan);
+    let distance=max(0.,pivot.z-floorZ)/max(.00001,-down.z);
+    let hit=pivot+distance*down+gridOffset(s);
+    let projected=fan.xy-down.xy*fan.z/min(-1e-5,down.z);
+    let footprint=distance*sqrt(vec2f(alpha*alpha)+projected*projected*(weight*weight/3.));
+    var ground=linear(s.background.rgb);
+    if(s.background.w==2.||s.background.w==3.||s.background.w==5.){
+      ground=desk(hit,footprint);
+    }
+    if(s.background.w>0.){
+      let floorRGB=vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
+      ground*=floorRGB*filteredGroundLight(hit,max(footprint.x,footprint.y));
+    }
+    background+=weight*ground;
+    if(floorInfluence<1.){
+      background=mix(sky(ray,sqrt(length(vec2f(alpha,sigma)))),background,floorInfluence);
+    }
+  }
+  return background;
+}
+
 // Integrate the refracted beam through successively coarser density levels
 // as scattering widens its footprint. Air gaps add no optical thickness.
 fn refractedThickness(start:vec3f,ray:vec3f,scatterPerMM:f32)->f32 {
@@ -313,7 +434,7 @@ fn transmitted(f:Varying,pigment:vec3f,transmission:f32,diffuse:vec3f,shell:vec3
   if(volume){
     let medium=s.media[f.slot];
     let travel=refractedThickness(start,ray,medium.scatterPerMM);
-    return volumeLight(medium,wall,mm,travel,diffuse,background);
+    return volumeLight(medium,mm,max(wall,travel+.5*wall),travel,diffuse,background);
   }
   let peak=max(.0001,max(pigment.r,max(pigment.g,pigment.b)));
   let tint=pigment/peak;
@@ -564,6 +685,7 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, wallPixels:f32, base:vec4f)-
 }
 
 // Default to the full shader while the requested pipeline compiles.
+override traceInterfaces:bool = false;
 override useTransmission:bool = true;
 override useSilk:bool = true;
 override useParticles:bool = true;
@@ -675,11 +797,14 @@ override useCarbon:bool = true;
   let width=sqrt(rough*rough+.020*(1.-detail));
   let reflectionSpread=select(0.,spread,length(across)>.001);
   let reflected=surfaceReflection(origin,n,axis,width,reflectionSpread,f.slot,false);
-  const plasticIOR=1.55;
   const dielectricF0=(plasticIOR-1.)/(plasticIOR+1.);
   let reflectance=clamp(dielectricF0*dielectricF0*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
-    col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,volume,(bits&8u)!=0u,mixedWall);
+    if(traceInterfaces && volume && s.singleMedium>0.){
+      col=tracePlastic(f,frame,normalize(mix(shell,local,detail)),diffuse,rough);
+    }else{
+      col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,volume,(bits&8u)!=0u,mixedWall);
+    }
   }
   if(useSilk && m.finish.y>0.){
     let silk=surfaceReflection(origin,n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)),f.slot,true);

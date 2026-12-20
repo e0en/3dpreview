@@ -156,11 +156,19 @@ fn wallLight(mixed:bool,medium:Medium,mm:f32,pigment:vec3f,diffuse:vec3f,backgro
   return diffuse*select(layer.reflection,min(pigment,1.-flux),mixed)+transmittedLight*flux;
 }
 
-// The direct beam follows the view, while the scattered beam samples a
-// wider refracted path. Both include the near half of the entry wall.
-fn volumeLight(medium:Medium,wall:f32,mm:f32,travel:f32,diffuse:vec3f,background:vec3f)->vec3f {
+const plasticIOR=1.55;
+// The fourth component is one when the ray switches media.
+fn crossPlastic(ray:vec3f,face:vec3f,exiting:bool)->vec4f {
+  let next=refract(ray,face,select(1./plasticIOR,plasticIOR,exiting));
+  if(dot(next,next)==0.){return vec4f(reflect(ray,face),0.);}
+  return vec4f(normalize(next),1.);
+}
+
+// Both thicknesses include the entry tail. Only the path past the
+// surface contributes to the angular spread of the scattered beam.
+fn volumeLight(medium:Medium,mm:f32,wideMM:f32,travel:f32,diffuse:vec3f,background:vec3f)->vec3f {
   let narrow=slab(medium,mm);
-  let wide=slab(medium,max(wall,travel+.5*wall));
+  let wide=slab(medium,wideMM);
   let direct=exp(-medium.scatterPerMM*mm);
   let forward=exp(-.28*medium.scatterPerMM*travel);
   let scattered=diffuse*wide.reflection+mix(diffuse,background,forward)*wide.transmission;

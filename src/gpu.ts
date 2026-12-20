@@ -696,7 +696,11 @@ export async function renderer(
         multisample: { count: singleSample ? 1 : 4 },
         fragment: {
           ...pathDescriptor.fragment!,
-          constants: { ...constants, strandTilt },
+          constants: {
+            ...constants,
+            strandTilt,
+            traceInterfaces: Number(!singleSample),
+          },
         },
       });
       pathsByEffect.set(key, pipeline);
