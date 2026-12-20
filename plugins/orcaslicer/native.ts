@@ -1,3 +1,4 @@
+import { emptyPng } from "../../src/png";
 import { motionPreview } from "./motion";
 import { type Bounds, type CameraCore, zoomFor } from "../../src/framing";
 import {
@@ -153,10 +154,11 @@ export function nativePreview(
     size: { width: number; height: number },
     transparent: boolean,
     samples: number,
+    format: "png" | "video",
   ) {
     const { width, height } = size;
     const frame = await exchange(
-      "export:" +
+      (format === "png" ? "png:" : "export:") +
         JSON.stringify({
           ...nativeView(view, transparent),
           width,
@@ -165,6 +167,9 @@ export function nativePreview(
           viewport: [canvas.clientWidth, canvas.clientHeight],
         }),
     );
+    // An empty PNG batch can still gain coverage in later samples.
+    if (format === "png" && frame instanceof ArrayBuffer && !frame.byteLength)
+      return null;
     if (
       !(frame instanceof ArrayBuffer) ||
       frame.byteLength !== width * height * 4
@@ -355,12 +360,19 @@ export function nativePreview(
       let samples = tiled && progress.samples ? count : Math.min(count, 2);
       while (true) {
         progress.signal.throwIfAborted();
-        const frame = await pixels(view, output.canvas, transparent, samples);
+        const frame = await pixels(
+          view,
+          output.canvas,
+          transparent,
+          samples,
+          "png",
+        );
         progress.signal.throwIfAborted();
         if (!progress.samples && samples === 2)
           count = autoPngSamples(performance.now() - start);
         progress.update(samples / count);
         if (samples === count) {
+          if (!frame) throw emptyPng();
           output.putImageData(frame, 0, 0);
           watermark(output);
           return new Promise<Blob>((resolve, reject) =>
@@ -377,7 +389,11 @@ export function nativePreview(
       stopRefinement();
       return {
         async draw(view: View, output: CanvasRenderingContext2D) {
-          output.putImageData(await pixels(view, size, false, 1), 0, 0);
+          output.putImageData(
+            (await pixels(view, size, false, 1, "video"))!,
+            0,
+            0,
+          );
           watermark(output);
         },
       };

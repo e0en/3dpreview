@@ -8,6 +8,7 @@ mod accumulation;
 mod convergence;
 mod ground;
 mod motion;
+mod png;
 mod reference;
 pub use ground::Background;
 const SCENE: &str = include_str!("../../src/scene.wgsl");
@@ -265,7 +266,7 @@ impl Targets {
         let pitch = (size.width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
         let readback = d.create_buffer(&BufferDescriptor {
             label: None,
-            size: u64::from(pitch) * u64::from(size.height) + 4,
+            size: u64::from(pitch) * u64::from(size.height) + 256 * 8,
             usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -486,7 +487,7 @@ fn path_pipelines(device: &Device, print: &ShaderModule, detailed: bool) -> [Ren
 struct ShadeKey {
     detailed: bool,
     samples: u32,
-    effects: [(&'static str, f64); 6],
+    effects: [(&'static str, f64); 7],
 }
 
 impl ShadeKey {
@@ -507,6 +508,7 @@ impl ShadeKey {
             samples: if moving { 1 } else { 4 },
             effects: [
                 ("useTransmission", data[scene::TRANSMITTING] as f64),
+                ("traceInterfaces", f64::from(!moving)),
                 ("useSilk", f64::from(silk)),
                 ("useParticles", f64::from(particles)),
                 ("useGlitter", f64::from(flags & 1 != 0)),
@@ -546,6 +548,19 @@ impl ShadeKey {
         }
         cache.last().unwrap().1.clone()
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum FrameKind {
+    Render,
+    Preview,
+    Png,
+}
+
+#[derive(Default)]
+struct FrameStatus {
+    settled: bool,
+    visible: bool,
 }
 
 impl Renderer {
@@ -813,6 +828,14 @@ impl Renderer {
             &m.tools,
             &m.mixing.stacks,
         )?;
+        data[scene::SINGLE_MEDIUM] = f32::from(
+            data[scene::TRANSMITTING] > 0.
+                && m.tools.len() == 1
+                && !v.banana
+                && !v.blend
+                && !m.mixing.active()
+                && data[scene::MATERIALS + crate::layout::material::FINISH + 2] == 0.,
+        );
         if let Some(profile) = profile {
             data[scene::BEAD_PROFILE..scene::BEAD_PROFILE + 2].copy_from_slice(&profile);
         }
@@ -972,15 +995,30 @@ impl Renderer {
 
     /// Reuse the caller's RGBA storage across frames. Calls on one renderer are serialized.
     pub fn render_into(&self, m: &Model, v: &View, pixels: &mut Vec<u8>) -> Result<()> {
-        self.render_frame(m, v, pixels, false).map(|_| ())
+        self.render_frame(m, v, pixels, FrameKind::Render)
+            .map(|_| ())
     }
 
     /// Return the requested RGBA frame and whether further live refinement can stop.
     /// Explicit exports never use this hint.
     pub fn render_preview(&self, m: &Model, v: &View) -> Result<(Vec<u8>, bool)> {
         let mut pixels = Vec::new();
-        let settled = self.render_frame(m, v, &mut pixels, true)?;
+        let settled = self
+            .render_frame(m, v, &mut pixels, FrameKind::Preview)?
+            .settled;
         Ok((pixels, settled))
+    }
+
+    /// Return no image when the final PNG would contain only the background.
+    pub fn render_png(&self, m: &Model, v: &View) -> Result<Option<Vec<u8>>> {
+        let mut pixels = Vec::new();
+        let status = self.render_frame(m, v, &mut pixels, FrameKind::Png)?;
+        let visible = if v.transparent || v.background.is_none() {
+            pixels.chunks_exact(4).any(|pixel| pixel[3] != 0)
+        } else {
+            status.visible
+        };
+        Ok(visible.then_some(pixels))
     }
 
     fn render_frame(
@@ -988,8 +1026,9 @@ impl Renderer {
         m: &Model,
         v: &View,
         pixels: &mut Vec<u8>,
-        preview: bool,
-    ) -> Result<bool> {
+        kind: FrameKind,
+    ) -> Result<FrameStatus> {
+        let preview = kind == FrameKind::Preview;
         let d = &self.device;
         ensure!((1..=256).contains(&v.samples), "invalid sample count");
         let (width, height) = (v.width, v.height);
@@ -1038,11 +1077,13 @@ impl Renderer {
             && !v.transparent
             && v.background.is_some()
             && v.normal_debug == NormalDebug::Off;
-        let mut settled = false;
+        let mut status = FrameStatus::default();
         for tile in crate::tiles::plan(width, height, edge) {
-            settled = self.render_tile(m, v, tile, &mut cache, pixels, adaptive)?;
+            let result = self.render_tile(m, v, tile, &mut cache, pixels, adaptive, kind)?;
+            status.settled = result.settled;
+            status.visible |= result.visible;
         }
-        Ok(settled)
+        Ok(status)
     }
 
     fn upload_paths(
@@ -1107,7 +1148,8 @@ impl Renderer {
         cache: &mut Cache,
         pixels: &mut Vec<u8>,
         adaptive: bool,
-    ) -> Result<bool> {
+        kind: FrameKind,
+    ) -> Result<FrameStatus> {
         let d = &self.device;
         let limit = d.limits().max_texture_dimension_2d;
         let [width, height] = tile.extent;
@@ -1296,17 +1338,40 @@ impl Renderer {
             let p = r.pipeline(self, v.moving);
             (r, p, surface_groups(p, scene(p, None)))
         });
+        // A preview can request a few more samples at a time, leaving room
+        // for camera changes between batches. Never resume across tiles.
+        let check = kind == FrameKind::Png && !v.transparent && v.background.is_some();
+        let previous = saved.take();
+        let mut average = (samples > 1).then(|| {
+            previous
+                .filter(|a| {
+                    (!check || a.visible.is_some())
+                        && a.average.texture().size() == size
+                        && a.scene == data
+                        && a.completed < samples
+                        && a.transparent == v.transparent
+                })
+                .unwrap_or_else(|| {
+                    accumulation::Accumulation::new(self, targets, data, v.transparent)
+                })
+        });
+        let start = average.as_ref().map_or(0, |a| a.completed);
+        let mut visible = average.as_ref().and_then(|a| a.visible).unwrap_or(false);
+        let query = (check && !visible).then(|| png::Visibility::new(d, samples - start));
         let draw = |cmd: &mut CommandEncoder,
                     pipeline: &RenderPipeline,
                     color: &TextureView,
                     resolve_target: Option<&TextureView>,
                     z: Option<&TextureView>,
                     groups: &[BindGroup],
-                    range: std::ops::Range<u32>| {
+                    range: std::ops::Range<u32>,
+                    sample: u32| {
+            let coverage = query.as_ref().filter(|_| pipeline == shade);
             let first = range.start == 0;
             let last = range.end == DIVISIONS;
             let window = |n: u32| count * n as usize / DIVISIONS as usize;
             let mut pass = cmd.begin_render_pass(&RenderPassDescriptor {
+                occlusion_query_set: coverage.map(|q| &q.set),
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: color,
                     resolve_target: resolve_target.filter(|_| last),
@@ -1348,6 +1413,9 @@ impl Renderer {
             let roof = pipeline == &self.roof;
             let prepass = (first && pipeline == shade && !v.moving).then_some(depth);
             for stage in prepass.into_iter().chain([pipeline]) {
+                if stage == shade && coverage.is_some() {
+                    pass.begin_occlusion_query(sample - start);
+                }
                 pass.set_pipeline(stage);
                 if stage == depth {
                     pass.set_bind_group(0, &visibility, &[]);
@@ -1396,6 +1464,9 @@ impl Renderer {
             {
                 r.draw(&mut pass, p, groups);
             }
+            if coverage.is_some() {
+                pass.end_occlusion_query();
+            }
             if pipeline == shade
                 && v.normal_debug == NormalDebug::Off
                 && let Some((p, groups)) = &floor
@@ -1439,28 +1510,14 @@ impl Renderer {
                 None,
                 &[bindings],
                 0..DIVISIONS,
+                0,
             );
             *columns_ready = true;
         }
-        // A preview can request a few more samples at a time, leaving room
-        // for camera changes between batches. Never resume across tiles.
-        let previous = saved.take();
-        let mut average = (samples > 1).then(|| {
-            previous
-                .filter(|a| {
-                    a.average.texture().size() == size
-                        && a.scene == data
-                        && a.completed < samples
-                        && a.transparent == v.transparent
-                })
-                .unwrap_or_else(|| {
-                    accumulation::Accumulation::new(self, targets, data, v.transparent)
-                })
-        });
         let normals = [prepass];
 
         let pan = [data[scene::PAN], data[scene::PAN + 1]];
-        let start = average.as_ref().map_or(0, |a| a.completed);
+
         let measure = Instant::now();
         let parts = if adaptive {
             refinement_batches(*sample_ms)
@@ -1490,6 +1547,7 @@ impl Renderer {
                     Some(&targets.depth),
                     &normals,
                     (i * DIVISIONS / passes)..((i + 1) * DIVISIONS / passes),
+                    sample,
                 );
                 if parts > 0 {
                     self.flush(&mut cmd)?;
@@ -1507,6 +1565,7 @@ impl Renderer {
                     Some(&targets.shade_depth),
                     &bindings,
                     first..end,
+                    sample,
                 );
                 if split {
                     let elapsed = self.flush(&mut cmd)?;
@@ -1583,6 +1642,7 @@ impl Renderer {
                 None,
                 &[display],
                 0..DIVISIONS,
+                0,
             );
         }
         let pitch = (width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -1609,17 +1669,28 @@ impl Renderer {
             },
             size,
         );
+        if let Some(q) = &query {
+            q.resolve(&mut cmd, buffer);
+        }
         self.queue.submit([cmd.finish()]);
-        let (tx, rx) = std::sync::mpsc::channel();
-        buffer.slice(..).map_async(MapMode::Read, move |result| {
-            let _ = tx.send(result);
-        });
-        d.poll(PollType::Wait)?;
-        rx.recv()??;
+        let direct;
+        let strips;
+        let mapped: &[u8] = match png::map_read(d, buffer) {
+            Ok(()) => {
+                direct = Some(buffer.slice(..).get_mapped_range());
+                direct.as_deref().unwrap()
+            }
+            Err(e) if kind == FrameKind::Png && e.is::<BufferAsyncError>() => {
+                direct = None;
+                strips = self.read_strips(&targets.output, pitch, query.as_ref())?;
+                &strips
+            }
+            Err(e) => return Err(e),
+        };
         if adaptive {
             *sample_ms = measure.elapsed().as_secs_f64() * 1000. / f64::from(samples - start);
         }
-        let mapped = buffer.slice(..).get_mapped_range();
+        visible |= query.as_ref().is_some_and(|q| q.visible(mapped));
         let settled = compared && mapped[mapped.len() - 4..] == [0; 4];
         let [dx, dy] = tile.crop;
         let [cols, rows] = tile.size;
@@ -1641,8 +1712,10 @@ impl Renderer {
                 straighten_alpha(&mut pixels[offset..offset + src.len()]);
             }
         }
-        drop(mapped);
-        buffer.unmap();
+        if direct.is_some() {
+            drop(direct);
+            buffer.unmap();
+        }
         if tile.size == [v.width, v.height]
             && width * height <= Self::MAX_PREVIEW_PIXELS
             && let Some(mut acc) = average
@@ -1650,10 +1723,11 @@ impl Renderer {
             if settled {
                 acc.checkpoint = None;
             }
+            acc.visible = check.then_some(visible);
             acc.completed = samples;
             *saved = Some(acc);
         }
-        Ok(settled)
+        Ok(FrameStatus { settled, visible })
     }
 }
 
@@ -1744,8 +1818,14 @@ fn shader_overrides_match_web_presets() -> Result<()> {
             &[0],
             &Default::default(),
         )?;
-        for (name, value) in ShadeKey::new(&data, false, false).effects {
-            assert_eq!(expected[name].as_f64(), Some(value), "{name}");
+        for moving in [false, true] {
+            for (name, value) in ShadeKey::new(&data, false, moving).effects {
+                if name == "traceInterfaces" {
+                    assert_eq!(value, f64::from(!moving));
+                } else {
+                    assert_eq!(expected[name].as_f64(), Some(value), "{name}");
+                }
+            }
         }
     }
     Ok(())
@@ -1994,8 +2074,22 @@ fn tiled_stills_keep_full_frame_camera_and_coverage() -> Result<()> {
             ..Default::default()
         };
         let whole = gpu.render(&m, &view)?;
+        if background.is_some() {
+            let cache = gpu.cache.lock().unwrap();
+            let texture = &cache.targets.as_ref().unwrap().output;
+            let pitch = (width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
+            let strips = gpu.read_strips(texture, pitch, None)?;
+            for (row, expected) in strips
+                .chunks_exact(pitch as usize)
+                .zip(whole.chunks_exact(width as usize * 4))
+            {
+                assert_eq!(&row[..expected.len()], expected);
+            }
+        }
         view.tile_size = 256;
-        let tiled = gpu.render(&m, &view)?;
+        let tiled = gpu.render_png(&m, &view)?.expect("visible tiled model");
+        view.pan = [5., 0.];
+        assert!(gpu.render_png(&m, &view)?.is_none());
         assert_eq!(whole.len(), tiled.len());
         let error: u64 = whole
             .iter()

@@ -217,9 +217,37 @@ test(
     assert.ok(Math.abs(frames.at(-1).zoom - home.zoom) < 1e-6);
     await page.getByRole("button", { name: "Save PNG" }).click();
     const dialog = page.getByRole("dialog", { name: "Save PNG" });
-    await dialog
-      .getByRole("switch", { name: "Transparent background" })
-      .click();
+    await dialog.getByLabel("Resolution").selectOption("1280x720");
+    await dialog.getByLabel("Quality").selectOption("4");
+    await dialog.getByRole("button", { name: "Download" }).click();
+    await dialog.waitFor({ state: "hidden" });
+
+    await page.keyboard.down("Shift");
+    for (let i = 0; i < 2; i++) {
+      await page.mouse.move(220, 320);
+      await page.mouse.down();
+      await page.mouse.move(940, 320);
+      await page.mouse.up();
+    }
+    await page.keyboard.up("Shift");
+    await page.getByRole("button", { name: "Save PNG" }).click();
+    await dialog.getByLabel("Quality").selectOption("1");
+    for (const transparent of [false, true]) {
+      if (transparent)
+        await dialog
+          .getByRole("switch", { name: "Transparent background" })
+          .click();
+      await dialog.getByRole("button", { name: "Download" }).click();
+      await dialog.getByText(/The PNG is empty/).waitFor();
+    }
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await page.getByTitle("Fit view (0)").click();
+    await page.getByRole("button", { name: "Save PNG" }).click();
+    const transparent = dialog.getByRole("switch", {
+      name: "Transparent background",
+    });
+    if ((await transparent.getAttribute("aria-checked")) !== "true")
+      await transparent.click();
     await dialog.getByLabel("Resolution").selectOption("1280x720");
     await dialog.getByLabel("Quality").selectOption("4");
     await dialog.getByRole("button", { name: "Download" }).click();

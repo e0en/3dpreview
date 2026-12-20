@@ -10,7 +10,7 @@ import { checkpoints } from "./convergence";
 import convergence from "./convergence.wgsl?raw";
 import { compileCore, loadRenderCore } from "./core";
 import { pngStream } from "./bridge";
-import { PngExportError, unpackPixels } from "./png";
+import { emptyPng, PngExportError, unpackPixels } from "./png";
 
 import { markSize, watermark, pngCanvas, prepareWatermark } from "./watermark";
 import type { ExportProgress } from "./PreviewExport";
@@ -196,12 +196,6 @@ function modelVisibility(device: GPUDevice) {
       }
     },
   };
-}
-
-function emptyPng() {
-  return new PngExportError(
-    "The PNG is empty. Check the framing and visible filaments.",
-  );
 }
 
 function pngBands(width: number, height: number, signal?: AbortSignal) {

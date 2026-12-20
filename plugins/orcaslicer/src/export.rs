@@ -51,7 +51,7 @@ impl Drop for Upload {
 }
 
 impl Session {
-    pub fn export_frame(&mut self, text: &str) -> Result<Message> {
+    pub fn export_frame(&mut self, text: &str, png: bool) -> Result<Message> {
         let mut view: View = serde_json::from_str(text)?;
         ensure!(
             (1..=MAX_SIDE).contains(&view.width)
@@ -65,7 +65,11 @@ impl Session {
         view.moving = false;
         view.temporal = false;
         let (renderer, model) = self.renderer(&view)?;
-        let pixels = renderer.render(model, &view)?;
+        let pixels = if png {
+            renderer.render_png(model, &view)?.unwrap_or_default()
+        } else {
+            renderer.render(model, &view)?
+        };
         Ok(Message::Binary(pixels.into()))
     }
 }

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from run import BINARY, HERE, RELEASE, ROOT
 
-VERSION = "0.9.4"
+VERSION = "0.9.5"
 TAG = "cp312-cp312-manylinux_2_28_x86_64"
 WHEEL = RELEASE.parent / f"fdm_preview-{VERSION}-{TAG}.whl"
 WINDOWS_TAG = "cp312-cp312-win_amd64"

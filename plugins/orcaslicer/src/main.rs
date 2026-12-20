@@ -360,7 +360,12 @@ fn serve(
     loop {
         let result = match socket.read()? {
             Message::Close(_) => return Ok(()),
-            Message::Text(text) if text.starts_with("export:") => session.export_frame(&text[7..]),
+            Message::Text(text) if text.starts_with("export:") => {
+                session.export_frame(&text[7..], false)
+            }
+            Message::Text(text) if text.starts_with("png:") => {
+                session.export_frame(&text[4..], true)
+            }
             Message::Text(text) if text.starts_with("upload:") => {
                 upload = None;
                 export::Upload::new(output, &text[7..]).map(|file| {

@@ -23,6 +23,12 @@ let channels: Uint8ClampedArray | undefined;
 
 export class PngExportError extends Error {}
 
+export function emptyPng() {
+  return new PngExportError(
+    "The PNG is empty. Check the framing and visible filaments.",
+  );
+}
+
 // WebGPU pads copy rows to 256 bytes. PNG rows use straight-alpha RGBA.
 export function unpackPixels(
   source: Uint8Array,
