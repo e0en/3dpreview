@@ -105,8 +105,6 @@ type Tile = ReturnType<
 async function readPixels(device: GPUDevice, texture: GPUTexture, tile?: Tile) {
   const width = tile?.cols ?? texture.width,
     height = tile?.rows ?? texture.height;
-  // Some Chromium compositors return transparent black from drawImage(WebGPU).
-  // Queue the copy before the browser presents and discards this texture.
   const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
   const buffer = device.createBuffer({
     size: bytesPerRow * height,
@@ -1075,11 +1073,28 @@ export async function renderer(
       "still",
     );
   }
-  function exportTarget(
+  // Canvas textures belong to the compositor and can be discarded after
+  // presentation. Keep the PNG attachment alive through readback.
+  function pngTarget(
     size: { width: number; height: number } | undefined,
-    transparent = false,
+    transparent: boolean,
   ) {
     const { width, height } = size ?? nativeSize();
+    return {
+      video: false as const,
+      transparent,
+      size,
+      surface: device.createTexture({
+        size: [width, height],
+        format,
+        usage: canvasUsage,
+      }),
+      clientWidth: canvas.clientWidth,
+      clientHeight: canvas.clientHeight,
+    };
+  }
+  function videoSurface(size: { width: number; height: number }) {
+    const { width, height } = size;
     const surface = Object.assign(document.createElement("canvas"), {
       width,
       height,
@@ -1090,10 +1105,11 @@ export async function renderer(
       usage: canvasUsage,
       device,
       format,
-      alphaMode: transparent ? "premultiplied" : "opaque",
+      alphaMode: "opaque",
     });
     return {
-      transparent,
+      video: true as const,
+      transparent: false,
       size,
       surface,
       context,
@@ -1112,7 +1128,7 @@ export async function renderer(
     const { width, height } = size;
     const tiles = renderCore.pngTiles(width, height);
     const image = pngBands(width, height, progress.signal);
-    const target = exportTarget(
+    const target = pngTarget(
       { width: tiles[0].w, height: tiles[0].h },
       transparent,
     );
@@ -1139,19 +1155,18 @@ export async function renderer(
           id = generation;
           progress.update((i + (sample + 1) / total) / tiles.length);
         }
-        await image.add(device, target.context.getCurrentTexture(), tile);
+        await image.add(device, target.surface, tile);
         if (id !== generation) throw Error("Export interrupted");
       }
       return image.finish();
     } finally {
-      target.context.unconfigure();
+      target.surface.destroy();
       resetSamples();
     }
   }
   type Target =
-    | boolean
-    | (ReturnType<typeof exportTarget> & {
-        video?: boolean;
+    | false
+    | ((ReturnType<typeof pngTarget> | ReturnType<typeof videoSurface>) & {
         focusZ?: number;
         tile?: Tile;
       });
@@ -1181,24 +1196,23 @@ export async function renderer(
     if (isLost()) return;
     const pngSamples = progress?.samples ?? initialPngSamples;
     const cached = v === lastView ? previewSamples : 0;
-    const original = exporting === true && nativeSize();
-    // WebGPU discards presented canvas contents. Resolve the cached HDR frame again.
+    const png = exporting && !exporting.video ? exporting : undefined;
     if (
-      original &&
-      canvas.width === original.width &&
-      canvas.height === original.height &&
+      png &&
+      !png.size &&
+      !png.transparent &&
+      canvas.width === png.surface.width &&
+      canvas.height === png.surface.height &&
       (pngSamples ? cached === pngSamples : cached >= 16)
     ) {
       const cmd = device.createCommandEncoder();
-      const target = ctx.getCurrentTexture().createView();
+      const target = png.surface.createView();
       if (v.lens?.enabled && !normalDebug)
         postFocus().resolve(cmd, target, average ?? hdr);
       else present(cmd, target);
       device.queue.submit([cmd.finish()]);
-      return exportPng(device, ctx.getCurrentTexture(), progress?.signal);
+      return exportPng(device, png.surface, progress?.signal);
     }
-    const png =
-      exporting && (typeof exporting === "boolean" || !exporting.video);
     const auto = png && !pngSamples;
     let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
     // Keep the dimensions fixed across the whole accumulation.
@@ -1332,14 +1346,7 @@ export async function renderer(
         completed = previewSamples;
       } else {
         progress?.update(1);
-        return exportPng(
-          device,
-          (typeof exporting === "object"
-            ? exporting.context
-            : ctx
-          ).getCurrentTexture(),
-          progress?.signal,
-        );
+        return exportPng(device, png.surface, progress?.signal);
       }
     }
     if (total === 1 && !png && !(first instanceof Promise)) return;
@@ -2161,9 +2168,11 @@ export async function renderer(
         });
         configured = true;
       }
-      const target = (offscreen?.context ?? ctx)
-        .getCurrentTexture()
-        .createView();
+      const target = (
+        offscreen && !offscreen.video
+          ? offscreen.surface
+          : (offscreen?.context ?? ctx).getCurrentTexture()
+      ).createView();
       if (temporal) {
         // Keep the unblurred history for reprojection. Alpha holds depth here.
         const attachments: GPURenderPassColorAttachment[] = [
@@ -2265,27 +2274,23 @@ export async function renderer(
     ) {
       if (standard && Math.max(standard.width, standard.height) > 2048)
         return tiledPng(state, standard, transparent, progress);
-      const target =
-        standard || transparent
-          ? exportTarget(standard, transparent)
-          : undefined;
+      const target = pngTarget(standard, transparent);
       try {
-        const image = draw(state, false, target ?? true, progress);
+        const image = draw(state, false, target, progress);
         if (!image) throw Error("No preview");
         return await image;
       } finally {
-        target?.context.unconfigure();
+        target.surface.destroy();
       }
     },
     videoTarget(size: { width: number; height: number }, followLayer = false) {
-      const surface = exportTarget(size);
+      const surface = videoSurface(size);
       let directCopy: boolean | undefined;
       let pixels: ImageData | undefined;
       return {
         async draw(view: View, output: CanvasRenderingContext2D) {
           draw(view, false, {
             ...surface,
-            video: true,
             focusZ: followLayer ? heights[view.layer - 1] : undefined,
           });
           // Some compositors accept drawImage(WebGPU) but copy only black.

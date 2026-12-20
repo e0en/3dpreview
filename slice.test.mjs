@@ -3269,6 +3269,75 @@ test("WebGPU preview scheduling", async (t) => {
   });
   const url = server.resolvedUrls.local[0] + "?demo=twist-vase";
   await t.test(
+    "PNG readback uses a persistent render attachment for every tile",
+    async () => {
+      const probe = await browser.newPage({
+        serviceWorkers: "block",
+        locale: "en-US",
+      });
+      try {
+        await probe.addInitScript(() => {
+          GPUQueue.prototype.submit = () => {};
+          GPUQueue.prototype.onSubmittedWorkDone = async () => {};
+          Object.defineProperty(GPUDevice.prototype, "lost", {
+            get: () => new Promise(() => {}),
+          });
+          const textures = new WeakMap();
+          const view = GPUTexture.prototype.createView;
+          GPUTexture.prototype.createView = function (...args) {
+            const result = view.apply(this, args);
+            textures.set(result, this);
+            return result;
+          };
+          const canvases = new WeakSet();
+          const current = GPUCanvasContext.prototype.getCurrentTexture;
+          GPUCanvasContext.prototype.getCurrentTexture = function () {
+            const texture = current.call(this);
+            canvases.add(texture);
+            return texture;
+          };
+          let target;
+          const pass = GPUCommandEncoder.prototype.beginRenderPass;
+          GPUCommandEncoder.prototype.beginRenderPass = function (descriptor) {
+            target = textures.get(descriptor.colorAttachments[0]?.view);
+            return pass.call(this, descriptor);
+          };
+          window.copies = [];
+          GPUCommandEncoder.prototype.copyTextureToBuffer = function (
+            { texture },
+            { buffer },
+          ) {
+            window.copies.push(texture === target && !canvases.has(texture));
+            // Skip the GPU wait along with the scene submissions.
+            buffer.mapAsync = async () => {};
+            buffer.getMappedRange = () => new ArrayBuffer(buffer.size);
+          };
+        });
+        await probe.goto(url + "&aa=1&aaexport=1");
+        const dialog = probe.getByRole("dialog");
+        for (const resolution of ["native", "1280x720", "3840x2160"]) {
+          await probe.getByRole("button", { name: "Save PNG" }).click();
+          await dialog.getByLabel("Resolution").selectOption(resolution);
+          if (resolution === "1280x720")
+            await dialog
+              .getByRole("switch", { name: "Transparent background" })
+              .click();
+          const download = probe.waitForEvent("download");
+          await dialog.getByRole("button", { name: "Download" }).click();
+          await download;
+          const copies = await probe.evaluate(() => window.copies.splice(0));
+          assert.deepEqual(
+            copies,
+            Array(resolution === "3840x2160" ? 4 : 1).fill(true),
+            resolution,
+          );
+        }
+      } finally {
+        await probe.close();
+      }
+    },
+  );
+  await t.test(
     "a focused silhouette does not sharpen the blurred background beside it",
     async () => {
       const probe = await browser.newPage({ serviceWorkers: "block" });
