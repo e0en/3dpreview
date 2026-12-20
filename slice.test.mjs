@@ -3162,6 +3162,13 @@ test("WebGPU preview scheduling", async (t) => {
       window.attachments = [];
     }
     window.shadowBands = [];
+    window.shadowFilters = [];
+    const beginPass = GPUCommandEncoder.prototype.beginRenderPass;
+    GPUCommandEncoder.prototype.beginRenderPass = function (desc) {
+      if (desc.label === "Filter floor shadow")
+        window.shadowFilters.push(window.shadowBands.length);
+      return beginPass.call(this, desc);
+    };
     const configure = GPUCanvasContext.prototype.configure;
     GPUCanvasContext.prototype.configure = function (options) {
       window.configured = true;
@@ -3540,6 +3547,23 @@ test("WebGPU preview scheduling", async (t) => {
         [0, 384, 480, 96, 4],
       ]);
       assert.deepEqual(result.targets, [0, 0, 0, 0, 0, 2]);
+      assert.deepEqual(await page.evaluate(() => window.shadowFilters), []);
+    },
+  );
+  await t.test(
+    "opaque shadows build their mip chain after the last clipped row",
+    async () => {
+      await page.goto(
+        server.resolvedUrls.local[0] +
+          "?demo=benchy&shadowRows=128&shadeBatches=0&aa=1#interrupt",
+      );
+      await page.waitForFunction(() => !!window.resumeBatch);
+      await page.evaluate(() => window.resumeBatch());
+      await page.waitForFunction(() => window.shadowBands.length === 4);
+      assert.deepEqual(
+        await page.evaluate(() => window.shadowFilters),
+        Array(8).fill(4),
+      );
     },
   );
   await t.test(

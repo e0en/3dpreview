@@ -856,15 +856,64 @@ export async function renderer(
       }),
     ),
   );
-  const imageTarget = (width: number, height: number) =>
+  const imageTarget = (width: number, height: number, mipLevelCount = 1) =>
     device.createTexture({
+      mipLevelCount,
       size: [width, height],
       format: "rgba8unorm",
       usage:
         GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
   // Keep the shadow map in model space so camera moves reuse it.
-  const shadowMap = imageTarget(gridSize * 3, gridSize * 3);
+  const shadowSize = gridSize * 3;
+  const shadowMap = imageTarget(
+    shadowSize,
+    shadowSize,
+    Math.floor(Math.log2(shadowSize)) + 1,
+  );
+  const shadowLevels = Array.from(
+    { length: shadowMap.mipLevelCount },
+    (_, baseMipLevel) =>
+      shadowMap.createView({ baseMipLevel, mipLevelCount: 1 }),
+  );
+  const shadowFilter = lazy(() => {
+    const pipeline = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module, entryPoint: "screen" },
+      fragment: {
+        module,
+        entryPoint: "reduceShadow",
+        targets: [{ format: "rgba8unorm" }],
+      },
+    });
+    const linear = device.createSampler({
+      minFilter: "linear",
+      magFilter: "linear",
+    });
+    const groups = shadowLevels.slice(0, -1).map((resource) =>
+      device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 1, resource },
+          { binding: 4, resource: linear },
+        ],
+      }),
+    );
+    return (encoder: GPUCommandEncoder) => {
+      groups.forEach((group, i) => {
+        const pass = encoder.beginRenderPass({
+          label: "Filter floor shadow",
+          colorAttachments: [
+            { view: shadowLevels[i + 1], loadOp: "clear", storeOp: "store" },
+          ],
+        });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, group);
+        pass.draw(3);
+        pass.end();
+      });
+    };
+  });
   function groundBindings(texture: GPUTexture) {
     return device.createBindGroup({
       layout: groundLayout,
@@ -1742,7 +1791,7 @@ export async function renderer(
       const bake = encoder.beginRenderPass({
         colorAttachments: [
           {
-            view: shadowMap.createView(),
+            view: shadowLevels[0],
             loadOp: y ? "load" : "clear",
             storeOp: "store",
           },
@@ -1762,6 +1811,8 @@ export async function renderer(
         bake.draw(3);
       }
       bake.end();
+      // Only the final band has all the texels needed for floor bounce.
+      if (!transmitting && y + height === bandHeight) shadowFilter()(encoder);
     }
 
     async function renderShadowRows() {

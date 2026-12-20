@@ -206,9 +206,10 @@ fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32,sheen:bool)->vec3f 
     var ground=linear(s.background.rgb);
     if(s.background.w==1. && s.transmitting==0.){
       let q=origin-s.center.xyz;
-      let hit=q+ray*(max(0.,q.z+s.size.z)/(-ray.z));
+      let distance=max(0.,q.z+s.size.z)/(-ray.z);
+      let hit=q+ray*distance;
       let floorRGB=vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
-      ground*=floorRGB*groundLight(hit);
+      ground*=floorRGB*filteredGroundLight(hit,width*width*distance);
     }
     light=mix(light,ground,weight);
   }
@@ -605,9 +606,10 @@ override useCarbon:bool = true;
       if(cosine<=0.){continue;}
       let visibility=coneVisibility(origin,down,.60);
       let q=origin-s.center.xyz;
-      let hit=q+down*(max(0.,q.z+s.size.z)/elevation);
+      let distance=max(0.,q.z+s.size.z)/elevation;
+      let hit=q+down*distance;
       var ground=linear(s.background.rgb);
-      if(s.background.w>0.){ground*=groundLight(hit);}
+      if(s.background.w>0.){ground*=filteredGroundLight(hit,.48*distance);}
       bounce+=cosine*visibility*ground;
       blocked+=cosine*(1.-visibility);
       weight+=cosine;
@@ -843,12 +845,15 @@ fn opaqueFloorVisibility(p:vec3f,dir:vec3f)->f32 {
   return vec4f(incident/max(total,vec3f(.001)),1.);
 }
 fn groundLight(q:vec3f)->vec3f {
+  return filteredGroundLight(q,0.);
+}
+fn filteredGroundLight(q:vec3f,spread:f32)->vec3f {
   let coord=q.xy/(3.*s.size.w*s.center.w);
   if(s.transmitting==0.){
     let q=2.*coord;
     let outer=1.-.25/max(abs(q),vec2f(.5));
     let uv=.5+.5*sign(q)*select(abs(q),outer,abs(q)>vec2f(.5));
-    return textureSampleLevel(shadowMap,volumeSampler,uv,0.).rgb;
+    return textureSampleLevel(shadowMap,volumeSampler,uv,log2(max(1.,spread/s.center.w))).rgb;
   }
   let uv=coord+.5;
   let light=textureSampleLevel(shadowMap,volumeSampler,uv,0.).rgb;
@@ -1001,4 +1006,9 @@ struct OrbitResult { @location(0) color:vec4f, @location(1) sampleColor:vec4f }
     return OrbitResult(toneCutout(vec4f(rgb,current.a)),vec4f(color,depth));
   }
   return OrbitResult(vec4f(select(displayColor(rgb),srgb(rgb),current.a==0.),1.),vec4f(color,depth));
+}
+
+@fragment fn reduceShadow(@builtin(position) pos:vec4f)->@location(0) vec4f {
+  let size=max(textureDimensions(hdr)/2u,vec2u(1));
+  return textureSampleLevel(hdr,historySampler,pos.xy/vec2f(size),0.);
 }
