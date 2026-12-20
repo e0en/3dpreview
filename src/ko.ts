@@ -10,6 +10,10 @@ const labels: Record<string, string> = {
   "Demo link copied.": "예제 링크를 복사했습니다.",
   "Could not copy the link.": "링크를 복사하지 못했습니다.",
   "Copy demo link": "예제 링크 복사",
+  "The PNG is empty. Check the framing and visible filaments.":
+    "PNG에 모델이 보이지 않습니다. 구도와 필라멘트 표시 설정을 확인하세요.",
+  "The GPU could not render the PNG. Try a smaller size or reload.":
+    "GPU가 PNG를 렌더링하지 못했습니다. 크기를 줄이거나 새로고침해 보세요.",
   "Image copied.": "이미지를 복사했습니다.",
   "Copy image": "이미지 복사",
   Share: "공유",

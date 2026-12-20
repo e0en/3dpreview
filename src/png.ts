@@ -21,6 +21,8 @@ function straightChannels() {
 }
 let channels: Uint8ClampedArray | undefined;
 
+export class PngExportError extends Error {}
+
 // WebGPU pads copy rows to 256 bytes. PNG rows use straight-alpha RGBA.
 export function unpackPixels(
   source: Uint8Array,
@@ -42,12 +44,14 @@ export function unpackPixels(
     data.byteOffset,
     data.byteLength / 4,
   );
+  let coverage = 0;
   for (let y = 0; y < height; y++) {
     let dst = y * stride + xOffset;
     let src = y * (bytesPerRow / 4);
     for (let x = 0; x < width; x++, src++, dst++) {
       const pixel = pixels[src];
       const alpha = pixel >>> 24;
+      coverage |= alpha;
       if (alpha === 255) {
         output[dst] = bgra
           ? (pixel & 0xff00ff00) |
@@ -66,4 +70,5 @@ export function unpackPixels(
       }
     }
   }
+  return coverage !== 0;
 }

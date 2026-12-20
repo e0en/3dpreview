@@ -680,6 +680,15 @@ test("PNG readback skips row padding and converts canvas pixels to straight RGBA
   );
 });
 
+test("PNG coverage ignores padding and counts even faint edges", () => {
+  const source = new Uint8Array(512).fill(255);
+  source[3] = source[259] = 0;
+  const pixels = { width: 1, height: 2, data: new Uint8ClampedArray(8) };
+  assert.equal(unpackPixels(source, 256, false, pixels), false);
+  source[259] = 1;
+  assert.equal(unpackPixels(source, 256, false, pixels), true);
+});
+
 test("PNG bands place a cropped tile at the right column on every row", () => {
   const source = new Uint8Array(512);
   source.set([20, 30, 40, 255]);
@@ -3282,6 +3291,10 @@ test("WebGPU preview scheduling", async (t) => {
           Object.defineProperty(GPUDevice.prototype, "lost", {
             get: () => new Promise(() => {}),
           });
+          const scopes = [];
+          GPUDevice.prototype.pushErrorScope = (filter) => scopes.push(filter);
+          GPUDevice.prototype.popErrorScope = async () =>
+            scopes.pop() === window.failedScope ? new Error("GPU error") : null;
           const textures = new WeakMap();
           const view = GPUTexture.prototype.createView;
           GPUTexture.prototype.createView = function (...args) {
@@ -3310,13 +3323,26 @@ test("WebGPU preview scheduling", async (t) => {
             window.copies.push(texture === target && !canvases.has(texture));
             // Skip the GPU wait along with the scene submissions.
             buffer.mapAsync = async () => {};
-            buffer.getMappedRange = () => new ArrayBuffer(buffer.size);
+            buffer.getMappedRange = () => {
+              const data = new Uint8Array(buffer.size);
+              // Only the last 4K tile contains the model.
+              if (
+                !window.empty &&
+                (!window.tiled || window.copies.length === 4)
+              )
+                data[3] = 255;
+              return data.buffer;
+            };
           };
         });
         await probe.goto(url + "&aa=1&aaexport=1");
         const dialog = probe.getByRole("dialog");
         for (const resolution of ["native", "1280x720", "3840x2160"]) {
           await probe.getByRole("button", { name: "Save PNG" }).click();
+          await probe.evaluate(
+            (tiled) => (window.tiled = tiled),
+            resolution === "3840x2160",
+          );
           await dialog.getByLabel("Resolution").selectOption(resolution);
           if (resolution === "1280x720")
             await dialog
@@ -3332,6 +3358,25 @@ test("WebGPU preview scheduling", async (t) => {
             resolution,
           );
         }
+        await probe.evaluate(() => (window.empty = true));
+        await probe.getByRole("button", { name: "Save PNG" }).click();
+        await dialog.getByLabel("Resolution").selectOption("720x1280");
+        await dialog.getByRole("button", { name: "Download" }).click();
+        assert.match(
+          await dialog.getByRole("alert").innerText(),
+          /PNG is empty/,
+        );
+        await probe.evaluate(() => {
+          window.empty = false;
+          window.tiled = false;
+          window.failedScope = "validation";
+        });
+        await dialog.getByRole("button", { name: "Download" }).click();
+        await dialog.getByText(/GPU could not render/).waitFor();
+        await probe.evaluate(() => (window.failedScope = undefined));
+        const retry = probe.waitForEvent("download");
+        await dialog.getByRole("button", { name: "Download" }).click();
+        await retry;
       } finally {
         await probe.close();
       }

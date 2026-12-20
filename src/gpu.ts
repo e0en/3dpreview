@@ -10,7 +10,7 @@ import { checkpoints } from "./convergence";
 import convergence from "./convergence.wgsl?raw";
 import { compileCore, loadRenderCore } from "./core";
 import { pngStream } from "./bridge";
-import { unpackPixels } from "./png";
+import { PngExportError, unpackPixels } from "./png";
 
 import { markSize, watermark, pngCanvas, prepareWatermark } from "./watermark";
 import type { ExportProgress } from "./PreviewExport";
@@ -142,6 +142,7 @@ function pngBands(width: number, height: number, signal?: AbortSignal) {
   const tiles: Omit<Readback, "buffer">[] = [];
   let stream: ReturnType<typeof pngStream> | undefined;
   let y = 0;
+  let visible = false;
   return {
     async add(device: GPUDevice, texture: GPUTexture, tile?: Tile) {
       const { buffer, ...part } = await readPixels(device, texture, tile);
@@ -173,7 +174,7 @@ function pngBands(width: number, height: number, signal?: AbortSignal) {
             let x = 0;
             for (const t of tiles) {
               const offset = (y - first) * t.bytesPerRow;
-              unpackPixels(
+              const covered = unpackPixels(
                 t.bytes.subarray(offset),
                 t.bytesPerRow,
                 t.bgra,
@@ -181,9 +182,15 @@ function pngBands(width: number, height: number, signal?: AbortSignal) {
                 width,
                 x,
               );
+              visible ||= covered;
               x += t.width;
             }
             if (y + rows === height) {
+              // A transparent tile can be empty even when the full scene is visible.
+              if (!visible)
+                throw new PngExportError(
+                  "The PNG is empty. Check the framing and visible filaments.",
+                );
               const ctx = pngCanvas(width, rows);
               ctx.putImageData(new ImageData(data, width, rows), 0, 0);
               watermark(ctx, size);
@@ -2272,15 +2279,37 @@ export async function renderer(
       transparent: boolean,
       progress: ExportProgress,
     ) {
-      if (standard && Math.max(standard.width, standard.height) > 2048)
-        return tiledPng(state, standard, transparent, progress);
-      const target = pngTarget(standard, transparent);
-      try {
-        const image = draw(state, false, target, progress);
-        if (!image) throw Error("No preview");
-        return await image;
-      } finally {
-        target.surface.destroy();
+      // A rejected WebGPU command can still leave a readable, zero-filled buffer.
+      const scopes = ["validation", "out-of-memory", "internal"] as const;
+      for (const filter of scopes) device.pushErrorScope(filter);
+      const result = await renderPng().then(
+        (blob) => ({ blob }),
+        (failure: unknown) => ({ failure }),
+      );
+      const errors = await Promise.all(
+        scopes.map(() => device.popErrorScope()),
+      );
+      progress.signal.throwIfAborted();
+      const error = errors.find(Boolean);
+      if (error)
+        throw new PngExportError(
+          "The GPU could not render the PNG. Try a smaller size or reload.",
+          { cause: error },
+        );
+      if ("failure" in result) throw result.failure;
+      return result.blob;
+
+      async function renderPng() {
+        if (standard && Math.max(standard.width, standard.height) > 2048)
+          return tiledPng(state, standard, transparent, progress);
+        const target = pngTarget(standard, transparent);
+        try {
+          const image = draw(state, false, target, progress);
+          if (!image) throw Error("No preview");
+          return await image;
+        } finally {
+          target.surface.destroy();
+        }
       }
     },
     videoTarget(size: { width: number; height: number }, followLayer = false) {

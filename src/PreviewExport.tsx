@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "./i18n";
 import { aspectLabel, fps, videoSize, standardSizes } from "./turntable";
+import { PngExportError } from "./png";
 import { prepareWatermark } from "./watermark";
 import type { usePreview } from "./PreviewPanel";
 import type { View } from "./material";
@@ -178,9 +179,15 @@ export function usePreviewExport(
           update: setFraction,
         });
         if (action === "copy") {
-          await navigator.clipboard.write([
-            new ClipboardItem({ "image/png": image }),
+          // Keep the render session active if the clipboard rejects before the GPU finishes.
+          const [rendered, copied] = await Promise.allSettled([
+            image,
+            navigator.clipboard.write([
+              new ClipboardItem({ "image/png": image }),
+            ]),
           ]);
+          if (rendered.status === "rejected") throw rendered.reason;
+          if (copied.status === "rejected") throw copied.reason;
           signal.throwIfAborted();
           notify("Image copied.");
           exportDialog.current?.close();
@@ -232,6 +239,7 @@ export function usePreviewExport(
       );
     } catch (e) {
       if (signal.aborted) exportDialog.current?.close();
+      else if (e instanceof PngExportError) setExportError(e.message);
       else if (action === "copy")
         setExportError("Could not copy the image. Save the PNG instead.");
       else if (png)
