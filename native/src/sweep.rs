@@ -119,6 +119,29 @@ impl Model {
             self.segments[start][9] = angle;
             self.segments.last_mut().unwrap()[10] = angle;
         }
+        // The camera must include the sides of each bead. Joins and the
+        // closing seam can change both endpoint directions during emission.
+        for segment in &self.segments[start..] {
+            for (i, width, angle) in [(0, segment[6], segment[9]), (3, segment[13], segment[10])] {
+                let x = f64::from(segment[i]);
+                let y = f64::from(segment[i + 1]);
+                let radius = 0.5 * f64::from(width);
+                if x - radius >= self.low.x
+                    && x + radius <= self.high.x
+                    && y - radius >= self.low.y
+                    && y + radius <= self.high.y
+                {
+                    continue;
+                }
+                let (sin, cos) = f64::from(angle).sin_cos();
+                let dx = radius * sin.abs();
+                let dy = radius * cos.abs();
+                self.low.x = self.low.x.min(x - dx);
+                self.low.y = self.low.y.min(y - dy);
+                self.high.x = self.high.x.max(x + dx);
+                self.high.y = self.high.y.max(y + dy);
+            }
+        }
         self.run = run + 1;
         Ok(())
     }
@@ -154,5 +177,21 @@ fn outer_run_sign_survives_zero_and_inner_wall_switches() -> Result<()> {
         );
     }
     assert_eq!(m.segments().len(), 21);
+    Ok(())
+}
+
+#[test]
+fn camera_bounds_follow_the_swept_width_at_each_end() -> Result<()> {
+    let mut model = Model::default();
+    let path = [(2., 3., 0.4), (5., 7., 0.8)].map(|(x, y, w)| Station {
+        p: DVec3::new(x, y, 0.3),
+        w,
+        h: 0.2,
+    });
+    let mut distance = 0.;
+    model.sweep(&path, 0, Feature::Other, true, Some(&mut distance))?;
+    // A 3-4-5 segment has a lateral unit vector of (-0.8, 0.6).
+    assert!(model.low.abs_diff_eq(DVec3::new(1.84, 2.88, 0.1), 1e-6));
+    assert!(model.high.abs_diff_eq(DVec3::new(5.32, 7.24, 0.3), 1e-6));
     Ok(())
 }

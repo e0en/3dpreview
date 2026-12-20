@@ -709,6 +709,8 @@ test("fit follows the rotating paths rather than empty bounding box corners", ()
   model.framing = slicer(binary).rotationBounds(model);
   assert.equal(model.framing.el, 38);
   assert.ok(model.framing.width > 20 && model.framing.width < 21);
+  const span = Math.max(...model.high.map((x, i) => x - model.low[i]));
+  assert.ok(span > 20 && span < 21);
   for (const [w, h] of [
     [400, 700],
     [900, 600],
@@ -718,8 +720,8 @@ test("fit follows the rotating paths rather than empty bounding box corners", ()
     const zoom = fitZoom(model, w, h);
     const frame = cameraFrame({ x: 0, y: 0, zoom }, w, h);
     const fill = Math.max(
-      model.framing.width / (40 * frame.halfWidth),
-      model.framing.height / (40 * frame.halfHeight),
+      model.framing.width / (2 * span * frame.halfWidth),
+      model.framing.height / (2 * span * frame.halfHeight),
     );
     assert.ok(Math.abs(fill - (h < 450 ? 0.76 : 0.82)) < 1e-6);
   }
@@ -1966,7 +1968,7 @@ test(
       assert.equal(bin.layers, 231);
       assert.deepEqual(
         bin.high.map((x, i) => +(x - bin.low[i]).toFixed(1)),
-        [41.2, 41.2, 46.2],
+        [41.6, 41.6, 46.2],
       );
       assert.ok(bin.finite);
     });
