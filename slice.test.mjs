@@ -3293,8 +3293,11 @@ test("WebGPU preview scheduling", async (t) => {
           });
           const scopes = [];
           GPUDevice.prototype.pushErrorScope = (filter) => scopes.push(filter);
-          GPUDevice.prototype.popErrorScope = async () =>
-            scopes.pop() === window.failedScope ? new Error("GPU error") : null;
+          GPUDevice.prototype.popErrorScope = async () => {
+            if (scopes.pop() !== window.failedScope) return null;
+            if (window.failOnce) window.failedScope = undefined;
+            return new Error("GPU error");
+          };
           const copy = GPUCommandEncoder.prototype.copyBufferToBuffer;
           GPUCommandEncoder.prototype.copyBufferToBuffer = function (
             source,
@@ -3335,19 +3338,21 @@ test("WebGPU preview scheduling", async (t) => {
           };
           window.copies = [];
           GPUCommandEncoder.prototype.copyTextureToBuffer = function (
-            { texture },
+            { texture, origin },
             { buffer },
+            size,
           ) {
+            window.regions?.push({ origin, size, bytes: buffer.size });
             window.copies.push(texture === target && !canvases.has(texture));
             // Skip the GPU wait along with the scene submissions.
-            buffer.mapAsync = async () => {};
+            buffer.mapAsync = async () => {
+              if (window.copies.length === window.failMap)
+                throw new DOMException("Read failed", "OperationError");
+            };
             buffer.getMappedRange = () => {
               const data = new Uint8Array(buffer.size);
               // Only the last 4K tile contains the model.
-              if (
-                !window.empty &&
-                (!window.tiled || window.copies.length === 4)
-              )
+              if (!window.empty && (!window.tiled || window.copies.length >= 4))
                 data[3] = 255;
               return data.buffer;
             };
@@ -3376,6 +3381,32 @@ test("WebGPU preview scheduling", async (t) => {
             resolution,
           );
         }
+        // Lose only the bottom-right tile. Its retry must keep both crop offsets.
+        await probe.evaluate(() => {
+          window.regions = [];
+          window.failMap = 4;
+        });
+        await probe.getByRole("button", { name: "Save PNG" }).click();
+        const recovered = probe.waitForEvent("download");
+        await dialog.getByRole("button", { name: "Download" }).click();
+        await recovered;
+        const regions = await probe.evaluate(() => {
+          window.failMap = undefined;
+          return window.regions.splice(0);
+        });
+        const {
+          origin: [left, top],
+          size: [width, height],
+        } = regions[3];
+        assert.ok(left > 0 && top > 0);
+        let row = top;
+        for (const { origin, size, bytes } of regions.slice(4)) {
+          assert.deepEqual(origin, [left, row]);
+          assert.equal(size[0], width);
+          assert.ok(bytes <= 1024 * 1024);
+          row += size[1];
+        }
+        assert.equal(row, top + height);
         await probe.evaluate(() => (window.backgroundOnly = true));
         await probe.getByRole("button", { name: "Save PNG" }).click();
         await dialog
@@ -3401,14 +3432,20 @@ test("WebGPU preview scheduling", async (t) => {
         await probe.evaluate(() => {
           window.empty = false;
           window.tiled = false;
+          window.regions = [];
           window.failedScope = "validation";
         });
         await dialog.getByRole("button", { name: "Download" }).click();
         await dialog.getByText(/GPU could not render/).waitFor();
-        await probe.evaluate(() => (window.failedScope = undefined));
+        assert.equal(await probe.evaluate(() => window.regions.length), 2);
+        await probe.evaluate(() => {
+          window.failOnce = true;
+          window.regions = [];
+        });
         const retry = probe.waitForEvent("download");
         await dialog.getByRole("button", { name: "Download" }).click();
         await retry;
+        assert.ok(await probe.evaluate(() => window.regions.length > 1));
       } finally {
         await probe.close();
       }

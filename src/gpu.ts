@@ -102,10 +102,20 @@ function lazy<T>(create: () => T) {
 type Tile = ReturnType<
   Awaited<ReturnType<typeof loadRenderCore>>["pngTiles"]
 >[number];
-async function readPixels(device: GPUDevice, texture: GPUTexture, tile?: Tile) {
+type PixelRegion = Pick<Tile, "left" | "top" | "cols" | "rows">;
+type Readback = Awaited<ReturnType<typeof readPixels>>;
+type PngReadback = Omit<Readback, "buffer"> & { buffer?: GPUBuffer };
+function paddedRowBytes(width: number) {
+  return Math.ceil((width * 4) / 256) * 256;
+}
+async function readPixels(
+  device: GPUDevice,
+  texture: GPUTexture,
+  tile?: PixelRegion,
+) {
   const width = tile?.cols ?? texture.width,
     height = tile?.rows ?? texture.height;
-  const bytesPerRow = Math.ceil((width * 4) / 256) * 256;
+  const bytesPerRow = paddedRowBytes(width);
   const buffer = device.createBuffer({
     size: bytesPerRow * height,
     usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
@@ -199,19 +209,17 @@ function pngBands(width: number, height: number, signal?: AbortSignal) {
   const markTop = height - Math.ceil(2.25 * size) - Math.round(size);
   // Limit each synchronous compression step to 1 MiB except for the mark.
   const stripRows = Math.max(1, Math.floor((1024 * 1024) / (4 * width)));
-  type Readback = Awaited<ReturnType<typeof readPixels>>;
   const tiles: Omit<Readback, "buffer">[] = [];
   let stream: ReturnType<typeof pngStream> | undefined;
   let y = 0;
   let visible = false;
   return {
-    async add(device: GPUDevice, texture: GPUTexture, tile?: Tile) {
-      const { buffer, ...part } = await readPixels(device, texture, tile);
+    async add({ buffer, ...part }: PngReadback, tile?: Tile) {
       try {
         // Hold only one GPU readback buffer. Earlier columns wait in CPU
         // memory until the rightmost tile completes the scanlines.
         if (tile && tile.x + tile.left + tile.cols < width) {
-          tiles.push({ ...part, bytes: part.bytes.slice() });
+          tiles.push(buffer ? { ...part, bytes: part.bytes.slice() } : part);
           return;
         }
         tiles.push(part);
@@ -268,7 +276,7 @@ function pngBands(width: number, height: number, signal?: AbortSignal) {
         }
         tiles.length = 0;
       } finally {
-        buffer.destroy();
+        buffer?.destroy();
       }
     },
     finish() {
@@ -277,14 +285,11 @@ function pngBands(width: number, height: number, signal?: AbortSignal) {
     },
   };
 }
-async function exportPng(
-  device: GPUDevice,
-  texture: GPUTexture,
-  signal?: AbortSignal,
-) {
-  const png = pngBands(texture.width, texture.height, signal);
-  await png.add(device, texture);
-  return png.finish();
+function pngFailure(cause: unknown) {
+  return new PngExportError(
+    "The GPU could not render the PNG. Try a smaller size or reload.",
+    { cause },
+  );
 }
 
 const columnWidth = 768;
@@ -1184,6 +1189,93 @@ export async function renderer(
     };
   }
 
+  // A rejected command can still leave a readable, zero-filled buffer. Scope
+  // each copy separately so a recovered copy doesn't mask a rendering error.
+  async function checkedPng<T>(
+    signal: AbortSignal | undefined,
+    run: () => Promise<T>,
+  ) {
+    const scopes = ["validation", "out-of-memory", "internal"] as const;
+    for (const filter of scopes) device.pushErrorScope(filter);
+    const result = await run().then(
+      (value) => ({ value }),
+      (failure: unknown) => ({ failure }),
+    );
+    const errors = await Promise.all(scopes.map(() => device.popErrorScope()));
+    signal?.throwIfAborted();
+    if (isLost())
+      throw new PngExportError(
+        "The graphics device disconnected. Reload to try again.",
+      );
+    const error = errors.find(Boolean);
+    if (error) throw pngFailure(error);
+    if ("failure" in result) throw result.failure;
+    return result.value;
+  }
+
+  async function readPngPixels(
+    texture: GPUTexture,
+    signal?: AbortSignal,
+    tile?: Tile,
+  ): Promise<PngReadback> {
+    async function copy(region?: PixelRegion) {
+      let part: Readback | undefined;
+      try {
+        return await checkedPng(signal, async () => {
+          part = await readPixels(device, texture, region);
+          return part;
+        });
+      } catch (error) {
+        part?.buffer.destroy();
+        if (signal?.aborted || error instanceof PngExportError) throw error;
+        throw pngFailure(error);
+      }
+    }
+
+    try {
+      return await copy(tile);
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (isLost()) throw error;
+    }
+
+    // Retry only this tile, before any of its rows reach the encoder.
+    // A smaller staging buffer can succeed under GPU memory pressure.
+    const width = tile?.cols ?? texture.width;
+    const height = tile?.rows ?? texture.height;
+    const bytesPerRow = paddedRowBytes(width);
+    const bytes = new Uint8Array(bytesPerRow * height);
+    const step = Math.max(1, Math.floor((1024 * 1024) / bytesPerRow));
+    for (let y = 0; y < height; y += step) {
+      signal?.throwIfAborted();
+      const part = await copy({
+        left: tile?.left ?? 0,
+        top: (tile?.top ?? 0) + y,
+        cols: width,
+        rows: Math.min(step, height - y),
+      });
+      try {
+        bytes.set(part.bytes, y * bytesPerRow);
+      } finally {
+        part.buffer.destroy();
+      }
+    }
+    return {
+      bytes,
+      bytesPerRow,
+      width,
+      height,
+      bgra: texture.format === "bgra8unorm",
+    };
+  }
+
+  async function exportPng(texture: GPUTexture, signal?: AbortSignal) {
+    const png = pngBands(texture.width, texture.height, signal);
+    const pixels = await readPngPixels(texture, signal);
+    await png.add(pixels);
+    return png.finish();
+  }
+
   type Progress = ExportProgress;
   async function tiledPng(
     v: View,
@@ -1222,7 +1314,12 @@ export async function renderer(
           id = generation;
           progress.update((i + (sample + 1) / total) / tiles.length);
         }
-        await image.add(device, target.surface, tile);
+        const pixels = await readPngPixels(
+          target.surface,
+          progress.signal,
+          tile,
+        );
+        await image.add(pixels, tile);
         if (id !== generation) throw Error("Export interrupted");
       }
       return image.finish();
@@ -1278,7 +1375,7 @@ export async function renderer(
         postFocus().resolve(cmd, target, average ?? hdr);
       else present(cmd, target);
       device.queue.submit([cmd.finish()]);
-      return exportPng(device, png.surface, progress?.signal);
+      return exportPng(png.surface, progress?.signal);
     }
     const auto = png && !pngSamples;
     let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
@@ -1413,7 +1510,7 @@ export async function renderer(
         completed = previewSamples;
       } else {
         progress?.update(1);
-        return exportPng(device, png.surface, progress?.signal);
+        return exportPng(png.surface, progress?.signal);
       }
     }
     if (total === 1 && !png && !(first instanceof Promise)) return;
@@ -2343,30 +2440,11 @@ export async function renderer(
       transparent: boolean,
       progress: ExportProgress,
     ) {
-      // A rejected WebGPU command can still leave a readable, zero-filled buffer.
-      const scopes = ["validation", "out-of-memory", "internal"] as const;
-      for (const filter of scopes) device.pushErrorScope(filter);
-      let blob: Blob | undefined;
-      let failure: unknown;
-      try {
-        blob = await renderPng();
+      return checkedPng(progress.signal, async () => {
+        const blob = await renderPng();
         if (!transparent) await visibility.check();
-      } catch (error) {
-        failure = error;
-        blob = undefined;
-      }
-      const errors = await Promise.all(
-        scopes.map(() => device.popErrorScope()),
-      );
-      progress.signal.throwIfAborted();
-      const error = errors.find(Boolean);
-      if (error)
-        throw new PngExportError(
-          "The GPU could not render the PNG. Try a smaller size or reload.",
-          { cause: error },
-        );
-      if (!blob) throw failure;
-      return blob;
+        return blob;
+      });
 
       async function renderPng() {
         if (standard && Math.max(standard.width, standard.height) > 2048)
