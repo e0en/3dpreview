@@ -4076,3 +4076,23 @@ test("density bounds keep padding on thin axes and reserve ColorMix storage", ()
   assert.equal(densityLayout(low, high, false, 768).words, 768 ** 2 * 12);
   assert.deepEqual(densityLayout(low, high, true, 0).cells, [160, 160, 160]);
 });
+
+test("single-tool volumes omit slot tags and only allocate dye for filtered transmission", () => {
+  const low = [0, 0, 0],
+    high = [40, 40, 40];
+  const slab = densityLayout(low, high, true, 0, {
+    singleTool: true,
+    singleMedium: true,
+  });
+  assert.equal(slab.words, 160 ** 3);
+  assert.equal(slab.needsDye, false);
+  const particles = densityLayout(low, high, true, 0, { singleTool: true });
+  assert.equal(particles.words, slab.words);
+  assert.equal(particles.needsDye, true);
+  const mixed = densityLayout(low, high, true, 768);
+  assert.equal(mixed.words, 2 * slab.words);
+  assert.equal(mixed.needsDye, true);
+  const opaque = densityLayout(low, high, false, 0, { singleTool: true });
+  assert.equal(opaque.words, 165 ** 3);
+  assert.equal(opaque.needsDye, false);
+});

@@ -1,8 +1,9 @@
 // Accumulate deposited volume in fixed point. The path and scene inputs
 // use the same layout as the instanced WebGPU vertex buffers.
 // Separate reductions avoid the compare-exchange loop in Safari's Metal shader.
-struct Voxel { amount:atomic<u32>, strongest:atomic<u32> }
-@group(0) @binding(0) var<storage,read_write> mass:array<Voxel>;
+// Slot zero needs only mass. Multi-tool and fruit scenes append a second
+// plane with the strongest contribution at each voxel.
+@group(0) @binding(0) var<storage,read_write> mass:array<atomic<u32>>;
 @group(0) @binding(1) var<storage,read> segments:array<f32>;
 @group(0) @binding(2) var<uniform> scene:Scene;
 
@@ -52,12 +53,14 @@ fn deposit(@builtin(global_invocation_id) id:vec3u) {
 fn addMass(cell:vec3i,size:vec3i,amount:u32,slot:u32){
   if(amount==0u||any(cell<vec3i(0))||any(cell>=vec3i(size))){return;}
   let i=cell.x+size.x*(cell.y+size.y*cell.z);
-  if(atomicLoad(&mass[i].amount)<16384u){
-    atomicAdd(&mass[i].amount,amount);
+  if(atomicLoad(&mass[i])<16384u){
+    atomicAdd(&mass[i],amount);
   }
+  let count=u32(size.x*size.y*size.z);
+  if(arrayLength(&mass)==count){return;}
   // Even a saturated voxel may receive a stronger material for reflections.
   let tag=(min(2047u,amount>>3u)<<6u)|slot;
-  atomicMax(&mass[i].strongest,tag);
+  atomicMax(&mass[count+u32(i)],tag);
 }
 
 @group(0) @binding(3) var outputVolume:texture_storage_3d<rgba8unorm,write>;
@@ -74,7 +77,7 @@ fn fill(@builtin(global_invocation_id) id:vec3u,
     let c=id-local+vec3u(i%6u,(i/6u)%6u,i/36u)-1u;
     var value=0.;
     if(all(c<size)){
-      value=min(1.,f32(atomicLoad(&mass[c.x+size.x*(c.y+size.y*c.z)].amount))/16384.);
+      value=min(1.,f32(atomicLoad(&mass[c.x+size.x*(c.y+size.y*c.z)]))/16384.);
     }
     tile[i]=value;
   }
@@ -90,7 +93,11 @@ fn fill(@builtin(global_invocation_id) id:vec3u,
       sum+=weight*(tile[row]+4.*tile[row+1u]+tile[row+2u]);
     }
   }
-  let slot=atomicLoad(&mass[id.x+size.x*(id.y+size.y*id.z)].strongest)&63u;
+  let count=size.x*size.y*size.z;
+  var slot=0u;
+  if(arrayLength(&mass)>count){
+    slot=atomicLoad(&mass[count+id.x+size.x*(id.y+size.y*id.z)])&63u;
+  }
   textureStore(outputVolume,id,vec4f(tile[center],sum/216.,f32(slot)/255.,select(0.,1.,slot==32u)));
 }
 @compute @workgroup_size(4,4,4)

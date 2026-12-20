@@ -1609,18 +1609,16 @@ export async function renderer(
     const transmitting = writeMaterials(u, model, v, renderCore);
 
     // A single uncalibrated material can shade floor rays directly from its slab.
+    const singleTool = model.tools.length === 1 && !banana;
     const singleMedium =
-      transmitting &&
-      model.tools.length === 1 &&
-      !banana &&
-      !v.blend &&
-      !v.materials[0].particles;
+      transmitting && singleTool && !v.blend && !v.materials[0].particles;
     u[s.singleMedium] = Number(singleMedium);
     const grid = densityLayout(
       low,
       high,
       transmitting,
       useColumns ? columnWidth : 0,
+      { singleTool, singleMedium },
     );
     if (!transmitting) {
       u[s.center + 3] = grid.pitch;
@@ -1629,6 +1627,7 @@ export async function renderer(
     if (
       !volume ||
       grid.words !== volume.words ||
+      grid.needsDye !== !!volume.fillTransmission ||
       grid.cells.some((n, i) => n !== volume.cells[i])
     ) {
       volume?.destroy();
@@ -1777,7 +1776,7 @@ export async function renderer(
       : "";
     const shadowMaterial = singleMedium ? "slab/" + dyeKey : dyeKey;
     if (transmissionKey !== shadowMaterial) {
-      if (transmitting && !singleMedium) volume.fillTransmission(cmd);
+      volume.fillTransmission?.(cmd);
       transmissionKey = shadowMaterial;
       shadowLight = -1;
     }

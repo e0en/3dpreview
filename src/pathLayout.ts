@@ -12,6 +12,7 @@ export function densityLayout(
   high: number[],
   transmitting: boolean,
   columnWidth: number,
+  { singleTool = false, singleMedium = false } = {},
 ) {
   const extent = high.map((v, i) => Math.max(1, v - low[i]));
   const pitch = Math.max(...extent) / gridSize;
@@ -20,8 +21,8 @@ export function densityLayout(
   );
   // ColorMix reuses the deposit buffer for twelve packed layers per column.
   const words = Math.max(
-    2 * cells[0] * cells[1] * cells[2],
+    (singleTool && !columnWidth ? 1 : 2) * cells[0] * cells[1] * cells[2],
     12 * columnWidth ** 2,
   );
-  return { cells, pitch, words };
+  return { cells, pitch, words, needsDye: transmitting && !singleMedium };
 }
