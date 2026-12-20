@@ -3454,8 +3454,11 @@ test("WebGPU preview scheduling", async (t) => {
         await page.locator(".status").innerText(),
         "Drawing preview…",
       );
+      const save = page.getByRole("button", { name: "Save PNG" });
+      assert.ok(await save.isDisabled());
       await page.evaluate(() => window.presentFirst());
       await spinner.waitFor({ state: "detached" });
+      assert.ok(await save.isEnabled());
     },
   );
   await t.test(

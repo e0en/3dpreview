@@ -716,7 +716,7 @@ function App() {
   const pending = useRef<File | undefined>(undefined);
   const basename = file?.replace(/\.[^.]+$/, "") || demo.id;
   const { exportModal, exportType, videoButton, save } = usePreviewExport(
-    preview,
+    { ...preview, busy: busy || !firstFrame },
     session,
     gpu,
     basename,
