@@ -1,0 +1,81 @@
+name: Orca Cloud
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+concurrency:
+  group: orcacloud-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  orcacloud:
+    if: startsWith(github.event.release.tag_name, 'orcaslicer-v') && !github.event.release.prerelease
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ORCA_RELEASE_TAG: ${{ github.event.release.tag_name }}
+      PLUGIN_ID: ${{ vars.ORCACLOUD_PLUGIN_ID }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Download published wheels and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$PLUGIN_ID" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "::error::Check ORCACLOUD_PLUGIN_ID"; exit 1; }
+          [[ "$ORCA_RELEASE_TAG" =~ ^orcaslicer-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$GITHUB_REF" == "refs/tags/$ORCA_RELEASE_TAG" ]]
+          version="${ORCA_RELEASE_TAG#orcaslicer-v}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          gh release download "$ORCA_RELEASE_TAG" --dir dist \
+            --pattern "fdm_preview-${version}-cp312-cp312-*.whl" \
+            --pattern "fdm_preview-${version}-cp312-cp312-*.whl.sha256"
+      - name: Prepare the tested wheels for Plugin Hub
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          test "$(find . -type f | wc -l)" -eq 6
+          prepare() {
+            local wheel="fdm_preview-${VERSION}-cp312-cp312-$1.whl"
+            sha256sum "$wheel" | diff - "$wheel.sha256"
+            mv "$wheel" "fdm_preview-${VERSION}-cp312-cp312-$2.whl"
+          }
+          prepare manylinux_2_28_x86_64 linux_x86_64
+          prepare win_amd64 win_x86_64
+          prepare macosx_12_0_universal2 macosx_universal
+          test "$(du -cb ./*.whl | tail -1 | cut -f1)" -le 100000000
+      - name: Publish the GitHub release to Orca Cloud
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          metadata=$(gh release view "$ORCA_RELEASE_TAG" --json body |
+            jq -ce --arg v "$VERSION" '{version: $v, changelog: (.body // "")[:4000]}')
+          token=$(curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -er '.value | select(length > 0)')
+          echo "::add-mask::$token"
+          args=(--form-string "metadata=$metadata")
+          for suffix in linux_x86_64 win_x86_64 macosx_universal; do
+            args+=(-F "files=@fdm_preview-${VERSION}-cp312-cp312-$suffix.whl")
+          done
+          status=$(curl -sS -o "$RUNNER_TEMP/orcacloud.json" -w '%{http_code}' \
+            -H "Authorization: Bearer $token" "${args[@]}" \
+            "https://api.orcaslicer.com/api/v1/plugin-publish/plugins/$PLUGIN_ID/releases")
+          echo "Orca Cloud HTTP $status for 3DPreview $VERSION"
+          if [[ "$status" != 201 ]]; then
+            if [[ "$status" == 401 ]]; then
+              echo "::error::Check GitHub publishing for $GH_REPO, plugin ID and OIDC event ($GITHUB_EVENT_NAME)."
+            fi
+            exit 1
+          fi

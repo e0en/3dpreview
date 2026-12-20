@@ -162,14 +162,24 @@ For a manual check, launch the normal icon twice, closing the app between runs. 
 
 Run **Actions → OrcaSlicer wheels → Run workflow** to build and test without publishing. Download the combined artifact named `orcaslicer-<version>` from the run. It contains three wheels and their individual SHA-256 files.
 
-To publish, set `VERSION` in `plugins/orcaslicer/build.py` to a three-part release number, update the example filenames in this guide and include the changes in the release commit. Push a matching tag such as `orcaslicer-v0.9.4` on that commit. The tag must match exactly. Use a new version for each release.
+To publish, set `VERSION` in `plugins/orcaslicer/build.py` to a three-part release number, update the example filenames in this guide and include the changes in the release commit. Push that commit to `main`. From a checkout at the tip of `main`, run the following command with the new version and a maintainer's authenticated GitHub CLI session.
 
-The workflow prepares the web assets once, builds on Linux x64, Windows x64 and macOS, and starts each packaged renderer with a simulated Orca host. The macOS job checks both architectures and the ad hoc signature. Linux also runs the installer, software Vulkan and browser tests. The workflow checks the six release files before publishing them with the repository token. Only the GitHub publication job has repository write access. It checks that the tag still points at the tested commit. An existing release is never overwritten.
+```sh
+plugins/orcaslicer/release.sh orcaslicer-vX.Y.Z
+```
+
+The script pushes the tag, waits for the wheel tests, publishes the verified GitHub draft and watches the Orca Cloud workflow. Keep the command running until both workflows finish. If interrupted after the tag push, check the wheels run before publishing its draft with `gh release edit orcaslicer-vX.Y.Z --draft=false`. An already published release only needs the Cloud run checked.
+
+The workflow prepares the web assets once, builds on Linux x64, Windows x64 and macOS, and starts each packaged renderer with a simulated Orca host. The macOS job checks both architectures and the ad hoc signature. Linux also runs the installer, software Vulkan and browser tests. The workflow checks the six release files before creating the release. Only the GitHub publication job has repository write access. It checks that the tag still points at the tested commit. An existing release is never overwritten.
 
 These tests do not launch OrcaSlicer. Follow the manual checks above for the embedded web view, permission dialogs, graphics hardware and printer profiles.
 
 ### Plugin Hub publishing
 
-The [3DPreview listing](https://cloud.orcaslicer.com/p/1f57dbefd002) is connected to `e0en/3dpreview`. The GitHub Actions repository variable `ORCACLOUD_PLUGIN_ID` identifies the listing. Without it, the Cloud job is skipped.
+The [3DPreview listing](https://cloud.orcaslicer.com/p/1f57dbefd002) is connected to `e0en/3dpreview`. The GitHub Actions repository variable `ORCACLOUD_PLUGIN_ID` identifies the listing. The Cloud job reports a configuration error if the variable is missing.
 
-Each newer `orcaslicer-vX.Y.Z` tag publishes the same tested wheels after GitHub Releases succeeds. Only the Cloud job can request the short-lived GitHub identity token for Orca Cloud. If the upload fails, check the [Orca Cloud publishing guide](https://cloud.orcaslicer.com/wiki/) and the listing version before rerunning the failed job. Orca Cloud requires a strictly higher version. A manual test run does not publish.
+The [Orca Cloud workflow](../../.github/workflows/orcacloud.yml) runs on publication of a stable GitHub release with the plugin tag prefix. It downloads and checks the three published wheels, renames them for Plugin Hub and requests a short-lived GitHub OIDC token in the release event. The [Orca Cloud guide](https://cloud.orcaslicer.com/wiki/#publish-from-github) shows this event. A tag push or a manual build does not provide the same identity.
+
+For unattended publishing from a tag push alone, set the Actions secret `ORCA_RELEASE_TOKEN` to a fine-grained token restricted to this repository with Contents read and write. Without this secret, the tag workflow leaves a draft for the local release script because [GitHub suppresses follow-up workflows](https://docs.github.com/en/actions/concepts/security/github_token) when the built-in token publishes a release. No Orca Cloud credentials are needed.
+
+If the upload fails, check the listing version before rerunning the failed **Orca Cloud** release job. Only higher versions are accepted. Leave published tags and wheels unchanged.
