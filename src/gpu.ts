@@ -1,3 +1,10 @@
+import {
+  type Grade,
+  benchmarkScene,
+  benchmarkSize,
+  measure,
+  hardwareGrade,
+} from "./benchmark";
 import { checkpoints } from "./convergence";
 import convergence from "./convergence.wgsl?raw";
 import { compileCore, loadRenderCore } from "./core";
@@ -10,6 +17,9 @@ import { bananaMesh } from "./banana";
 import oakURL from "./oak-veneer.webp?url";
 import { densityGrid, gridSize } from "./density";
 import {
+  type PreviewMode,
+  type Tier,
+  sampleLimit,
   MotionQuality,
   MotionQueue,
   previewSize,
@@ -295,6 +305,7 @@ async function prepareGPU(
   ]);
   return {
     device,
+    info: adapter.info,
     slowNotifications,
     isLost: () => lost,
     ctx,
@@ -324,6 +335,7 @@ export async function renderer(
     {
       device,
       isLost,
+      info,
       slowNotifications,
       ctx,
       format,
@@ -779,9 +791,8 @@ export async function renderer(
       targets: [{ format }, { format: "rgba16float" }],
     },
   });
-  const motionPipelines = mobile
-    ? Promise.all([orbit.prepare(), floors[1].prepare()])
-    : undefined;
+  let hardware: Grade = "standard";
+  let motionPipelines: Promise<unknown> | undefined;
   let preparing: Promise<void> | undefined;
   const previousCamera = device.createBuffer({
     size: orbitLayout.floats * Float32Array.BYTES_PER_ELEMENT,
@@ -941,7 +952,7 @@ export async function renderer(
     multisample = multisampleTargets(width, height, false);
   }
   let buffers: GPUBuffer[] = [],
-    model: Model;
+    model: Model | undefined;
   function upload(data: Float32Array | Uint16Array) {
     // Mapping every chunk at creation can exhaust Chromium's shared memory.
     const b = device.createBuffer({
@@ -981,7 +992,7 @@ export async function renderer(
     focusPasses?.resetFocus();
     model = m;
     volumeKey = "";
-    quality = new MotionQuality(mobile);
+    quality = new MotionQuality(mobile, 60, mode, hardware);
     batches = 0;
     lastView = undefined;
     previous = undefined;
@@ -995,14 +1006,25 @@ export async function renderer(
     m.chunks = [];
   }
   let batches = 0;
-  let quality = new MotionQuality(mobile),
+  let mode: PreviewMode = "auto";
+  let quality = new MotionQuality(mobile, 60, mode, hardware),
     lastView: View | undefined;
   const motionQueue = new MotionQueue(slowNotifications);
+  function nativeSize() {
+    return previewSize(
+      canvas.clientWidth,
+      canvas.clientHeight,
+      devicePixelRatio,
+      1,
+      device.limits.maxTextureDimension2D,
+      "still",
+    );
+  }
   function exportTarget(
     size: { width: number; height: number } | undefined,
     transparent = false,
   ) {
-    const { width, height } = size ?? canvas;
+    const { width, height } = size ?? nativeSize();
     const surface = Object.assign(document.createElement("canvas"), {
       width,
       height,
@@ -1104,9 +1126,12 @@ export async function renderer(
     if (isLost()) return;
     const pngSamples = progress?.samples ?? initialPngSamples;
     const cached = v === lastView ? previewSamples : 0;
+    const original = exporting === true && nativeSize();
     // WebGPU discards presented canvas contents. Resolve the cached HDR frame again.
     if (
-      exporting === true &&
+      original &&
+      canvas.width === original.width &&
+      canvas.height === original.height &&
       (pngSamples ? cached === pngSamples : cached >= 16)
     ) {
       const cmd = device.createCommandEncoder();
@@ -1121,6 +1146,11 @@ export async function renderer(
       exporting && (typeof exporting === "boolean" || !exporting.video);
     const auto = png && !pngSamples;
     let total = png ? pngSamples || 64 : moving || exporting ? 1 : liveSamples;
+    // Keep the dimensions fixed across the whole accumulation.
+    const tier = exporting ? "high" : quality.stillTier;
+    const adaptive = !moving && !exporting && !!compare;
+    const transmission = adaptive && v.materials.some((m) => m.clear > 0);
+    if (adaptive) total = sampleLimit(tier, transmission);
     const start = performance.now();
     const budget =
       adaptiveShading &&
@@ -1138,12 +1168,14 @@ export async function renderer(
       total,
       !png && total > 1 ? batches : 0,
       budget,
+      tier,
     );
     if (!first) return;
     const id = generation;
     let check: ReturnType<typeof checkpoints> | undefined;
     let completed = 0;
     let sampleStart = start;
+    let slowSamples = 0;
     async function refine() {
       const result = first instanceof Promise ? await first : first;
       if (!result || id !== generation || isLost()) return;
@@ -1184,6 +1216,26 @@ export async function renderer(
           } else {
             const now = performance.now();
             budget?.finish(now);
+            // Skip upload, pipeline creation and throttled queue notifications.
+            if (
+              adaptive &&
+              hardware === "low" &&
+              mode === "auto" &&
+              sample > 1 &&
+              !slowNotifications &&
+              !document.hidden &&
+              tier === quality.stillTier
+            ) {
+              slowSamples = now - sampleStart > 120 ? slowSamples + 1 : 0;
+              if (slowSamples === 2) {
+                quality.slowStill();
+                total = Math.min(
+                  total,
+                  sampleLimit(quality.stillTier, transmission),
+                );
+                if (sample >= total) break;
+              }
+            }
             if (budget && now - sampleStart > 40) budget.active = true;
             if (budget && now - sampleStart < 16) budget.active = false;
             batches = slowNotifications
@@ -1208,6 +1260,7 @@ export async function renderer(
           total,
           png ? 0 : batches,
           budget,
+          tier,
         );
         if (!drawn || (drawn instanceof Promise && !(await drawn))) return;
       }
@@ -1255,16 +1308,20 @@ export async function renderer(
   function frame(
     v: View,
     moving = false,
-    exporting: Target,
+    exporting: Target | "benchmark",
     sample: number,
     total: number,
     parts = 0,
     budget?: ShadingBudget,
+    tier: Tier = "high",
   ) {
     if (isLost() || !model || (moving && motionQueue.pending)) return;
     const offscreen = typeof exporting === "object" ? exporting : null;
-    const transparent = offscreen?.transparent;
-    const { clientWidth: w, clientHeight: h } = offscreen ?? canvas;
+    const benchmarking = exporting === "benchmark";
+    const transparent = benchmarking || offscreen?.transparent;
+    const viewport = offscreen ?? canvas;
+    const w = benchmarking ? benchmarkSize.width : viewport.clientWidth;
+    const h = benchmarking ? benchmarkSize.height : viewport.clientHeight;
     if (!w || !h) return;
     const start = performance.now();
     const initial =
@@ -1300,8 +1357,11 @@ export async function renderer(
       motion.scale,
       device.limits.maxTextureDimension2D,
       moving ? "motion" : "still",
+      tier,
     );
-    const { width, height } = offscreen?.surface ?? size;
+    const { width, height } = benchmarking
+      ? benchmarkSize
+      : (offscreen?.surface ?? size);
     if (
       !sample &&
       !exporting &&
@@ -1377,7 +1437,10 @@ export async function renderer(
       ? wallPrepassHeight(width, height, device.limits.maxTextureDimension2D)
       : height;
     const tiled =
-      !!msaaTile && !offscreen?.tile && Math.max(width, height) > msaaTile;
+      !benchmarking &&
+      !!msaaTile &&
+      !offscreen?.tile &&
+      Math.max(width, height) > msaaTile;
     const resized = !hdr || hdr.width !== width || hdr.height !== height;
     if (
       multisample &&
@@ -1485,7 +1548,7 @@ export async function renderer(
     u.set(beltVfa, s.beltVfa);
     u[s.normalDebug] = normalDebug;
     u[s.pan + 2] = v.hidden;
-    u[s.pan + 3] = offscreen?.size ? 1 : size.displayScale;
+    u[s.pan + 3] = benchmarking || offscreen?.size ? 1 : size.displayScale;
     u.set(
       [
         ...rgb(backgrounds[v.bg].color ?? v.customColor),
@@ -1632,7 +1695,7 @@ export async function renderer(
     }
     const separate = tiled && submitPerTile && !moving && !exporting;
 
-    if (shadowLight !== v.light) {
+    if (!benchmarking && shadowLight !== v.light) {
       if (
         (shadowRows || (adaptiveShadow && !slowNotifications)) &&
         !moving &&
@@ -1989,7 +2052,7 @@ export async function renderer(
         mix.draw(3);
         mix.end();
       }
-      if (exporting && sample + 1 < total) {
+      if (benchmarking || (exporting && sample + 1 < total)) {
         device.queue.submit([cmd.finish()]);
         return true;
       }
@@ -2065,8 +2128,33 @@ export async function renderer(
       return true;
     }
   }
+  hardware = await hardwareGrade(info, slowNotifications, async () => {
+    const scene = benchmarkScene();
+    try {
+      load(scene.model, true);
+      return await measure(async () => {
+        if (!frame(scene.view, false, "benchmark", 0, 1))
+          throw Error("Benchmark interrupted");
+        await device.queue.onSubmittedWorkDone();
+      });
+    } finally {
+      buffers.forEach((b) => b.destroy());
+      buffers = [];
+      model = undefined;
+      volumeKey = "";
+    }
+  });
+  if (mobile || hardware === "low")
+    motionPipelines = Promise.all([orbit.prepare(), floors[1].prepare()]);
   return {
     pickFocus,
+    setQuality(next: PreviewMode) {
+      if (mode === next) return;
+      mode = next;
+      quality = new MotionQuality(mobile, 60, mode, hardware);
+      resetSamples();
+      previous = undefined;
+    },
     fitZoom: renderCore.fitZoom,
     stopRefinement() {
       if (!refining) return;

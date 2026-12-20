@@ -1,3 +1,9 @@
+import {
+  benchmarkScene,
+  grade,
+  measure,
+  hardwareGrade,
+} from "./src/benchmark.ts";
 import { demos } from "./src/demo.ts";
 import { checkpoints } from "./src/convergence.ts";
 import { previewFrames } from "./src/previewFrames.ts";
@@ -30,6 +36,8 @@ import {
 } from "./src/material.ts";
 import {
   autoPngSamples,
+  previewMode,
+  sampleLimit,
   MotionQuality,
   MotionQueue,
   previewSize,
@@ -2988,14 +2996,136 @@ test("native previews keep MSAA when readback fits the 30 fps budget", () => {
   assert.equal(quality.settings(false).temporal, false);
 });
 
-test("very slow motion steps down faster and coarse pointers start light", () => {
-  const quality = new MotionQuality();
-  for (let i = 0; i <= 8; i++) quality.sample(i * 40, 40);
+test("the fixed PLA cylinder is independent of user models and regenerated after upload", () => {
+  const { model, view } = benchmarkScene();
+  assert.equal(model.layers.length, 64);
+  assert.equal(model.chunks[0].length, 4096 * stride);
+  assert.equal(view.materials[0].clear, 0);
+  assert.equal(view.layer, 64);
+  assert.equal(layerHeights(model).at(-1), 16);
+  model.chunks.length = 0;
+  assert.equal(benchmarkScene().model.chunks.length, 1);
+});
+
+test("fixed-scene timing ignores warmup and stops after two very slow samples", async (t) => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const durations = [250, 2, 80, 3, 300, 60, 70];
+  const draw = async () => {
+    now += durations.shift();
+  };
+  assert.deepEqual(await measure(draw), [2, 80, 3]);
+  assert.deepEqual(await measure(draw), [60, 70]);
+  assert.equal(await measure(async () => {}), undefined);
+  assert.deepEqual([2.4, 19.9, 20, 28.2].map(grade), [
+    "standard",
+    "standard",
+    "low",
+    "low",
+  ]);
+});
+
+test("hardware grading reuses only recent matching scores and handles unreliable timing", async (t) => {
+  const data = new Map();
+  for (const [name, value] of Object.entries({
+    document: { hidden: false },
+    localStorage: {
+      getItem: (k) => data.get(k),
+      setItem: (k, v) => data.set(k, v),
+    },
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else delete globalThis[name];
+    });
+  }
+  let now = 1;
+  t.mock.method(Date, "now", () => now);
+  let calls = 0;
+  const run = async () => {
+    calls++;
+    return [2, 80, 3];
+  };
+  const a = { vendor: "a" },
+    b = { vendor: "b" };
+  assert.equal(await hardwareGrade(a, false, run), "standard");
+  assert.equal(await hardwareGrade(a, false, run), "standard");
+  assert.equal(calls, 1);
+  assert.equal(await hardwareGrade(b, true, run), "standard");
+  assert.equal(calls, 1);
+  assert.equal(await hardwareGrade(b, false, async () => [24, 25, 26]), "low");
+  now += 7 * 86400000;
+  assert.equal(await hardwareGrade(b, false, run), "standard");
+  assert.equal(calls, 2);
+  assert.equal(
+    await hardwareGrade(a, false, async () => {
+      throw Error();
+    }),
+    "standard",
+  );
+  assert.equal(
+    await hardwareGrade({ isFallbackAdapter: true }, false, run),
+    "low",
+  );
+  assert.equal(calls, 2);
+});
+
+test("a complex model only lowers automatic still quality on low-end hardware", () => {
+  assert.equal(previewMode("constructor"), "auto");
+  assert.equal(previewMode("light"), "light");
   const coarse = new MotionQuality(true);
+  assert.equal(coarse.settings(true).temporal, true);
+  for (const hardware of ["standard", "low"]) {
+    const q = new MotionQuality(false, 60, "auto", hardware);
+    assert.equal(q.stillTier, hardware === "low" ? "light" : "high");
+    q.slowStill();
+    for (let i = 0; i < 40; i++) q.sample(i * 100, 100);
+    assert.equal(q.settings(true).scale, 0.5);
+    assert.equal(q.stillTier, hardware === "low" ? "ultraLight" : "high");
+    for (let i = 0; i < 120; i++) q.sample(4000 + i * 5, 5);
+    assert.equal(q.stillTier, hardware === "low" ? "light" : "high");
+  }
+});
+
+test("sustained slow motion reduces resolution and recovers one step at a time", () => {
+  const quality = new MotionQuality();
+  let now = 0;
+  function frames(count, duration) {
+    for (let i = 0; i < count; i++) {
+      quality.sample(now, duration);
+      now += duration;
+    }
+    return quality.settings(true).scale;
+  }
+  assert.equal(frames(4, 40), 1);
+  assert.equal(frames(1, 40), 0.58);
   assert.equal(quality.settings(true).temporal, true);
-  assert.deepEqual(quality.settings(true), coarse.settings(true));
-  assert.equal(coarse.settings(false).temporal, false);
-  assert.equal(coarse.settings(false).scale, 1);
+  assert.equal(frames(8, 40), 0.58);
+  assert.equal(frames(4, 60), 0.5);
+  assert.equal(frames(29, 8), 0.5);
+  assert.equal(frames(1, 8), 0.58);
+  assert.equal(frames(30, 8), 0.9);
+  assert.equal(quality.stillTier, "high");
+});
+
+test("fixed preview modes keep their sample limits and pixel budgets", () => {
+  for (const [mode, samples, pixels] of [
+    ["high", 64, 5e6],
+    ["light", 8, 1.8e6],
+    ["ultraLight", 4, 1e6],
+  ]) {
+    const q = new MotionQuality(true, 60, mode, "low");
+    q.slowStill();
+    for (let i = 0; i < 50; i++) q.sample(i * 70, 70);
+    assert.equal(q.stillTier, mode);
+    assert.equal(sampleLimit(mode, false), samples);
+    assert.equal(sampleLimit(mode, true), Math.min(64, 2 * samples));
+    const size = previewSize(2560, 1440, 2, 1, 8192, "still", mode);
+    assert.ok(Math.abs(size.width * size.height - pixels) < 3000);
+  }
+  assert.equal(previewSize(800, 600, 1, 1, 4096, "still", "light").width, 800);
 });
 
 test("ColorMix supersamples height within the texture and pixel budgets", () => {
@@ -3604,10 +3734,36 @@ test("WebGPU preview scheduling", async (t) => {
     await page.mouse.up();
   });
   await t.test(
-    "dense stills leave one MSAA pair ready for a drag",
+    "preview quality changes the live canvas and survives reload",
     async () => {
+      await page.goto(url + "&aa=1&shadowRows=0");
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      const picker = page.getByLabel("Preview quality");
+      await picker.selectOption("high");
+      await page.waitForFunction(() => {
+        const c = document.querySelector("canvas");
+        return c.width === Math.round(c.clientWidth * 1.5);
+      });
+      await picker.selectOption("light");
+      await page.waitForFunction(() => {
+        const c = document.querySelector("canvas");
+        return c.width === c.clientWidth;
+      });
+      await page.reload();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
+      assert.equal(await picker.inputValue(), "light");
+      await picker.selectOption("auto");
+      await page.keyboard.press("Escape");
+    },
+  );
+  await t.test(
+    "high quality leaves one MSAA pair ready for a drag on dense displays",
+    async () => {
+      // SwiftShader can start in lightweight mode. Select the MSAA path explicitly.
+      await page.evaluate(() => localStorage.setItem("previewQuality", "high"));
       await page.setViewportSize({ width: 1264, height: 1328 });
       await page.goto(url + "&shadowRows=0&aa=2#density");
+      await page.evaluate(() => localStorage.removeItem("previewQuality"));
       await page.waitForFunction(() => window.attachments.length >= 4);
       const dimensions = () =>
         page.evaluate(() => {

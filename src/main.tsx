@@ -1,10 +1,12 @@
 import { PreviewPanel, usePreview } from "./PreviewPanel";
 import { PreviewHeader } from "./PreviewHeader";
+import { previewMode, previewModes } from "./quality";
 import { saved, remember } from "./preferences";
 import { useTranslation, LanguageProvider } from "./i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Monitor,
   ArrowRight,
   Link2,
   Info,
@@ -388,6 +390,8 @@ function App() {
     [busy, loading] = useState(true),
     [firstFrame, setFirstFrame] = useState(false),
     [drag, drop] = useState(false);
+  const [initialQuality] = useState(() => previewMode(saved("previewQuality")));
+  const quality = useRef(initialQuality);
   const preview = usePreview({
     gpu,
     model,
@@ -451,6 +455,7 @@ function App() {
     )
       .then((r) => {
         if (disposed) return r.destroy();
+        r.setQuality(quality.current);
         gpu.current = r;
       })
       .catch((e) => {
@@ -748,7 +753,27 @@ function App() {
         name="3DPreview"
         settingsContent={(close) => (
           <>
-            {" "}
+            <label className="theme">
+              <Monitor />
+              {t("Preview quality")}
+              <select
+                aria-label={t("Preview quality")}
+                defaultValue={quality.current}
+                onChange={(e) => {
+                  const next = previewMode(e.target.value);
+                  quality.current = next;
+                  remember("previewQuality", next);
+                  gpu.current?.setQuality(next);
+                  preview.frames.render(false);
+                }}
+              >
+                {Object.entries(previewModes).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {t(label)}
+                  </option>
+                ))}
+              </select>
+            </label>
             <InstallApp />
             <button
               type="button"
