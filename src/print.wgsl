@@ -203,7 +203,14 @@ fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32,sheen:bool)->vec3f 
   if(ray.z<-.002){
     let height=max(0.,origin.z-s.center.z+s.size.z)/(s.eye.w*.2);
     let weight=smoothstep(-.173648,0.,s.eye.z)*(1.-width)*(1.-smoothstep(.7,2.5,height/(-ray.z)));
-    light=mix(light,linear(s.background.rgb),weight);
+    var ground=linear(s.background.rgb);
+    if(s.background.w==1. && s.transmitting==0.){
+      let q=origin-s.center.xyz;
+      let hit=q+ray*(max(0.,q.z+s.size.z)/(-ray.z));
+      let floorRGB=vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
+      ground*=floorRGB*groundLight(hit);
+    }
+    light=mix(light,ground,weight);
   }
   // A closed cone can still transmit light through the remaining material.
   let transmitting=useTransmission && s.materials[slot].finish.x>0.;
