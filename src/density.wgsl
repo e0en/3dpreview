@@ -16,12 +16,12 @@ fn deposit(@builtin(global_invocation_id) id:vec3u) {
   let b=vec3f(segments[j+3],segments[j+4],segments[j+5]);
   let width=.5*(segments[j+6]+segments[j+13]);
   let height=.5*(segments[j+7]+segments[j+14]);
-  let size=i32(scene.size.w);
+  let size=vec3i(gridDimensions(scene));
   let pitch=scene.center.w;
   // Trilinear volume splat.
   let delta=(b-a)/pitch;
   let offset=select(vec3f(0,0,-.5*height),scene.banana.xyz,flags<0.);
-  let start=(a+offset-scene.center.xyz)/pitch+scene.size.w*.5-.5;
+  let start=(a+offset-scene.center.xyz-gridOffset(scene))/pitch+vec3f(size)*.5-.5;
   let steps=u32(clamp(ceil(length(delta)/.6),1.,512.));
   let area=.25*PI*width*height/(pitch*pitch);
   let volume=min(16384.,area*length(delta)*16384./f32(steps));
@@ -49,9 +49,9 @@ fn deposit(@builtin(global_invocation_id) id:vec3u) {
     }
   }
 }
-fn addMass(cell:vec3i,size:i32,amount:u32,slot:u32){
+fn addMass(cell:vec3i,size:vec3i,amount:u32,slot:u32){
   if(amount==0u||any(cell<vec3i(0))||any(cell>=vec3i(size))){return;}
-  let i=cell.x+size*(cell.y+size*cell.z);
+  let i=cell.x+size.x*(cell.y+size.y*cell.z);
   if(atomicLoad(&mass[i].amount)<16384u){
     atomicAdd(&mass[i].amount,amount);
   }
@@ -69,16 +69,17 @@ var<workgroup> tile:array<f32,216>;
 fn fill(@builtin(global_invocation_id) id:vec3u,
         @builtin(local_invocation_id) local:vec3u,
         @builtin(local_invocation_index) index:u32) {
-  let width=textureDimensions(outputVolume).x;
+  let size=textureDimensions(outputVolume);
   for(var i=index;i<216u;i+=64u){
     let c=id-local+vec3u(i%6u,(i/6u)%6u,i/36u)-1u;
     var value=0.;
-    if(all(c<vec3u(width))){
-      value=min(1.,f32(atomicLoad(&mass[c.x+width*(c.y+width*c.z)].amount))/16384.);
+    if(all(c<size)){
+      value=min(1.,f32(atomicLoad(&mass[c.x+size.x*(c.y+size.y*c.z)].amount))/16384.);
     }
     tile[i]=value;
   }
   workgroupBarrier();
+  if(any(id>=size)){return;}
   let first=local.x+6u*local.y+36u*local.z;
   let center=first+1u+6u+36u;
   var sum=0.;
@@ -89,7 +90,7 @@ fn fill(@builtin(global_invocation_id) id:vec3u,
       sum+=weight*(tile[row]+4.*tile[row+1u]+tile[row+2u]);
     }
   }
-  let slot=atomicLoad(&mass[id.x+width*(id.y+width*id.z)].strongest)&63u;
+  let slot=atomicLoad(&mass[id.x+size.x*(id.y+size.y*id.z)].strongest)&63u;
   textureStore(outputVolume,id,vec4f(tile[center],sum/216.,f32(slot)/255.,select(0.,1.,slot==32u)));
 }
 @compute @workgroup_size(4,4,4)

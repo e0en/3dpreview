@@ -1,6 +1,6 @@
 import code from "./density.wgsl?raw";
 
-import { gridSize, stride } from "./pathLayout";
+import { gridSize, stride, type densityLayout } from "./pathLayout";
 export { gridSize };
 
 export async function densityGrid(
@@ -25,20 +25,6 @@ export async function densityGrid(
   const [deposit, fill, reduce, transmission] = await Promise.all(
     ["deposit", "fill", "reduce", "transmission"].map(pipeline),
   );
-  const mass = device.createBuffer({
-    size: gridSize ** 3 * 2 * Uint32Array.BYTES_PER_ELEMENT,
-    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-  });
-  const grid = (size: number, mipLevelCount: number) =>
-    device.createTexture({
-      dimension: "3d",
-      size: [size, size, size],
-      format: "rgba8unorm",
-      mipLevelCount,
-      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-    });
-  const density = grid(gridSize, 5);
-  const dye = grid(gridSize / 2, 4);
   const sampler = device.createSampler({
     minFilter: "linear",
     magFilter: "linear",
@@ -73,52 +59,81 @@ export async function densityGrid(
       groups.forEach(({ pipeline, group }, i) => {
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, group);
-        const n = Math.ceil((texture.width >> i) / 4);
-        pass.dispatchWorkgroups(n, n, n);
+        const groupsFor = (n: number) => Math.ceil(Math.max(1, n >> i) / 4);
+        pass.dispatchWorkgroups(
+          groupsFor(texture.width),
+          groupsFor(texture.height),
+          groupsFor(texture.depthOrArrayLayers),
+        );
       });
       pass.end();
     };
   }
-  const fillDensity = mipChain(density, fill, [
-    { binding: 0, resource: { buffer: mass } },
-  ]);
-  const fillTransmission = mipChain(dye, transmission, [
-    { binding: 2, resource: { buffer: uniforms } },
-    { binding: 4, resource: density.createView({ mipLevelCount: 1 }) },
-  ]);
-  function rebuild(
-    cmd: GPUCommandEncoder,
-    buffers: GPUBuffer[],
-    counts: number[],
-  ) {
-    cmd.clearBuffer(mass);
-    const pass = cmd.beginComputePass();
-    pass.setPipeline(deposit);
-    buffers.forEach((buffer, i) => {
-      const count = counts[i];
-      if (!count) return;
-      pass.setBindGroup(
-        0,
-        device.createBindGroup({
-          layout: deposit.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: mass } },
-            { binding: 1, resource: { buffer, size: count * stride * 4 } },
-            { binding: 2, resource: { buffer: uniforms } },
-          ],
-        }),
-      );
-      pass.dispatchWorkgroups(Math.ceil(count / 64));
+
+  return function allocate({ cells, words }: ReturnType<typeof densityLayout>) {
+    const mass = device.createBuffer({
+      size: words * Uint32Array.BYTES_PER_ELEMENT,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    pass.end();
-    fillDensity(cmd);
-  }
-  return {
-    scratch: mass,
-    view: density.createView(),
-    transmission: dye.createView(),
-    fillTransmission,
-    sampler,
-    rebuild,
+    const grid = (size: number[], mipLevelCount: number) =>
+      device.createTexture({
+        dimension: "3d",
+        size: size as [number, number, number],
+        format: "rgba8unorm",
+        mipLevelCount,
+        usage:
+          GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+      });
+    const density = grid(cells, 5);
+    const dye = grid(Array(3).fill(gridSize / 2), 4);
+    const fillDensity = mipChain(density, fill, [
+      { binding: 0, resource: { buffer: mass } },
+    ]);
+    const fillTransmission = mipChain(dye, transmission, [
+      { binding: 2, resource: { buffer: uniforms } },
+      { binding: 4, resource: density.createView({ mipLevelCount: 1 }) },
+    ]);
+    function rebuild(
+      cmd: GPUCommandEncoder,
+      buffers: GPUBuffer[],
+      counts: number[],
+    ) {
+      cmd.clearBuffer(mass);
+      const pass = cmd.beginComputePass();
+      pass.setPipeline(deposit);
+      buffers.forEach((buffer, i) => {
+        const count = counts[i];
+        if (!count) return;
+        pass.setBindGroup(
+          0,
+          device.createBindGroup({
+            layout: deposit.getBindGroupLayout(0),
+            entries: [
+              { binding: 0, resource: { buffer: mass } },
+              { binding: 1, resource: { buffer, size: count * stride * 4 } },
+              { binding: 2, resource: { buffer: uniforms } },
+            ],
+          }),
+        );
+        pass.dispatchWorkgroups(Math.ceil(count / 64));
+      });
+      pass.end();
+      fillDensity(cmd);
+    }
+    return {
+      cells,
+      words,
+      destroy() {
+        mass.destroy();
+        density.destroy();
+        dye.destroy();
+      },
+      scratch: mass,
+      view: density.createView(),
+      transmission: dye.createView(),
+      fillTransmission,
+      sampler,
+      rebuild,
+    };
   };
 }

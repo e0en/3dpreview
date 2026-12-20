@@ -1,6 +1,6 @@
 {
   "Scene": {
-    "floats": 2392,
+    "floats": 2396,
     "right": 0,
     "up": 4,
     "eye": 8,
@@ -35,7 +35,8 @@
     "normalDebug": 1622,
     "floorRays": 1624,
     "floorRaysStride": 4,
-    "floorRaysCount": 192
+    "floorRaysCount": 192,
+    "gridCells": 2392
   },
   "Material": { "floats": 8, "tint": 0, "finish": 4 },
   "Medium": {

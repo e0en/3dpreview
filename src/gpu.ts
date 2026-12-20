@@ -1,3 +1,4 @@
+import { densityLayout } from "./pathLayout";
 import {
   type Grade,
   benchmarkScene,
@@ -223,7 +224,6 @@ async function exportPng(
   return png.finish();
 }
 
-// 768² columns of 12 packed u32 layers fit in the density grid’s 160³ pairs.
 const columnWidth = 768;
 
 // Some browsers report even an idle queue at 100 ms intervals. Splitting
@@ -341,7 +341,7 @@ export async function renderer(
       format,
       module,
       uniforms,
-      volume,
+      volume: allocateVolume,
       canvasUsage,
       compare,
     },
@@ -475,6 +475,7 @@ export async function renderer(
     ],
   });
 
+  let volume: ReturnType<typeof allocateVolume>;
   let normals: GPUTexture,
     cameraDepth: GPUTexture,
     lightGroups: GPUBindGroup[] = [],
@@ -508,13 +509,14 @@ export async function renderer(
         targets: [{ format: "r8unorm", writeMask: 0 }],
       },
     });
-    const roofGroup = device.createBindGroup({
-      layout: roofPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: uniforms } },
-        { binding: 1, resource: { buffer: volume.scratch } },
-      ],
-    });
+    const roofGroup = (scratch: GPUBuffer) =>
+      device.createBindGroup({
+        layout: roofPipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uniforms } },
+          { binding: 1, resource: { buffer: scratch } },
+        ],
+      });
     const roofTarget = device
       .createTexture({
         size: [columnWidth, columnWidth],
@@ -1472,25 +1474,8 @@ export async function renderer(
         usage:
           GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
       });
-      lightGroups = probes.map(({ irradiance, environment }) =>
-        device.createBindGroup({
-          layout: lighting,
-          entries: [
-            irradiance,
-            environment,
-            sampler,
-            volume.view,
-            volume.sampler,
-            cameraDepth.createView({ aspect: "depth-only" }),
-            oak.createView(),
-            normals.createView(),
-            volume.transmission,
-            { buffer: volume.scratch },
-          ].map((resource, binding) => ({ resource, binding })),
-        }),
-      );
+      lightGroups = [];
     }
-    const lightGroup = lightGroups[v.light];
     const { directions, floorRGB, softness } = lights[v.light];
     const surface = backgrounds[v.bg].floor;
     const glass = surface === "glass";
@@ -1569,6 +1554,47 @@ export async function renderer(
       u[offset + 3] = extras[i];
     }
     const transmitting = writeMaterials(u, model, v, renderCore);
+
+    const grid = densityLayout(
+      low,
+      high,
+      transmitting,
+      useColumns ? columnWidth : 0,
+    );
+    if (!transmitting) {
+      u[s.center + 3] = grid.pitch;
+      u.set(grid.cells, s.gridCells);
+    }
+    if (
+      !volume ||
+      grid.words !== volume.words ||
+      grid.cells.some((n, i) => n !== volume.cells[i])
+    ) {
+      volume?.destroy();
+      volume = allocateVolume(grid);
+      volumeKey = "";
+      lightGroups = [];
+    }
+    if (!lightGroups.length) {
+      lightGroups = probes.map(({ irradiance, environment }) =>
+        device.createBindGroup({
+          layout: lighting,
+          entries: [
+            irradiance,
+            environment,
+            sampler,
+            volume.view,
+            volume.sampler,
+            cameraDepth.createView({ aspect: "depth-only" }),
+            oak.createView(),
+            normals.createView(),
+            volume.transmission,
+            { buffer: volume.scratch },
+          ].map((resource, binding) => ({ resource, binding })),
+        }),
+      );
+    }
+    const lightGroup = lightGroups[v.light];
     if (temporal) {
       if (!history.length) {
         const frames = [0, 1].map(() =>
@@ -1678,7 +1704,7 @@ export async function renderer(
         ],
       });
       roof.setPipeline(roofPipeline);
-      roof.setBindGroup(0, roofGroup);
+      roof.setBindGroup(0, roofGroup(volume.scratch));
       paths(roof, 0, 1, 4);
       roof.end();
       columnsReady = true;

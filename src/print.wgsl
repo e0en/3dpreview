@@ -157,7 +157,7 @@ fn srgb(rgb:vec3f)->vec3f {
   return select(1.055*pow(rgb,vec3f(1./2.4))-.055,12.92*rgb,rgb<vec3f(.0031308));
 }
 
-fn volumeInterval(origin:vec3f,dir:vec3f,size:f32)->vec2f {
+fn volumeInterval(origin:vec3f,dir:vec3f,size:vec3f)->vec2f {
   let safeDir=select(vec3f(.000001),dir,abs(dir)>vec3f(.000001));
   let a=(-.5*size-origin)/safeDir;
   let b=(.5*size-origin)/safeDir;
@@ -167,17 +167,17 @@ fn volumeInterval(origin:vec3f,dir:vec3f,size:f32)->vec2f {
 }
 
 // The cone footprint selects the density mip. Distances are in millimetres.
-fn conePath(p:vec3f,dir:vec3f,aperture:f32,cutoff:f32)->vec2f {
+fn conePath(p:vec3f,dir:vec3f,aperture:f32)->vec2f {
   let pitch=s.center.w;
-  let size=pitch*s.size.w;
-  let origin=p-s.center.xyz;
+  let size=pitch*gridDimensions(s);
+  let origin=p-s.center.xyz-gridOffset(s);
   let bounds=volumeInterval(origin,dir,size);
   var start=bounds.x;
   let stop=bounds.y;
   var stepLength=max(.85*pitch,start*aperture*.45);
   var openArea=1.;
   var mass=0.;
-  for(var i=0;i<21&&start<stop&&openArea>cutoff;i++){
+  for(var i=0;i<21&&start<stop;i++){
     let interval=min(stepLength,stop-start);
     let t=start+interval*.5;
     let lod=clamp(log2(max(1.,t*aperture/pitch)),0.,4.);
@@ -191,7 +191,7 @@ fn conePath(p:vec3f,dir:vec3f,aperture:f32,cutoff:f32)->vec2f {
   return vec2f(openArea,mass);
 }
 fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32)->f32 {
-  return conePath(p,dir,aperture,.01).x;
+  return conePath(p,dir,aperture).x;
 }
 fn sky(r:vec3f,width:f32)->vec3f {
   return textureSampleLevel(environment,panoramaSampler,panorama(r),width*6.).rgb;
@@ -207,7 +207,7 @@ fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32,sheen:bool)->vec3f 
   }
   // A closed cone can still transmit light through the remaining material.
   let transmitting=useTransmission && s.materials[slot].finish.x>0.;
-  let path=conePath(origin,ray,width*width,select(0.,-1.,transmitting));
+  let path=conePath(origin,ray,width*width);
   let covered=1.-path.x;
   if(transmitting && covered>0.){
     let through=slab(s.media[slot],path.y/covered).transmission;
@@ -235,10 +235,10 @@ fn densityAt(uv:vec3f)->f32 {
   return textureSampleLevel(density,volumeSampler,uv,0.).g;
 }
 fn outward(uv:vec3f)->vec3f {
-  let d=vec3f(.5/s.size.w,0,0);
-  return vec3f(densityAt(uv-d.xyz)-densityAt(uv+d.xyz),
-               densityAt(uv-d.yxz)-densityAt(uv+d.yxz),
-               densityAt(uv-d.yzx)-densityAt(uv+d.yzx));
+  let d=.5/gridDimensions(s);
+  return vec3f(densityAt(uv-vec3f(d.x,0,0))-densityAt(uv+vec3f(d.x,0,0)),
+               densityAt(uv-vec3f(0,d.y,0))-densityAt(uv+vec3f(0,d.y,0)),
+               densityAt(uv-vec3f(0,0,d.z))-densityAt(uv+vec3f(0,0,d.z)));
 }
 // Project the volume along the camera direction. The mip footprint spans
 // two cells, so thin strands contribute even between successive samples.
@@ -754,7 +754,7 @@ fn tabletop(plane:vec3f,q:vec3f,uv:vec2f,base:vec3f)->vec3f {
 // Trace in voxels. A wider cone averages thin walls over more cells, so
 // integrate the density over the distance covered by each sample.
 fn floorVisibility(origin:vec3f,dir:vec3f,aperture:f32)->vec3f {
-  let bounds=volumeInterval(origin,dir,s.size.w);
+  let bounds=volumeInterval(origin,dir,vec3f(s.size.w));
   var t=bounds.x;
   var depth=0.;
   var path=vec4f(0);
@@ -783,11 +783,12 @@ fn floorVisibility(origin:vec3f,dir:vec3f,aperture:f32)->vec3f {
 // Stay below one cell per step. Only the base density level resolves
 // separate walls. Stop once the ray crosses an opaque strand.
 fn opaqueFloorVisibility(p:vec3f,dir:vec3f)->f32 {
-  let bounds=volumeInterval(p,dir,s.size.w);
+  let size=gridDimensions(s);
+  let bounds=volumeInterval(p,dir,size);
   var mass=0.;
   for(var t=bounds.x;t<bounds.y;t+=.75){
     let step=min(.75,bounds.y-t);
-    let uv=(p+(t+.5*step)*dir)/s.size.w+.5;
+    let uv=(p+(t+.5*step)*dir)/size+.5;
     mass+=step*textureSampleLevel(density,volumeSampler,uv,0.).r;
     if(mass>=.5){return 0.;}
   }
@@ -807,7 +808,7 @@ fn opaqueFloorVisibility(p:vec3f,dir:vec3f)->f32 {
     let outer=.25/max(1.-abs(q),vec2f(1e-6));
     let xy=sign(q)*select(abs(q),outer,abs(q)>vec2f(.5))*(1.5*s.size.w);
     for(var i=0u;i<192u;i+=2u){
-      incident+=s.floorRays[i+1u].rgb*opaqueFloorVisibility(vec3f(xy,p.z),s.floorRays[i].xyz);
+      incident+=s.floorRays[i+1u].rgb*opaqueFloorVisibility(vec3f(xy,p.z)-gridOffset(s)/s.center.w,s.floorRays[i].xyz);
     }
     return vec4f(incident,1.);
   }
@@ -857,24 +858,20 @@ fn groundLight(q:vec3f)->vec3f {
   let origin=plane-s.eye.xyz*((s.size.z+plane.z)/max(.001,s.eye.z));
   let ray=vec3f(-s.eye.xy,s.eye.z);
   let pitch=s.center.w;
-  let size=s.size.w*pitch;
-  let safe=select(vec3f(.000001),ray,abs(ray)>vec3f(.000001));
-  let a=(-.5*size-origin)/safe;
-  let b=(.5*size-origin)/safe;
-  let lo=min(a,b);
-  let hi=max(a,b);
-  let start=max(0.,max(lo.x,max(lo.y,lo.z)));
-  let stop=min(hi.x,min(hi.y,hi.z));
+  let size=gridDimensions(s)*pitch;
+  let bounds=volumeInterval(origin-gridOffset(s),ray,size);
+  let start=bounds.x;
+  let stop=bounds.y;
   let glass=s.background.w==4.;
   let stepLength=select(2.,1.25,glass)*pitch;
   for(var i=0;i<224;i++){
     let t=start+f32(i)*stepLength;
     if(t>=stop){break;}
     let hit=origin+t*ray;
-    let coord=hit/size+.5;
+    let coord=(hit-gridOffset(s))/size+.5;
     let sampleMass=textureSampleLevel(density,volumeSampler,coord,0.);
     if(sampleMass.r<.035){continue;}
-    let cell=vec3i(coord*s.size.w);
+    let cell=clamp(vec3i(coord*gridDimensions(s)),vec3i(0),vec3i(gridDimensions(s))-1);
     let slot=u32(round(textureLoad(density,cell,0).b*255.));
     let m=s.materials[min(slot,31u)];
     // Filter the peel mask with density so empty neighbouring cells cannot tint the reflection.

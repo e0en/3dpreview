@@ -45,6 +45,7 @@ import {
   wallPrepassHeight,
 } from "./src/quality.ts";
 import { memoryWarning } from "./src/memory.ts";
+import { densityLayout } from "./src/pathLayout.ts";
 import { checkFileSize, layerHeights, stride } from "./src/path.ts";
 import { preview } from "vite";
 import {
@@ -4012,4 +4013,15 @@ test("ColorMix respects layer thickness, wall resolution and opaque filaments", 
       1000,
     ],
   );
+});
+
+test("density bounds keep padding on thin axes and reserve ColorMix storage", () => {
+  const low = [-10, 0, 2],
+    high = [70, 41.1, 3];
+  const flat = densityLayout(low, high, false, 0);
+  assert.deepEqual(flat.cells, [165, 88, 7]);
+  assert.equal(flat.pitch, 0.5);
+  assert.equal(flat.words, 2 * 165 * 88 * 7);
+  assert.equal(densityLayout(low, high, false, 768).words, 768 ** 2 * 12);
+  assert.deepEqual(densityLayout(low, high, true, 0).cells, [160, 160, 160]);
 });
