@@ -2012,6 +2012,42 @@ fn tiled_stills_keep_full_frame_camera_and_coverage() -> Result<()> {
 
 #[test]
 #[ignore = "requires a wgpu adapter"]
+fn shell_fit_needs_more_than_one_resolved_road() -> Result<()> {
+    let gpu = pollster::block_on(Renderer::new())?;
+    let mut model = Model::default();
+    let view = View {
+        width: 256,
+        height: 128,
+        elevation: 0.,
+        azimuth: -90.,
+        normal_debug: NormalDebug::Confidence,
+        ..Default::default()
+    };
+    // At this scale each road spans nearly two pixels. A lone road has
+    // no vertical neighbours from which to infer an outer wall.
+    for layer in 0..17 {
+        let z = (layer + 1) as f64 * 0.2;
+        model.push_path(
+            &[[0., 0., z], [8., 0., z]],
+            0.45,
+            0.2,
+            0,
+            Feature::Wall,
+            layer,
+        )?;
+        if layer == 0 || layer == 16 {
+            let image = gpu.render(&model, &view)?;
+            let pixel = (view.height / 2 * view.width + view.width / 2) as usize;
+            let center = &image[4 * pixel..4 * pixel + 4];
+            assert!(center[3] > 0);
+            assert_eq!(center[0] > 127, layer == 16, "layer {layer}: {center:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter"]
 fn belt_error_tracks_exterior_normals_and_preserves_coverage() -> Result<()> {
     let gpu = pollster::block_on(Renderer::new())?;
     let mut model = Model::default();

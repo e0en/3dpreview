@@ -24,17 +24,22 @@ fn depthSlope(pixel:vec2i, step:vec2i, depth:f32, run:f32, layer:f32, tangent:ve
   return result;
 }
 // Desktop filament.frag shellNormal, with WebGPU depth and downward screen Y.
-fn stackNormal(f:Varying,local:vec3f)->vec4f {
-  let fallback=vec4f(local,0.);
-  let layer=s.beadProfile.y;
+fn shellNormal(f:Varying,local:vec3f)->vec4f {
+  let dim=select(f.dim,s.beadProfile.xy,s.beadProfile.y>0.);
+  let layer=dim.y;
   let px=pixelMM();
   let span=layer/px;
   let coverage=1.-smoothstep(2.,5.,span/s.pan.w);
-  if(coverage==0.){return fallback;}
+  if(coverage==0.){return vec4f(local,0.);}
+  var across=local.xy/max(.001,length(local.xy));
+  // Only infer a vertical wall from a lone flank below one pixel per layer.
+  let wall=vec3f(across,0.);
+  let wallTrust=(1.-smoothstep(.75,1.,span/s.pan.w))*
+      (1.-smoothstep(.89,.995,abs(local.z)))*smoothstep(0.,.18,dot(wall,s.eye.xyz));
+  let fallback=vec4f(normalize(mix(local,wall,wallTrust)),wallTrust);
   let pixel=vec2i(f.clip.xy);
   let depth=textureLoad(surface,prepass(pixel),0);
   let radius=clamp(ceil(2.*span),3.,18.);
-  var across=local.xy/max(.001,length(local.xy));
   let tangent=vec2f(-across.y,across.x);
   var dx=vec2f(0);
   var dy=vec2f(0);
@@ -56,7 +61,7 @@ fn stackNormal(f:Varying,local:vec3f)->vec4f {
     fit=normalize(normal)*select(-1.,1.,dot(normal,s.eye.xyz)>0.);
   }
   let fitFacing=dot(fit,s.eye.xyz);
-  let relief=.5*s.beadProfile.x/(radius*px);
+  let relief=.5*dim.x/(radius*px);
   let trust=coverage*(1.-smoothstep(relief,2.*relief,abs(dot(fit.xy,tangent))));
   if(length(local.xy)>.01 && length(fit.xy)>.01){
     if(dot(across,fit.xy)<0.){across=-across;}
@@ -68,46 +73,7 @@ fn stackNormal(f:Varying,local:vec3f)->vec4f {
   let shortfall=clamp(2.*span-radius,0.,1.);
   let flank=max(.001,min(fitFacing,dot(local,s.eye.xyz)));
   let confidence=trust*mix(1.,smoothstep(0.,.25*flank,facing),shortfall);
-  return vec4f(normalize(mix(local,fit,confidence)),confidence);
-}
-
-// A bead already supplies one tangent. Recover the other direction from
-// depth changes on the screen axis most perpendicular to the tangent.
-fn shellNormal(f:Varying,local:vec3f)->vec4f {
-  let px=pixelMM();
-  if(s.beadProfile.y>0.){return stackNormal(f,local);}
-  let span=f.dim.y/px;
-  let coverage=1.-smoothstep(2.,5.,span/s.pan.w);
-  if(coverage==0.){return vec4f(local,0.);}
-  let wall=normalize(vec3f(local.xy,.001));
-  let trust=coverage*(1.-smoothstep(.89,.995,abs(local.z)))*smoothstep(0.,.18,dot(wall,s.eye.xyz));
-  let fallback=vec4f(normalize(mix(local,wall,trust)),trust);
-  let pixel=vec2i(f.clip.xy);
-  let depth=textureLoad(surface,prepass(pixel),0);
-  let tangent=vec3f(-wall.y,wall.x,0);
-  let horizontal=abs(dot(s.up.xyz,tangent))>abs(dot(s.right.xyz,tangent));
-  let axis=select(vec2i(0,-1),vec2i(1,0),horizontal);
-  if(abs(depth-f.clip.z)*s.eye.w>f.dim.y){return fallback;}
-  let radius=clamp(ceil(2.*span),3.,18.);
-  var slope=vec2f(0);
-  for(var i=0;i<3;i++){
-    let r=radius+f32(i)*floor(radius/3.);
-    slope+=depthSlope(pixel,axis*i32(r),depth,px*r,f.dim.y,tangent.xy);
-  }
-  if(slope.y<.025){return fallback;}
-  let along=select(s.up.xyz,s.right.xyz,horizontal)+s.eye.xyz*(slope.x/slope.y);
-  let normal=cross(tangent,along);
-  if(length(normal)<.001){return fallback;}
-  var fit=normalize(normal)*select(-1.,1.,dot(normal,s.eye.xyz)>0.);
-  let relief=.5*f.dim.x/(radius*px);
-  fit.z*=smoothstep(relief,2.*relief,abs(fit.z)/max(.001,length(fit.xy)));
-  fit=normalize(fit);
-  if(dot(fit,s.eye.xyz)<=0.){return fallback;}
-  if(abs(fit.z)>.65 || dot(fit.xy,local.xy)<0.){
-    let gradient=outward((f.world-s.center.xyz)/(s.center.w*s.size.w)+.5);
-    if(length(gradient)>.01 && dot(normalize(gradient),fit)<.55){return fallback;}
-  }
-  return vec4f(normalize(mix(fallback.xyz,fit,coverage)),coverage);
+  return vec4f(normalize(mix(fallback.xyz,fit,confidence)),max(wallTrust,confidence));
 }
 
 // A second pass pressed against this upper flank leaves a shallow joint.
