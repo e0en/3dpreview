@@ -8,7 +8,7 @@ struct Scene {
   background:vec4f, size:vec4f, directions:array<vec4f,5>,
   inclusions:array<Inclusions,2>, materials:array<Material,32>,
   media:array<Medium,32>, stacks:array<vec4f,256>, beadProfile:vec2f, columnExtent:f32, columnStep:f32, banana:vec3f, transmitting:f32, light:vec4f, halfXY:vec2f, tile:vec4f, beltVfa:vec2f, normalDebug:f32,
-  floorRays:array<vec4f,192>, gridCells:vec3f
+  floorRays:array<vec4f,192>, gridCells:vec3f, singleMedium:f32
 }
 
 fn linear(c:vec3f)->vec3f {

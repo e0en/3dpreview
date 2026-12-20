@@ -1604,6 +1604,14 @@ export async function renderer(
     }
     const transmitting = writeMaterials(u, model, v, renderCore);
 
+    // A single uncalibrated material can shade floor rays directly from its slab.
+    const singleMedium =
+      transmitting &&
+      model.tools.length === 1 &&
+      !banana &&
+      !v.blend &&
+      !v.materials[0].particles;
+    u[s.singleMedium] = Number(singleMedium);
     const grid = densityLayout(
       low,
       high,
@@ -1763,9 +1771,10 @@ export async function renderer(
           .map((m) => (m.clear ? m.color + "/" + m.clear : ""))
           .join(",")
       : "";
-    if (transmissionKey !== dyeKey) {
-      if (transmitting) volume.fillTransmission(cmd);
-      transmissionKey = dyeKey;
+    const shadowMaterial = singleMedium ? "slab/" + dyeKey : dyeKey;
+    if (transmissionKey !== shadowMaterial) {
+      if (transmitting && !singleMedium) volume.fillTransmission(cmd);
+      transmissionKey = shadowMaterial;
       shadowLight = -1;
     }
     const separate = tiled && submitPerTile && !moving && !exporting;
@@ -1812,7 +1821,8 @@ export async function renderer(
       }
       bake.end();
       // Only the final band has all the texels needed for floor bounce.
-      if (!transmitting && y + height === bandHeight) shadowFilter()(encoder);
+      if ((!transmitting || singleMedium) && y + height === bandHeight)
+        shadowFilter()(encoder);
     }
 
     async function renderShadowRows() {

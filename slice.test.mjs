@@ -3528,7 +3528,7 @@ test("WebGPU preview scheduling", async (t) => {
     };
   });
   await t.test(
-    "shadow passes submit clipped rows separately before drawing",
+    "translucent shadows filter once after the last clipped row",
     async () => {
       await page.goto(url + "&shadowRows=128&shadeBatches=0&aa=1#interrupt");
       await page.waitForFunction(() => !!window.resumeBatch);
@@ -3547,7 +3547,10 @@ test("WebGPU preview scheduling", async (t) => {
         [0, 384, 480, 96, 4],
       ]);
       assert.deepEqual(result.targets, [0, 0, 0, 0, 0, 2]);
-      assert.deepEqual(await page.evaluate(() => window.shadowFilters), []);
+      assert.deepEqual(
+        await page.evaluate(() => window.shadowFilters),
+        Array(8).fill(4),
+      );
     },
   );
   await t.test(

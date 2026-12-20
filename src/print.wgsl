@@ -208,7 +208,7 @@ fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32,sheen:bool)->vec3f 
     let height=max(0.,origin.z-s.center.z+s.size.z)/(s.eye.w*.2);
     let weight=smoothstep(-.173648,0.,s.eye.z)*(1.-width)*(1.-smoothstep(.7,2.5,height/(-ray.z)));
     var ground=linear(s.background.rgb);
-    if(s.background.w==1. && s.transmitting==0.){
+    if(s.background.w==1. && (s.transmitting==0. || s.singleMedium>0.)){
       let q=origin-s.center.xyz;
       let distance=max(0.,q.z+s.size.z)/(-ray.z);
       let hit=q+ray*distance;
@@ -847,6 +847,20 @@ fn opaqueFloorVisibility(p:vec3f,dir:vec3f)->f32 {
     }
     return vec4f(incident,1.);
   }
+  if(s.singleMedium>0.){
+    // Integrate the same studio sectors and material slab used at the surface.
+    let world=p*s.center.w+s.center.xyz;
+    var blocked=0.;
+    let floorRGB=vec3f(s.directions[0].w,s.directions[1].w,s.directions[2].w);
+    for(var i=0u;i<5u;i++){
+      let sector=textureSampleLevel(irradiance,panoramaSampler,vec2f(.5,0),i,0.);
+      let dir=s.directions[i].xyz;
+      let vis=coneVisibility(world,normalize(vec3f(dir.xy,max(.3,dir.z))),.32*s.light.x,0u,true);
+      incident+=sector.rgb*vis;
+      blocked+=sector.a*(1.-dot(vis,vec3f(.2126,.7152,.0722)));
+    }
+    return vec4f(incident/max(floorRGB,vec3f(.001))+blocked*.5*linear(s.materials[0].tint.rgb),1.);
+  }
   for(var i=0u;i<5u;i++){
     let sector=textureSampleLevel(irradiance,panoramaSampler,vec2f(.5,0),i,0.).rgb;
     let dir=s.directions[i].xyz;
@@ -882,6 +896,11 @@ fn filteredGroundLight(q:vec3f,spread:f32)->vec3f {
     return textureSampleLevel(shadowMap,volumeSampler,uv,log2(max(1.,spread/s.center.w))).rgb;
   }
   let uv=coord+.5;
+  if(s.singleMedium>0.){
+    let light=textureSampleLevel(shadowMap,volumeSampler,uv,log2(max(1.,spread/s.center.w))).rgb;
+    let border=(.5-max(abs(coord.x),abs(coord.y)))*3.*s.size.w;
+    return mix(vec3f(1),light,smoothstep(0.,4.,border));
+  }
   let light=textureSampleLevel(shadowMap,volumeSampler,uv,0.).rgb;
   let edge=smoothstep(.36,.5,max(abs(coord.x),abs(coord.y)));
   return mix(.08+.92*light,vec3f(1),edge);

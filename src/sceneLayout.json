@@ -36,7 +36,8 @@
     "floorRays": 1624,
     "floorRaysStride": 4,
     "floorRaysCount": 192,
-    "gridCells": 2392
+    "gridCells": 2392,
+    "singleMedium": 2395
   },
   "Material": { "floats": 8, "tint": 0, "finish": 4 },
   "Medium": {
