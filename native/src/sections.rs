@@ -1,4 +1,4 @@
-// FDMSEC01 carries the desktop's deformed eight-corner sections in bed mm.
+// FDMSEC02 carries the desktop's deformed eight-corner sections in bed mm.
 // Adjacent segments share a ring. Ordinary models never allocate this table.
 use crate::Model;
 use anyhow::{Result, ensure};
@@ -37,10 +37,9 @@ impl Sections {
                 self.data.extend_from_slice(&vertex[3..]);
             }
             if kind == MIRRORED {
-                // Corners 5..7 mirror 3..1 in XY. The segment already has
-                // the top centre for both 2 and 6. Each Z remains independent.
-                for i in [0, 1, 3, 4] {
-                    self.data.extend_from_slice(&ring[i][..2]);
+                // Bottom vertices mirror the top four in XY. Z may vary independently.
+                for vertex in &ring[..4] {
+                    self.data.extend_from_slice(&vertex[..2]);
                 }
                 self.data.extend(ring.iter().map(|v| v[2]));
             } else if kind == FULL {
@@ -81,37 +80,49 @@ struct Profile {
     heading: f32,
 }
 
+fn corner(i: usize, width: f32, height: f32) -> glam::Vec2 {
+    let patch = (1. - height / width).clamp(0.15, 0.92);
+    let cut = 2. * (1. - 0.75013925) * (1. - patch) / 0.47;
+    let flank = matches!(i % 4, 0 | 3);
+    let x = if flank { 1. } else { 1. - cut };
+    let z = if flank { 0.53 } else { 1. };
+    glam::Vec2::new(
+        if (2..6).contains(&i) { -x } else { x },
+        if i < 4 { z } else { -z },
+    )
+}
+
 impl Profile {
     fn kind(&self, ring: &Ring) -> u32 {
-        if (1..4).any(|i| ring[i][..2] != ring[8 - i][..2]) {
+        if (0..4).any(|i| ring[i][..2] != ring[7 - i][..2]) {
             return FULL;
         }
-        // Allow rounding from the desktop's f32 metre-to-mm conversion.
         let side = (Vec3::from_slice(&ring[0]) - Vec3::from_slice(&ring[4])).truncate();
+        let point = |i| {
+            let c = corner(i, self.width, self.height);
+            self.top + (side * c.x).extend(self.height * (c.y - 1.)) * 0.5
+        };
         let mut analytic = true;
         for (i, vertex) in ring.iter().enumerate() {
-            let c = fdm_core::sweep::CIRCLE[i].as_vec2();
-            let p = self.top + (side * c.x).extend(self.height * (c.y - 1.)) * 0.5;
-            if !p.abs_diff_eq(Vec3::from_slice(vertex), 0.00001) {
+            if !point(i).abs_diff_eq(Vec3::from_slice(vertex), 0.00001) {
                 return MIRRORED;
             }
-            if analytic {
-                let r = c.perp() * 0.41421356;
-                let dims = glam::Vec2::new(self.height, self.width);
-                let n = (((c + r) * dims).normalize() + ((c - r) * dims).normalize()).normalize();
-                let expected = (side * (n.x / self.width)).extend(n.y);
-                analytic = expected.abs_diff_eq(Vec3::from_slice(&vertex[3..]), 0.0001);
-            }
+            let chord = point((i + 1) % 8) - point((i + 7) % 8);
+            let tangent = Vec3::new(side.y, -side.x, 0.);
+            let n = chord.cross(tangent).normalize_or_zero();
+            analytic &= n.abs_diff_eq(Vec3::from_slice(&vertex[3..]), 0.0001);
         }
         if analytic { ANALYTIC } else { NORMALS }
     }
     fn new(ring: &Ring) -> Self {
         let p = |i: usize| Vec3::from_slice(&ring[i]);
         let side = (p(0) - p(4)).truncate();
+        let top = (p(1).z + p(2).z) * 0.5;
+        let bottom = (p(5).z + p(6).z) * 0.5;
         Self {
-            top: p(2),
+            top: ((p(0) + p(4)) * 0.5).truncate().extend(top),
             width: side.length().max(0.0001),
-            height: (p(2).z - p(6).z).abs().max(0.0001),
+            height: (top - bottom).abs().max(0.0001),
             heading: (-side.x).atan2(side.y),
         }
     }
@@ -123,7 +134,7 @@ impl Model {
     pub fn from_sections(mut reader: impl Read) -> Result<Self> {
         let mut magic = [0; 8];
         reader.read_exact(&mut magic)?;
-        ensure!(&magic == b"FDMSEC01", "invalid section header");
+        ensure!(&magic == b"FDMSEC02", "invalid section header");
         let mut m = Model {
             low: glam::DVec3::splat(f64::INFINITY),
             high: glam::DVec3::splat(f64::NEG_INFINITY),
@@ -231,15 +242,14 @@ impl Model {
 mod tests {
     use super::*;
     fn sample() -> Vec<u8> {
-        let mut out = b"FDMSEC01".to_vec();
+        let mut out = b"FDMSEC02".to_vec();
         let comment = b"filament_colour=#112233";
         out.extend([0, 128, comment.len() as u8, 0]);
         out.extend(comment);
         for (x, flags) in [(0., 49), (5., 1), (10., 1), (0., 49), (10., 1)] {
             out.extend([0, flags, 0, 0]);
-            for corner in 0..8 {
-                let [c, s] = fdm_core::sweep::CIRCLE[corner].as_vec2().to_array();
-                let c = if corner % 4 == 2 { 0. } else { c };
+            for i in 0..8 {
+                let [c, s] = corner(i, 0.5, 0.2).to_array();
                 for value in [x, c * 0.25, 0.1 * (1. + s), 0., c, s] {
                     out.extend(value.to_le_bytes());
                 }
@@ -251,9 +261,10 @@ mod tests {
     #[test]
     fn regular_rings_and_arbitrary_distortion_use_independent_payloads() -> Result<()> {
         let mut ring: Ring = std::array::from_fn(|i| {
-            let [c, s] = fdm_core::sweep::CIRCLE[i].as_vec2().to_array();
-            let c = if i % 4 == 2 { 0. } else { c };
-            [0., c * 0.1, 0.1 * (1. + s), 0., c, s]
+            let pt = |j| corner(j, 0.2, 0.2);
+            let [c, s] = pt(i).to_array();
+            let n = -(pt((i + 1) % 8) - pt((i + 7) % 8)).perp().normalize();
+            [0., c * 0.1, 0.1 * (1. + s), 0., n.x, n.y]
         });
         let mut sections = Sections::default();
         let a = sections.push(&ring, &Profile::new(&ring))?;
@@ -303,7 +314,7 @@ mod tests {
         let path = m.segments.clone();
         let mut bytes = bytes;
         let ring = bytes.len() - 4 - 4 * 196;
-        for i in [1, 3] {
+        for i in [0, 3] {
             let z = ring + 4 + 24 * i + 8;
             bytes[z..z + 4].copy_from_slice(&0.87f32.to_le_bytes());
         }
@@ -320,15 +331,17 @@ mod tests {
             crate::Feature::Wall,
             2,
         )?;
-        let motion = crate::View {
+        // Compare both layer limits at identical framing and MSAA.
+        let mut motion = crate::View {
             moving: true,
-            layers: None,
             ..view
         };
+        let single = gpu.render(&m, &motion)?;
+        motion.layers = None;
         let mixed = gpu.render(&m, &motion)?;
         assert!(
             mixed.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count()
-                > changed
+                > single
                     .as_chunks::<4>()
                     .0
                     .iter()

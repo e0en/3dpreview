@@ -1,10 +1,7 @@
 //! Cross-sections in millimetres. The path follows the *top* of each bead.
 use crate::bend::{self, CAP_ANGLES, STEP};
-use glam::{DVec2, DVec3, Vec3};
-use std::{f64::consts::PI, sync::LazyLock};
-
-pub static CIRCLE: LazyLock<[DVec2; 8]> =
-    LazyLock::new(|| std::array::from_fn(|j| DVec2::from_angle(PI * j as f64 / 4.)));
+use glam::{DVec2, DVec3};
+use std::f64::consts::PI;
 
 #[derive(Clone, Copy)]
 pub enum Profile {
@@ -78,17 +75,6 @@ pub struct Station {
     pub h: f64,
 }
 impl Station {
-    pub fn ring(self, tangent: DVec2, tilt: f64, rise: DVec2) -> [Vec3; 8] {
-        let mut ring = CIRCLE.map(|c| {
-            (self.p.truncate() + tangent.perp() * (self.w * c.x / 2.))
-                .extend(self.p.z + self.h * (c.y - 1.) / 2. + tilt * c.x)
-                .as_vec3()
-        });
-        ring[1].z = (ring[1].z as f64 + rise.x) as f32;
-        ring[3].z = (ring[3].z as f64 + rise.y) as f32;
-        ring
-    }
-
     #[inline]
     pub fn distance(self, p: DVec3) -> f64 {
         (self.p - p).truncate().length()
@@ -259,8 +245,7 @@ mod tests {
         assert!((sections[3].p.z - 0.24).abs() < 1e-12);
         assert!((sections[3].w - 0.44).abs() < 1e-12);
         for s in &sections[..2] {
-            let ring = s.ring(DVec2::X, 0., DVec2::ZERO);
-            assert!((0.5 * (ring[2].z + ring[6].z) - 0.1).abs() < 1e-6);
+            assert!((s.p.z - 0.5 * s.h - 0.1).abs() < 1e-6);
             assert!(s.p.x < 0.);
         }
     }

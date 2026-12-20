@@ -8,7 +8,7 @@ Inline G-code colors override BGCode block defaults. For sliced 3MF files, mixed
 
 G-code uses millimetres and the XY plane. Specify arcs with either I/J offsets or a signed R. Negative R selects the longer arc. Use I/J for full circles. The parser targets 0.03 mm chord error and caps each arc at 65,536 segments.
 
-The native CLI also accepts `-` as input for a desktop `FDMSEC01` stream on stdin. Rust callers can use `Model::from_sections`. Each ring carries eight positions in bed millimetres and eight surface normals. The renderer shares adjacent rings and uploads them only for detailed models. Density and roof blending still use the derived centreline and dimensions. Open paths need end rings from the producer.
+The native CLI also accepts `-` as input for a desktop `FDMSEC02` stream on stdin. Rust callers can use `Model::from_sections`. Each ring carries eight positions in bed millimetres and eight surface normals. The renderer shares adjacent rings and uploads them only for detailed models. Density and roof blending still use the derived centreline and dimensions. Open paths need end rings from the producer.
 
 ## Build and run
 

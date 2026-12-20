@@ -56,7 +56,7 @@ fn vertexProject(p:vec3f)->vec4f {
 }
 @vertex fn path(@builtin(vertex_index) index:u32,@location(0) a:vec3f,@location(1) b:vec3f,
     @location(2) startDim:vec2f,@location(3) packed:f32,@location(4) direction:vec2f,@location(5) strand:vec2f,@location(6) endDim:vec2f)->Varying {
-  return pathVertex(index,a,b,startDim,packed,direction,strand,endDim,false);
+  return pathVertex(index,a,b,startDim,packed,direction,strand,endDim);
 }
 
 // The section pipeline alone binds this side table. Each endpoint uses
@@ -66,26 +66,18 @@ fn vertexProject(p:vec3f)->vec4f {
     @location(2) startDim:vec2f,@location(3) packed:f32,@location(4) direction:vec2f,@location(5) strand:vec2f,@location(6) endDim:vec2f)->Varying {
   let end=index%2u;
   let refWord=sections[2u*instance+end];
-  var o=pathVertex(index,a,b,startDim,packed,direction,strand,endDim,refWord!=0u && (refWord&3u)==0u);
+  var o=pathVertex(index,a,b,startDim,packed,direction,strand,endDim);
   if(refWord!=0u && ((u32(packed)>>5u) & u32(s.pan.z))==0u){
     let base=refWord>>2u;
     let kind=refWord&3u;
     let corner=(index/2u)%8u;
-    let top=select(a,b,end==1u);
     if(kind==3u){
       let j=base+24u+3u*corner;
       o.world=bitcast<vec3f>(vec3u(sections[j],sections[j+1u],sections[j+2u]));
     } else if(kind==2u){
-      let i=min(corner,8u-corner);
-      var xy=top.xy;
-      if(i!=2u){
-        let j=base+24u+2u*select(i,i-1u,i>2u);
-        xy=bitcast<vec2f>(vec2u(sections[j],sections[j+1u]));
-      }
+      let j=base+24u+2u*min(corner,7u-corner);
+      let xy=bitcast<vec2f>(vec2u(sections[j],sections[j+1u]));
       o.world=vec3f(xy,bitcast<f32>(sections[base+32u+corner]));
-    } else {
-      // Desktop rings use the exact half-height, without web overlap.
-      o.world.z=top.z+o.dim.y*(sin(f32(corner)*(.25*PI))-1.)*.5;
     }
     o.clip=vertexProject(o.world);
     if(kind!=0u){
@@ -98,41 +90,44 @@ fn vertexProject(p:vec3f)->vec4f {
   return o;
 }
 
-fn pathVertex(index:u32,a:vec3f,b:vec3f,startDim:vec2f,packed:f32,direction:vec2f,strand:vec2f,endDim:vec2f,analyticRing:bool)->Varying {
+fn pathVertex(index:u32,a:vec3f,b:vec3f,startDim:vec2f,packed:f32,direction:vec2f,strand:vec2f,endDim:vec2f)->Varying {
   var o:Varying;
   if(((u32(packed)>>5u) & u32(s.pan.z))!=0u){o.clip=vec4f(2,2,2,1);return o;}
   let end=index%2u;
   let dim=mix(startDim,endDim,f32(end));
   let angle=direction[end];
   let axis=vec2f(cos(angle),sin(angle));
-  let theta=f32(index/2u)*(.25*PI);
-  let section=vec2f(cos(theta),sin(theta));
+  // Match the desktop flank and contact points at zero fusion.
+  let corner=(index/2u)%8u;
+  let flank=corner%4u==0u || corner%4u==3u;
+  let signXY=vec2f(select(-1.,1.,corner<2u || corner>5u),select(-1.,1.,corner<4u));
+  let rise=.53;
+  let contactWidth=clamp(1.-dim.y/max(dim.x,1e-8),.15,.92);
+  let cut=2.*(1.-.75013925)*(1.-contactWidth)/(1.-rise);
+  let section=signXY*select(vec2f(1.-cut,1.),vec2f(1.,rise),flank);
   let side=vec2f(-axis.y,axis.x);
-  let p=mix(a,b,f32(end))+vec3f(side*section.x*dim.x*.5,dim.y*(section.y*.51-.5));
+  let offset=.5*(section-vec2f(0.,1.));
+  let p=mix(a,b,f32(end))+vec3f(side*offset.x*dim.x,dim.y*offset.y);
   o.clip=vertexProject(p);
-
   o.world=p;
-  // Differentiate the swept ring along the road, including the rise of its
-  // centre. Dome height and width shrink together around a fixed centre.
-  let delta=(endDim-startDim)*vec2f(.5*section.x,.51*section.y-.5)+vec2f(0.,b.z-a.z);
-  // Average the two adjoining octagon faces.
-  let rotated=vec2f(-section.y,section.x)*.41421356;
-  let normal=normalize(normalize((section+rotated)*dim.yx)+normalize((section-rotated)*dim.yx));
-  let slope=select(dot(normal,delta)/max(.001,length(b.xy-a.xy)),0.,analyticRing);
+  let delta=(endDim-startDim)*offset+vec2f(0.,b.z-a.z);
+  // Chords through the two neighbours give the same normals as the sweep.
+  let normal=normalize(signXY*dim.yx*select(vec2f(1.-rise,2.-cut),vec2f(1.+rise,cut),flank));
+  let slope=dot(normal,delta)/max(.001,length(b.xy-a.xy));
   o.normal=normalize(vec3f(side*normal.x-axis*slope,normal.y));
   let segment=normalize(b.xy-a.xy);
   let perpendicular=vec2f(-segment.y,segment.x);
   o.straight=normalize(vec3f(perpendicular*normal.x-segment*slope,normal.y));
   o.ends=vec2f(f32(end),1.-f32(end))*length(b.xy-a.xy);
-  // The angle represents perimeter distance.
-  // The two edges of a compressed quadrant have unequal lengths.
-  let corner=(index/2u)%8u;
-  let first=length(dim*vec2f(.29289322,.70710678));
-  let second=length(dim*vec2f(.70710678,.29289322));
-  o.perimeter=2.*(first+second);
-  let step=select(second,first,corner%4u==1u)/(first+second);
-  let arc=.5*PI*(f32(corner/2u)+f32(corner%2u)*step);
-  o.road=vec3f(strand.x+length(b-a)*f32(end),cos(arc),sin(arc));
+  // Measure arc length from the middle of the positive flank.
+  let vertical=rise*dim.y;
+  let horizontal=(1.-cut)*dim.x;
+  let bevel=length(vec2f(cut,1.-rise)*dim)*.5;
+  let quadrant=.5*(vertical+horizontal)+bevel;
+  o.perimeter=4.*quadrant;
+  let distance=.5*vertical+select(bevel,0.,flank);
+  let arc=.5*PI*distance/max(quadrant,1e-8);
+  o.road=vec3f(strand.x+length(b-a)*f32(end),signXY*vec2f(cos(arc),sin(arc)));
   // Keep the exterior sign bit even for run zero.
   o.run=bitcast<u32>(strand.y);
   o.slot=u32(packed)%32u;

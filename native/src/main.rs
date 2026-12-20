@@ -7,7 +7,7 @@ fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|a| a == "--help" || a == "-h") {
         println!(
-            "{USAGE}\n--model-only hides support, purge tower, skirt and brim paths.\nUse - for binary FDMSEC01 sections on stdin.\nSTL, OBJ, optional STEP and unsliced 3MF use preview slicing. --slice forces mesh slicing with JSON settings."
+            "{USAGE}\n--model-only hides support, purge tower, skirt and brim paths.\nUse - for binary FDMSEC02 sections on stdin.\nSTL, OBJ, optional STEP and unsliced 3MF use preview slicing. --slice forces mesh slicing with JSON settings."
         );
         return Ok(());
     }

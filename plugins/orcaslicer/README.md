@@ -93,7 +93,7 @@ The bundled `fdm-orca` renderer has an ad hoc signature. It has no Apple Develop
 If macOS cannot verify the developer, check that you installed 3DPreview from the Plugin Hub listing above or this project's GitHub release. For a manual download, verify the wheel using the matching `.whl.sha256` file in the same directory.
 
 ```sh
-shasum -a 256 -c fdm_preview-0.9.3-cp312-cp312-macosx_12_0_universal2.whl.sha256
+shasum -a 256 -c fdm_preview-0.9.4-cp312-cp312-macosx_12_0_universal2.whl.sha256
 ```
 
 Stop if the checksum fails or macOS reports malware or damage. If you trust the release and the only warning concerns the unidentified developer, follow [Apple's instructions](https://support.apple.com/102445). After the blocked launch, look for **System Settings → Privacy & Security → Open Anyway** for `fdm-orca`, confirm **Open** and reopen **3DPreview**. Managed Macs may restrict this option. Keep Gatekeeper enabled.
@@ -119,7 +119,7 @@ rustup target add wasm32-unknown-unknown
 cargo install naga-cli --version 31.0.1 --locked
 node studio.mjs
 python3 plugins/orcaslicer/build.py
-(cd build && sha256sum -c fdm_preview-0.9.3-cp312-cp312-manylinux_2_28_x86_64.whl.sha256)
+(cd build && sha256sum -c fdm_preview-0.9.4-cp312-cp312-manylinux_2_28_x86_64.whl.sha256)
 ```
 
 The bundle compiles the website’s WGSL to GLSL ES 3.00 with Naga. The installer contains the compiled shaders and camera WebAssembly. Users do not need the build tools.
@@ -131,7 +131,7 @@ Use a Mac with Xcode command line tools, Rust, Node.js 24, npm, Git, Python 3 an
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 python3 plugins/orcaslicer/build.py --macos
-(cd build && shasum -a 256 -c fdm_preview-0.9.3-cp312-cp312-macosx_12_0_universal2.whl.sha256)
+(cd build && shasum -a 256 -c fdm_preview-0.9.4-cp312-cp312-macosx_12_0_universal2.whl.sha256)
 ```
 
 The Mac build runs `codesign --verify --strict` and starts the combined renderer with `--check`. On x86-64 Linux, the same command needs Clang, LLD, llvm-lipo and `SDKROOT` pointing to macOS SDK linker definitions. Cross-compilation checks that both architectures are present. To verify on each Mac, test a project path containing spaces and Korean text, reslice after changing layer height, inspect a post-processed export and open a saved transparent PNG. Confirm that closing the slicer stops the renderer.
@@ -143,7 +143,7 @@ Use the same Linux build environment and web assets with MinGW-w64 GCC, MinGW-w6
 ```sh
 rustup target add x86_64-pc-windows-gnu
 python3 plugins/orcaslicer/build.py --windows
-(cd build && sha256sum -c fdm_preview-0.9.3-cp312-cp312-win_amd64.whl.sha256)
+(cd build && sha256sum -c fdm_preview-0.9.4-cp312-cp312-win_amd64.whl.sha256)
 ```
 
 For a Windows smoke test, install the wheel in a separate profile. Use paths containing spaces and non-ASCII characters. Slice a cube, change layer height, reslice, enable the pipeline observer and export G-code. Verify the layer count changes, the page shows **Post-processed**, a PNG opens from the export directory and `fdm-orca.exe` exits on shutdown.
@@ -162,7 +162,7 @@ For a manual check, launch the normal icon twice, closing the app between runs. 
 
 Run **Actions → OrcaSlicer wheels → Run workflow** to build and test without publishing. Download the combined artifact named `orcaslicer-<version>` from the run. It contains three wheels and their individual SHA-256 files.
 
-To publish, set `VERSION` in `plugins/orcaslicer/build.py` to a three-part release number, update the example filenames in this guide and include the changes in the release commit. Push a matching tag such as `orcaslicer-v0.9.3` on that commit. The tag must match exactly. Use a new version for each release.
+To publish, set `VERSION` in `plugins/orcaslicer/build.py` to a three-part release number, update the example filenames in this guide and include the changes in the release commit. Push a matching tag such as `orcaslicer-v0.9.4` on that commit. The tag must match exactly. Use a new version for each release.
 
 The workflow prepares the web assets once, builds on Linux x64, Windows x64 and macOS, and starts each packaged renderer with a simulated Orca host. The macOS job checks both architectures and the ad hoc signature. Linux also runs the installer, software Vulkan and browser tests. The workflow checks the six release files before publishing them with the repository token. Only the GitHub publication job has repository write access. It checks that the tag still points at the tested commit. An existing release is never overwritten.
 
