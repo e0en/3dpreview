@@ -237,7 +237,11 @@ fn surfaceReflection(origin:vec3f,n:vec3f,axis:vec3f,width:f32,sigma:f32,slot:u3
   var result=vec3f(0);
   var sum=0.;
   // Resolve occlusion separately for each slope before averaging radiance.
-  let taps=select(select(4,8,width<.25),3,silk);
+  // Choose the sample count at the fully unresolved width so resolving
+  // individual layers does not increase the cost of an ordinary reflection.
+  let m=s.materials[min(slot,31u)];
+  let fine=m.tint.w*m.tint.w+.020<.25*.25 || (useSilk && m.finish.y>0.);
+  let taps=select(select(4,8,width<.25 && fine),3,silk);
   for(var i=-taps;i<=taps;i++){
     var x:f32;
     var weight:f32;
