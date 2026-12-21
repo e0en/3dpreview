@@ -4118,6 +4118,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
     readFileSync("src/scene.wgsl", "utf8") +
     readFileSync("src/layers.wgsl", "utf8").replace("COLUMN_WIDTH", "1u") +
     `
+    const useTransmission=false;
     var<private> s:Scene;
     @group(1) @binding(3) var density:texture_3d<f32>;
     @group(1) @binding(4) var volumeSampler:sampler;
@@ -4197,6 +4198,13 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         result[27+2*i]=path.x;
         result[28+2*i]=path.y;
       }
+      // Cross a half-cell in one step at t=2.25. Level zero is half full
+      // and level one is full. Check both plateaus and the transition.
+      s.size.w=.5;
+      for(var i=0;i<4;i++){
+        let lod=.125+.25*f32(i);
+        result[35+i]=conePath(vec3f(-2.25,0,0),vec3f(1,0,0),exp2(lod)/2.25).x;
+      }
     }`;
   const samples = await page.evaluate(async (code) => {
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
@@ -4207,7 +4215,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         entryPoint: "check",
       },
     });
-    const bytes = 35 * Float32Array.BYTES_PER_ELEMENT;
+    const bytes = 39 * Float32Array.BYTES_PER_ELEMENT;
     const output = device.createBuffer({
       size: bytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
@@ -4228,13 +4236,20 @@ test("Material optics account for layer thickness, wall resolution and scatterin
     );
     const density = device.createTexture({
       dimension: "3d",
-      size: [1, 1, 1],
+      size: [2, 2, 2],
+      mipLevelCount: 2,
       format: "r16float",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
     device.queue.writeTexture(
       { texture: density },
-      new Uint16Array([0x3800]),
+      new Uint16Array(8).fill(0x3800),
+      { bytesPerRow: 4, rowsPerImage: 2 },
+      [2, 2, 2],
+    );
+    device.queue.writeTexture(
+      { texture: density, mipLevel: 1 },
+      new Uint16Array([0x3c00]),
       {},
       [1, 1, 1],
     );
@@ -4245,7 +4260,10 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       [{ binding: 0, resource: { buffer: output } }],
       [
         { binding: 3, resource: density.createView() },
-        { binding: 4, resource: device.createSampler() },
+        {
+          binding: 4,
+          resource: device.createSampler({ mipmapFilter: "linear" }),
+        },
         { binding: 9, resource: { buffer: column } },
       ],
     ];
@@ -4301,6 +4319,10 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         Math.round(1000 * 0.5 ** n),
         500 * (n - 0.5),
       ]),
+      500,
+      375,
+      125,
+      0,
     ],
   );
 });

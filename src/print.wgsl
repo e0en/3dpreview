@@ -183,7 +183,12 @@ fn conePath(p:vec3f,dir:vec3f,aperture:f32)->vec2f {
     for(var j=0;j<3;j++){
       let interval=max(0.,min(stepLength,stop-start));
       let t=start+interval*.5;
-      let lod=clamp(log2(max(1.,t*aperture/pitch)),0.,4.);
+      var lod=clamp(log2(max(1.,t*aperture/pitch)),0.,4.);
+      // Opaque surfaces blend density levels only across the middle half
+      // of the transition. Transmission needs the original mass estimate.
+      if(!useTransmission){
+        lod=floor(lod)+clamp(fract(lod)*2.-.5,0.,1.);
+      }
       let uv=(origin+dir*t)/size+.5;
       let fill=textureSampleLevel(density,volumeSampler,uv,lod).r;
       openArea*=select(1.,1.-fill,interval>0.);
