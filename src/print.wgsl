@@ -200,10 +200,9 @@ fn coneVisibility(p:vec3f,dir:vec3f,aperture:f32,slot:u32,transmitting:bool)->ve
 fn sky(r:vec3f,width:f32)->vec3f {
   return textureSampleLevel(environment,panoramaSampler,panorama(r),width*6.).rgb;
 }
-fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32,sheen:bool)->vec3f {
+fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32)->vec3f {
   let ray=reflect(-s.eye.xyz,normal);
   var light=sky(ray,width);
-  if(sheen){return light;}
   if(ray.z<-.002){
     let height=max(0.,origin.z-s.center.z+s.size.z)/(s.eye.w*.2);
     let weight=smoothstep(-.173648,0.,s.eye.z)*(1.-width)*(1.-smoothstep(.7,2.5,height/(-ray.z)));
@@ -220,18 +219,18 @@ fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32,sheen:bool)->vec3f 
   let transmitting=useTransmission && s.materials[slot].finish.x>0.;
   return light*coneVisibility(origin,ray,width*width,slot,transmitting);
 }
-fn surfaceReflection(origin:vec3f,n:vec3f,axis:vec3f,width:f32,sigma:f32,slot:u32,sheen:bool)->vec3f {
-  if(sigma<=.001){return reflectedRay(origin,n,width,slot,sheen);}
+fn surfaceReflection(origin:vec3f,n:vec3f,axis:vec3f,width:f32,sigma:f32,slot:u32)->vec3f {
+  if(sigma<=.001){return reflectedRay(origin,n,width,slot);}
   var result=vec3f(0);
   var sum=0.;
   // Resolve occlusion separately for each slope before averaging radiance.
-  let taps=select(4,8,width<.25 && !sheen);
+  let taps=select(4,8,width<.25);
   for(var i=-taps;i<=taps;i++){
     let x=2.08*f32(i)/f32(taps);
     let flank=n*cos(x*sigma)+axis*sin(x*sigma);
     let w=exp(-.5*x*x)*max(0.,dot(flank,s.eye.xyz));
     if(w<=0.){continue;}
-    result+=w*reflectedRay(origin,flank,width,slot,sheen);
+    result+=w*reflectedRay(origin,flank,width,slot);
     sum+=w;
   }
   return result/max(sum,1e-6);
@@ -493,7 +492,7 @@ fn strandNormal(f:Varying,n:vec3f,amount:f32)->vec3f {
 }
 
 // Periodic fiber slopes around each strand.
-fn fiberNormal(f:Varying,n:vec3f,amount:f32)->vec3f {
+fn fiberNormal(f:Varying,n:vec3f,slope:vec3f,amount:f32)->vec3f {
   let key=particleHash(u32(abs(bitcast<f32>(f.run))));
   var bend=0.;
   var twist=0.;
@@ -515,7 +514,7 @@ fn fiberNormal(f:Varying,n:vec3f,amount:f32)->vec3f {
     bend+=weight*6.*q.y*(1.-q.y)*mix(h.z-h.x,h.w-h.y,blend.x);
     twist+=weight*6.*q.x*(1.-q.x)*mix(h.y-h.x,h.w-h.z,blend.y);
   }
-  let axis=vec3f(0,0,1)-n*n.z;
+  let axis=slope-n*dot(n,slope);
   let tangent=axis/max(.001,length(axis));
   return normalize(n+amount*(.36*bend*tangent+.12*twist*cross(n,tangent)));
 }
@@ -535,8 +534,10 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
   let coverage=PI*radius*radius*(1.+.8*variation*variation)*rate/f.perimeter;
   let distant=mix(base,tint*diffuse,min(1.,coverage*opacity));
   if(detail<=0.){return distant;}
-  let blur=pixelMM()/sqrt(3.*facing)*select(1.,1.9,glitter);
-  let reach=2.*(radius*(1.+2.*variation)+blur);
+  let patchMM=pixelMM()/sqrt(facing);
+  let blur=vec2f(patchMM,min(patchMM,.5*f.perimeter))/sqrt(3.);
+  let reach=select(2.*(radius*(1.+2.*variation)+blur.x),
+                   4.3*(.70+variation)*radius+2.*blur.x,glitter);
   let first=max(0,i32(floor((f.road.x-reach)*4.)));
   let last=i32(floor((f.road.x+reach)*4.));
   let fraction=atan2(f.road.z,f.road.y)/(2.*PI);
@@ -547,12 +548,12 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
     let along=f.road.x-(f32(cell)+random01(key+1u))*.25;
     let around=fract(fraction-random01(key+2u)+.5)-.5;
     let size=random01(key+7u);
-    let r=radius*mix(1.,3.*size*size,variation);
     let rank=random01(key+6u);
     if(!glitter){
+      let r=radius*mix(1.,3.*size*size,variation);
       // A few dark flecks stand out against broader, faint mottling.
       let soft=smoothstep(0.,p.distribution.w,rank);
-      let area=r*r+blur*blur;
+      let area=r*r+blur.x*blur.x;
       let offset=vec2f(along,around*f.perimeter);
       let d2=dot(offset,offset)/area;
       let spot=1.-smoothstep(.26*(1.-soft),1.+2.*soft,d2);
@@ -560,20 +561,24 @@ fn shadeParticles(base:vec3f,f:Varying,n:vec3f,diffuse:vec3f,glitter:bool)->vec3
       result=mix(result,tint,spot*amount*r*r/area);
       continue;
     }
+    // Reflective shards keep their projected area after pixel filtering.
+    let r=radius*(.70+variation*(1.5*size*size-.5));
     let angle=2.*PI*random01(key+9u);
     let axis=vec2f(cos(angle),sin(angle));
     let rotate=mat2x2f(axis,vec2f(-axis.y,axis.x));
-    let stretch=1.+.28*random01(key+8u);
-    let radii=r*vec2f(stretch,1./stretch);
-    let filtered=sqrt(radii*radii+blur*blur);
-    let dist=length((vec2f(along,around*f.perimeter)*rotate)/filtered);
-    let edge=p.distribution.w+rank*.45;
-    if(dist>=1.+edge){continue;}
-    let spot=(1.-smoothstep(1.-edge,1.+edge,dist))*r*r/(filtered.x*filtered.y);
+    let edge=mix(.045,.9,rank*rank);
+    let radii=sqrt(vec2f(r*r)+blur*blur);
+    let aspect=mix(.70,1.,random01(key+8u));
+    let uv=((vec2f(along,around*f.perimeter)/radii)*rotate)*vec2f(aspect,1./aspect);
+    let phi=atan2(uv.y,uv.x+.00001);
+    let phase=2.*PI*random01(key+10u);
+    let boundary=1.+.18*cos(3.*phi+phase)+.10*sin(5.*phi-phase);
+    let spot=(1.-smoothstep(boundary-edge,boundary+edge,length(uv)))*r*r/(radii.x*radii.y);
+    if(spot<=0.){continue;}
     let tilt=vec3f(random01(key+3u),random01(key+4u),random01(key+5u))*2.-1.;
     let flake=normalize(n+.85*(tilt-n*dot(tilt,n)));
-    let color=tint*mix(diffuse,sky(reflect(-s.eye.xyz,flake),.1),.84);
-    let amount=opacity*mix(1.5,.5,rank);
+    let color=tint*mix(diffuse,reflectedRay(f.world,flake,.09,f.slot),.9);
+    let amount=mix(1.,opacity,rank);
     result=mix(result,color,min(1.,spot*amount));
   }
   return mix(distant,result,detail);
@@ -651,7 +656,7 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, wallPixels:f32, base:vec4f)-
   for(var side=1;side>=-1;side-=2){
     var last=f.slot;
     for(var i=1;i<=3;i++){
-      let dy=i32(round(f32(side*i)*max(1.,pitch)+phase*max(0.,pitch-1.)));
+      let dy=wallOffset(f32(side*i),pitch,scale,phase,calibrated);
       let dx=select(0,side*(i-2),narrow);
       let q=pixel+vec2i(dx,dy);
       if(any(q<vec2i(0)) || any(q>=vec2i(textureDimensions(surface)))){break;}
@@ -706,14 +711,16 @@ override useCarbon:bool = true;
   let m=s.materials[min(f.slot,31u)];
   let bits=u32(m.finish.w);
   let fiber=useCarbon && (bits&2u)!=0u;
-  var n=normalize(mix(shell,local,select(detail,.58*detail,fiber)));
+  var n=normalize(mix(shell,local,detail));
   if(!fruit && strandTilt>0.){
     let resolved=mix(smoothstep(.75,2.5,frame.wallPixels),detail,top);
     n=strandNormal(f,n,resolved*strandTilt);
   }
+  var fiberDetail=0.;
   if(fiber && !fruit){
-    let amount=1.-smoothstep(.010,.044,pixelMM()/max(abs(dot(n,s.eye.xyz)),.15));
-    if(amount>0.){n=fiberNormal(f,n,amount);}
+    n=normalize(mix(n,shell,.42));
+    fiberDetail=1.-smoothstep(.010,.044,pixelMM()/max(abs(dot(n,s.eye.xyz)),.15));
+    if(fiberDetail>0.){n=fiberNormal(f,n,slope,fiberDetail);}
   }
   if(s.normalDebug>0.){
     if(s.normalDebug==3.){return vec4f(vec3f(frame.confidence),1.);}
@@ -793,13 +800,14 @@ override useCarbon:bool = true;
   diffuse+=covered*pigment*.5*floorRGB;
   if(useParticles && m.finish.z>0.){pigment=shadeParticles(pigment,f,n,vec3f(1),false);}
   var col=pigment*diffuse;
-  let rough=min(1.,sqrt(m.tint.w*m.tint.w+select(0.,.06,fiber)));
+  let rough=min(1.,sqrt(m.tint.w*m.tint.w+select(0.,.06*(1.-fiberDetail*fiberDetail),fiber)));
   let ab=rough*vec4f(-1.,-.0275,-.572,.022)+vec4f(1.,.0425,1.04,-.04);
   let a004=min(ab.x*ab.x,exp2(-9.28*facing))*ab.x+ab.y;
   let dfg=vec2f(-1.04,1.04)*a004+ab.zw;
   let width=sqrt(rough*rough+.020*(1.-detail));
-  let reflectionSpread=select(0.,spread,length(across)>.001);
-  let reflected=surfaceReflection(origin,n,axis,width,reflectionSpread,f.slot,false);
+  let silkFinish=useSilk && m.finish.y>0.;
+  let reflectionSpread=select(0.,select(spread,length(vec2f(spread,.32)),silkFinish),length(across)>.001);
+  let reflected=surfaceReflection(origin,n,axis,width,reflectionSpread,f.slot);
   const dielectricF0=(plasticIOR-1.)/(plasticIOR+1.);
   let reflectance=clamp(dielectricF0*dielectricF0*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
@@ -809,10 +817,9 @@ override useCarbon:bool = true;
       col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,volume,(bits&8u)!=0u,mixedWall);
     }
   }
-  if(useSilk && m.finish.y>0.){
-    let silk=surfaceReflection(origin,n,axis,sqrt(sqrt(pow(width,4.)+.016)),length(vec2f(spread,.22)),f.slot,true);
-    let sheen=mix(pigment,sqrt(pigment),.22)*silk*1.22;
-    col=mix(col,sheen,.90*clamp(dfg.x,0.,1.));
+  if(silkFinish){
+    let silk=surfaceReflection(origin,n,axis,sqrt(sqrt(pow(width,4.)+.32*.32)),reflectionSpread,f.slot);
+    col=mix(col,pigment*silk,.55*clamp(dfg.x,0.,1.));
   }
   col=mix(col,reflected,reflectance);
   if(useGlitter && (bits&1u)!=0u){col=shadeParticles(col,f,local,diffuse,true);}

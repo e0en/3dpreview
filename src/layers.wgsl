@@ -121,6 +121,13 @@ fn roofColor(world:vec2f,z:f32,h:f32,side:f32,slot:u32,base:vec4f)->vec4f {
   return vec4f(color,opacityLimit);
 }
 
+// Desktop rounds each neighbor offset in output pixels. Convert that
+// integer distance to surface rows only after rounding.
+fn wallOffset(step:f32,pitch:f32,scale:f32,phase:f32,calibrated:bool)->i32 {
+  if(calibrated){return i32(scale*round(step*max(1.,pitch/scale)));}
+  return i32(round(step*max(1.,pitch)+phase*max(0.,pitch-1.)));
+}
+
 // Desktop mixedWall checks for a return to the exposed tool or its
 // first different neighbor. A third tool on both sides is not enough.
 fn wallTransition(seen:ptr<function,u32>,slot:u32,calibrated:bool)->bool {

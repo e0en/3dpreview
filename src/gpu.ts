@@ -1778,8 +1778,8 @@ export async function renderer(
 
     // A single uncalibrated material can shade floor rays directly from its slab.
     const singleTool = model.tools.length === 1 && !banana;
-    const singleMedium =
-      transmitting && singleTool && !v.blend && !v.materials[0].particles;
+    // Surface flecks do not change the bulk medium casting the shadow.
+    const singleMedium = transmitting && singleTool && !v.blend;
     u[s.singleMedium] = Number(singleMedium);
     const grid = densityLayout(
       low,

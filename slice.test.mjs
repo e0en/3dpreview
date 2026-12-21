@@ -360,7 +360,7 @@ test("only transmitting single materials specialize the patterned floor bounce",
   assert.equal(pattern("oak", [{ ...clear, clear: 0 }]), 0);
   assert.equal(pattern("oak", [clear, clear]), 0);
   assert.equal(pattern("oak", [clear], true), 0);
-  assert.equal(pattern("oak", [{ ...clear, particles: true }]), 0);
+  assert.equal(pattern("oak", [{ ...clear, particles: true }]), 3);
 });
 
 test("ColorMix survives saved materials and includes opaque black", () => {
@@ -4181,6 +4181,9 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       result[21]=exit.w;
       result[22]=reflected.z;
       result[23]=reflected.w;
+      result[24]=f32(wallOffset(1.,2.4,4.,0.,true));
+      result[25]=f32(wallOffset(-2.,5.6,4.,0.,true));
+      result[26]=f32(wallOffset(1.,2.4,4.,0.,false));
     }`;
   const samples = await page.evaluate(async (code) => {
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
@@ -4192,11 +4195,11 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       },
     });
     const output = device.createBuffer({
-      size: 96,
+      size: 108,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     const readback = device.createBuffer({
-      size: 96,
+      size: 108,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     const column = device.createBuffer({
@@ -4226,7 +4229,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
     }
     pass.dispatchWorkgroups(1);
     pass.end();
-    cmd.copyBufferToBuffer(output, 0, readback, 0, 96);
+    cmd.copyBufferToBuffer(output, 0, readback, 0, 108);
     device.queue.submit([cmd.finish()]);
     await readback.mapAsync(GPUMapMode.READ);
     return [...new Float32Array(readback.getMappedRange())];
@@ -4260,6 +4263,9 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       1000,
       600,
       0,
+      4000,
+      -12000,
+      2000,
     ],
   );
 });
@@ -4284,9 +4290,9 @@ test("single-tool volumes omit slot tags and only allocate dye for filtered tran
   });
   assert.equal(slab.words, 160 ** 3);
   assert.equal(slab.needsDye, false);
-  const particles = densityLayout(low, high, true, 0, { singleTool: true });
-  assert.equal(particles.words, slab.words);
-  assert.equal(particles.needsDye, true);
+  const blended = densityLayout(low, high, true, 0, { singleTool: true });
+  assert.equal(blended.words, slab.words);
+  assert.equal(blended.needsDye, true);
   const mixed = densityLayout(low, high, true, 768);
   assert.equal(mixed.words, 2 * slab.words);
   assert.equal(mixed.needsDye, true);

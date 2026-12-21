@@ -202,11 +202,7 @@ export function shaderFeatures(
   return {
     useTransmission: +transmitting,
     floorPattern:
-      transmitting &&
-      patterned &&
-      materials.length === 1 &&
-      !blend &&
-      !materials[0].particles
+      transmitting && patterned && materials.length === 1 && !blend
         ? floorKinds[floor]
         : 0,
     useSilk: +materials.some((m) => m.silk),
