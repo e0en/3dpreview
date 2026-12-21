@@ -336,7 +336,8 @@ fn tracePlastic(f:Varying,frame:SurfaceFrame,normal:vec3f,diffuse:vec3f,rough:f3
     let m=pair.g;
     // Read the cone alongside the centre. At LOD zero its weight is zero.
     let lod=log2(max(1.,spread/pitch));
-    let fill=mix(m,textureSampleLevel(density,volumeSampler,uv,lod).r,min(1.,lod));
+    // Sample one density mip but keep the continuous centre-ray weight.
+    let fill=mix(m,textureSampleLevel(density,volumeSampler,uv,round(lod)).r,min(1.,lod));
     spread+=step*.24*(1.-exp(-medium.scatterPerMM*(travel+.5*step*fill)));
     travel+=step*fill;
     // Thin walls can peak below half occupancy. Detect their trailing edge
