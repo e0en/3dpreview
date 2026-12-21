@@ -157,6 +157,22 @@ export function pngStream(
   };
 }
 
+function uploadChunk(core: Core, chunk: Float32Array) {
+  const ptr = core.sample(chunk.length / stride);
+  new Float32Array(core.memory.buffer, ptr, chunk.length).set(chunk);
+}
+
+// Use the same median ring aspect and height for imported and sliced paths.
+function measureBeads(core: Core, chunks: Float32Array[]): [number, number] {
+  for (const [i, chunk] of chunks.entries()) {
+    uploadChunk(core, chunk);
+    core.rings(chunks[i + 1]?.[12] ?? NaN);
+  }
+  const ptr = core.profile();
+  const [width, height] = new Float64Array(core.memory.buffer, ptr, 2);
+  return [width, height];
+}
+
 export function parseStream(
   module: WebAssembly.Module,
   bytes: Uint8Array,
@@ -190,6 +206,7 @@ export function parseStream(
   const { layers, tools, low, high } = meta;
   const colors = palette.colors;
   const model: Model = { layers, tools, low, high, chunks, colors };
+  if (chunks.length) model.beadProfile = measureBeads(core, chunks);
   const binaryName = meta.settings.plate
     ? name + " " + meta.settings.plate
     : name;
@@ -215,10 +232,6 @@ export function slicer(module: WebAssembly.Module) {
     },
     groups,
   );
-  function uploadChunk(chunk: Float32Array) {
-    const ptr = core.sample(chunk.length / stride);
-    new Float32Array(core.memory.buffer, ptr, chunk.length).set(chunk);
-  }
   const { encode, send, result } = requests(core);
   return {
     module,
@@ -248,7 +261,7 @@ export function slicer(module: WebAssembly.Module) {
         width = 0,
         height = 0;
       for (const chunk of chunks) {
-        uploadChunk(chunk);
+        uploadChunk(core, chunk);
         const ptr = core.rotation_bounds(
           low[0],
           low[1],
@@ -265,14 +278,8 @@ export function slicer(module: WebAssembly.Module) {
       }
       return { el, width, height };
     },
-    beadProfile(chunks: Float32Array[]): [number, number] {
-      for (const [i, chunk] of chunks.entries()) {
-        uploadChunk(chunk);
-        core.rings(chunks[i + 1]?.[12] ?? NaN);
-      }
-      const ptr = core.profile();
-      const [width, height] = new Float64Array(core.memory.buffer, ptr, 2);
-      return [width, height];
+    beadProfile(chunks: Float32Array[]) {
+      return measureBeads(core, chunks);
     },
     repair(
       vertices: Float32Array,

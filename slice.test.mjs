@@ -348,6 +348,21 @@ test("Full Spectrum v2 paint maps extended IDs to physical layer ratios", () => 
   );
 });
 
+test("only transmitting single materials specialize the patterned floor bounce", () => {
+  const clear = { ...material(), clear: 90 };
+  const pattern = (floor, slots = [clear], blend = false) =>
+    shaderFeatures(slots, blend, floor).floorPattern;
+  assert.equal(pattern("mat"), 2);
+  assert.equal(pattern("oak"), 3);
+  assert.equal(pattern("stone"), 5);
+  for (const floor of ["flat", "paper", "glass"])
+    assert.equal(pattern(floor), 0);
+  assert.equal(pattern("oak", [{ ...clear, clear: 0 }]), 0);
+  assert.equal(pattern("oak", [clear, clear]), 0);
+  assert.equal(pattern("oak", [clear], true), 0);
+  assert.equal(pattern("oak", [{ ...clear, particles: true }]), 0);
+});
+
 test("ColorMix survives saved materials and includes opaque black", () => {
   const black = colorMix.find((p) => p.name === "Black").settings;
   assert.equal(black.clear, 0);

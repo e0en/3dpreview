@@ -182,10 +182,33 @@ export const benchyMaterials = [
   material(presets.pla.id, "#68D638"), // cabin
 ];
 
+export const floorKinds = {
+  flat: 0,
+  paper: 1,
+  mat: 2,
+  oak: 3,
+  glass: 4,
+  stone: 5,
+} as const;
+
 // A single draw can contain strands from every slot. Only omit effects absent from all slots.
-export function shaderFeatures(materials: readonly Material[], blend: boolean) {
+export function shaderFeatures(
+  materials: readonly Material[],
+  blend: boolean,
+  floor: keyof typeof floorKinds = "flat",
+) {
+  const transmitting = materials.some((m) => m.clear > 0);
+  const patterned = floor === "mat" || floor === "oak" || floor === "stone";
   return {
-    useTransmission: +materials.some((m) => m.clear > 0),
+    useTransmission: +transmitting,
+    floorPattern:
+      transmitting &&
+      patterned &&
+      materials.length === 1 &&
+      !blend &&
+      !materials[0].particles
+        ? floorKinds[floor]
+        : 0,
     useSilk: +materials.some((m) => m.silk),
     useParticles: +materials.some((m) => m.particles),
     useGlitter: +materials.some((m) => m.glitter),

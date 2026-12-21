@@ -116,6 +116,15 @@ test("streamed BGCode and independently decoded G-code match the original Benchy
   );
 });
 
+test("ordinary G-code uses the same ring statistics as sliced models", () => {
+  const file = new TextEncoder().encode(
+    "M83\nG0 Z0.2\nG1 X20 E0.7\nG1 Y20 E0.8\nG1 X0 E0.9\n",
+  );
+  const model = parse(file);
+  assert.deepEqual(model.beadProfile, slicer(binary).beadProfile(model.chunks));
+  assert.ok(model.beadProfile.every((n) => Number.isFinite(n) && n > 0));
+});
+
 test("a G-code command crossing the read buffer keeps tool, origin and extrusion state", () => {
   const prefix = "M83\nT2\nG0 X10 Z0.2\nG92 X0\n;";
   const suffix = "\nG1X1.25Y-.5E1\nG1X2E1";

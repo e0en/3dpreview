@@ -19,12 +19,15 @@ fn deposit(@builtin(global_invocation_id) id:vec3u) {
   let height=.5*(segments[j+7]+segments[j+14]);
   let size=vec3i(gridDimensions(scene));
   let pitch=scene.center.w;
-  // Trilinear volume splat.
-  let delta=(b-a)/pitch;
-  let offset=select(vec3f(0,0,-.5*height),scene.banana.xyz,flags<0.);
+  // Follow both endpoint centers and use the deposited dimensions at the end
+  // of each move, as in desktop volume.rs. Fruit keeps its centered profile.
+  let startHeight=select(segments[j+7],height,flags<0.);
+  let endHeight=select(segments[j+14],height,flags<0.);
+  let delta=(b-a+vec3f(0,0,.5*(startHeight-endHeight)))/pitch;
+  let offset=select(vec3f(0,0,-.5*startHeight),scene.banana.xyz,flags<0.);
   let start=(a+offset-scene.center.xyz-gridOffset(scene))/pitch+vec3f(size)*.5-.5;
   let steps=u32(clamp(ceil(length(delta)/.6),1.,512.));
-  let area=.25*PI*width*height/(pitch*pitch);
+  let area=.25*PI*select(segments[j+13],width,flags<0.)*endHeight/(pitch*pitch);
   let volume=min(16384.,area*length(delta)*16384./f32(steps));
   for(var i=0u;i<steps;i++){
     let p=start+delta*((f32(i)+.5)/f32(steps));

@@ -118,7 +118,7 @@ fn beltRotation(f:Varying,wall:vec3f)->mat2x2f {
 
 struct SurfaceFrame {
   bead:vec3f, shell:vec3f, confidence:f32, slope:vec3f,
-  wallPixels:f32, top:f32, detail:f32, slopeSpread:f32,
+  wallPixels:f32, top:f32, detail:f32, transmittedDetail:f32, slopeSpread:f32,
 }
 
 fn surfaceFrame(f:Varying)->SurfaceFrame {
@@ -159,10 +159,11 @@ fn surfaceFrame(f:Varying)->SurfaceFrame {
   let wallPixels=dims.y/displayMM/max(1e-5,length(vec2f(dx.z,dy.z)));
   let roofPixels=dims.x/displayMM/max(1e-5,length(vec2f(dot(dx,slope),dot(dy,slope))));
   let resolved=mix(smoothstep(2.,5.,wallPixels),smoothstep(2.,5.,roofPixels),top);
+  // Shell confidence adjusts surface shading only. Keep the optical footprint for transmission.
   let detail=mix(1.,resolved,fit.w);
   // Unresolved bead slopes still broaden reflections independently of roughness.
   let spread=.44*sqrt(max(0.,1.-detail*detail));
-  return SurfaceFrame(local,shell,fit.w,slope,wallPixels,top,detail,spread);
+  return SurfaceFrame(local,shell,fit.w,slope,wallPixels,top,detail,resolved,spread);
 }
 
 // Keep the linear encoding (normal + 1) / 2 intact through MSAA and PNG export.

@@ -43,6 +43,7 @@ import focusShader from "./defocus.wgsl?raw";
 import shader from "./print.wgsl?raw";
 import {
   backgrounds,
+  floorKinds,
   defaultLens,
   colorMixPreset,
   lightGain,
@@ -748,7 +749,11 @@ export async function renderer(
   }
   const pathsByEffect = new Map<string, ReturnType<typeof pipelineSlot>>();
   function materialPipeline(view: View, singleSample: boolean) {
-    const constants = shaderFeatures(view.materials, view.blend);
+    const constants = shaderFeatures(
+      view.materials,
+      view.blend,
+      backgrounds[view.bg].floor,
+    );
     const key = Number(singleSample) + Object.values(constants).join("");
     let pipeline = pathsByEffect.get(key);
     if (!pipeline) {
@@ -1754,10 +1759,7 @@ export async function renderer(
     u[s.pan + 2] = v.hidden;
     u[s.pan + 3] = benchmarking || offscreen?.size ? 1 : size.displayScale;
     u.set(
-      [
-        ...rgb(backgrounds[v.bg].color ?? v.customColor),
-        { flat: 0, paper: 1, mat: 2, oak: 3, glass: 4, stone: 5 }[surface],
-      ],
+      [...rgb(backgrounds[v.bg].color ?? v.customColor), floorKinds[surface]],
       s.background,
     );
     u.set([width, height], s.size);

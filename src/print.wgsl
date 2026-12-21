@@ -301,10 +301,10 @@ fn tracePlastic(f:Varying,frame:SurfaceFrame,normal:vec3f,diffuse:vec3f,rough:f3
     tail+=pitch*textureSampleLevel(density,volumeSampler,p/size+.5,0.).r;
   }
   var beam=tail;
-  // Cover the desktop path budget of 360 steps at 0.8 cells each.
-  // Read the centre mass and filtered density from the same texture fetch.
-  let step=2.*pitch;
-  for(var i=0;i<144;i++){
+  // Resolve the entry wall at the desktop step size before crossing the interior.
+  // 15 * 0.8 + 138 * 2 preserves the 288-cell reach.
+  for(var i=0;i<153;i++){
+    let step=select(2.,.8,i<15)*pitch;
     let uv=point/size+.5;
     if(any(uv<vec3f(0)) || any(uv>vec3f(1)) || (floorInfluence>0. && point.z<floorZ)){break;}
     let pair=textureSampleLevel(density,volumeSampler,uv,0.).rg;
@@ -349,7 +349,7 @@ fn exitLight(frame:SurfaceFrame,dimensions:vec2f,rough:f32,ray:vec3f,origin:vec3
   let dim=select(dimensions,s.beadProfile,s.beadProfile.y>0.);
   let aspect=dim.x/dim.y;
   let variance=mix(entryVariance(aspect,cosine,across),entryVariance(1./aspect,cosine,across),frame.top);
-  let sigma=sqrt(max(0.,1.-frame.detail*frame.detail)*variance);
+  let sigma=sqrt(max(0.,1.-frame.transmittedDetail*frame.transmittedDetail)*variance);
   var fan=sqrt(3.)*sigma*(frame.slope-ray*dot(frame.slope,ray));
   if(fan.z<0.){fan=-fan;}
   var weight=select(0.,1.,ray.z<0.);
@@ -683,6 +683,8 @@ fn layerMix(f:Varying, shell:vec3f, confidence:f32, wallPixels:f32, base:vec4f)-
 }
 
 // Default to the full shader while the requested pipeline compiles.
+// Specialize the bounce so plain backgrounds do not carry procedural floor shading.
+override floorPattern:i32 = 0;
 override traceInterfaces:bool = false;
 override useTransmission:bool = true;
 override useSilk:bool = true;
@@ -755,6 +757,9 @@ override useCarbon:bool = true;
       let distance=max(0.,q.z+s.size.z)/elevation;
       let hit=q+down*distance;
       var ground=linear(s.background.rgb);
+      if(floorPattern!=0 && s.singleMedium>0.){
+        ground=patternedAlbedo(hit,vec2f(.48*distance),floorPattern);
+      }
       if(s.background.w>0.){ground*=filteredGroundLight(hit,.48*distance);}
       bounce+=cosine*visibility.rgb*ground;
       blocked+=cosine*(1.-dot(visibility,vec3f(.2126,.7152,.0722)));
@@ -799,7 +804,7 @@ override useCarbon:bool = true;
   let reflectance=clamp(dielectricF0*dielectricF0*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
     if(traceInterfaces && volume && s.singleMedium>0.){
-      col=tracePlastic(f,frame,normalize(mix(shell,local,detail)),diffuse,rough);
+      col=tracePlastic(f,frame,normalize(mix(shell,local,frame.transmittedDetail)),diffuse,rough);
     }else{
       col=transmitted(f,pigment,body.a,diffuse,shell,local,detail,rough,volume,(bits&8u)!=0u,mixedWall);
     }
@@ -847,15 +852,18 @@ fn stone(mm:vec2f,blur:f32)->vec3f {
   return vec3f(1.,.955,.94)*max(.035,value);
 }
 fn desk(p:vec3f,footprint:vec2f)->vec3f {
+  return patternedAlbedo(p,footprint,i32(s.background.w));
+}
+fn patternedAlbedo(p:vec3f,footprint:vec2f,kind:i32)->vec3f {
   let pixel=pixelMM();
   let defocus=.014*max(abs(dot(p,s.eye.xyz))-.14*s.eye.w*.2,0.);
   // Use the major axis of the projected footprint so focus does not pulse on orbit.
   let blur=max(max(footprint.x,footprint.y),sqrt(pixel*pixel+defocus*defocus)/max(.03,abs(s.eye.z)));
-  if(s.background.w==3.){
+  if(kind==3){
     let lod=log2(max(1.,blur*1024./480.));
     return textureSampleLevel(oak,panoramaSampler,fract(p.yx/480.+vec2f(.52,.37)),lod).rgb;
   }
-  if(s.background.w==5.){return stone(p.xy,blur);}
+  if(kind==5){return stone(p.xy,blur);}
   let width=max(footprint,sqrt((pixel*pixel+defocus*defocus)*(1.+s.eye.xy*s.eye.xy/max(.001,s.eye.z*s.eye.z))));
   let filterWidth=sqrt(width*width+.18*.18);
   let ink=max(.65*gridCoverage(p.xy,filterWidth,10.,.24),gridCoverage(p.xy,filterWidth,50.,.48));

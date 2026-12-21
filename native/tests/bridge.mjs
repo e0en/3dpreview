@@ -59,7 +59,7 @@ export function parse(
     });
   }
   const model = finish(core, palette);
-  if (model.sublayers) model.beadProfile = core.beadProfile(model.chunks);
+  model.beadProfile = core.beadProfile(model.chunks);
   return model;
 }
 

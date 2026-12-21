@@ -394,7 +394,7 @@ export async function sliceModel(
     model = finish(core, palette) ?? undefined;
     if (!model) throw Error("No printable paths. The model may be too thin.");
   }
-  if (model.sublayers) model.beadProfile = core.beadProfile(model.chunks);
+  model.beadProfile = core.beadProfile(model.chunks);
   if (palette.mixes.size) model.colorMix = "spectrum";
   model.sliceSettings = settings;
   model.repair = repair;
