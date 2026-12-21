@@ -4113,11 +4113,15 @@ test("Material optics account for layer thickness, wall resolution and scatterin
     route.fulfill({ body: "", contentType: "text/html" }),
   );
   await page.goto("http://localhost/");
+  const print = readFileSync("src/print.wgsl", "utf8");
   const code =
     readFileSync("src/scene.wgsl", "utf8") +
     readFileSync("src/layers.wgsl", "utf8").replace("COLUMN_WIDTH", "1u") +
     `
     var<private> s:Scene;
+    @group(1) @binding(3) var density:texture_3d<f32>;
+    @group(1) @binding(4) var volumeSampler:sampler;
+    ${print.slice(print.indexOf("fn volumeInterval("), print.indexOf("fn coneVisibility("))}
     @group(0) @binding(0) var<storage,read_write> result:array<f32>;
     @compute @workgroup_size(1) fn check(){
       s.columnStep=.001;
@@ -4184,6 +4188,15 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       result[24]=f32(wallOffset(1.,2.4,4.,0.,true));
       result[25]=f32(wallOffset(-2.,5.6,4.,0.,true));
       result[26]=f32(wallOffset(1.,2.4,4.,0.,false));
+      // A half-filled volume halves visibility once per positive interval.
+      // Exit after one, two, three or four steps, including a partial last step.
+      s.center=vec4f(0,0,0,1);
+      s.size.w=8.;
+      for(var i=0;i<4;i++){
+        let path=conePath(vec3f(3.5-f32(i),0,0),vec3f(1,0,0),.32);
+        result[27+2*i]=path.x;
+        result[28+2*i]=path.y;
+      }
     }`;
   const samples = await page.evaluate(async (code) => {
     const device = await (await navigator.gpu.requestAdapter()).requestDevice();
@@ -4194,12 +4207,13 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         entryPoint: "check",
       },
     });
+    const bytes = 35 * Float32Array.BYTES_PER_ELEMENT;
     const output = device.createBuffer({
-      size: 108,
+      size: bytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     const readback = device.createBuffer({
-      size: 108,
+      size: bytes,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
     const column = device.createBuffer({
@@ -4212,24 +4226,41 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       0,
       new Uint32Array([(201 << 14) | (50 << 5) | 1, (101 << 14) | (50 << 5)]),
     );
+    const density = device.createTexture({
+      dimension: "3d",
+      size: [1, 1, 1],
+      format: "r16float",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    device.queue.writeTexture(
+      { texture: density },
+      new Uint16Array([0x3800]),
+      {},
+      [1, 1, 1],
+    );
     const cmd = device.createCommandEncoder();
     const pass = cmd.beginComputePass();
     pass.setPipeline(pipeline);
-    for (const [group, binding, buffer] of [
-      [0, 0, output],
-      [1, 9, column],
-    ]) {
+    const groups = [
+      [{ binding: 0, resource: { buffer: output } }],
+      [
+        { binding: 3, resource: density.createView() },
+        { binding: 4, resource: device.createSampler() },
+        { binding: 9, resource: { buffer: column } },
+      ],
+    ];
+    for (const [group, entries] of groups.entries()) {
       pass.setBindGroup(
         group,
         device.createBindGroup({
           layout: pipeline.getBindGroupLayout(group),
-          entries: [{ binding, resource: { buffer } }],
+          entries,
         }),
       );
     }
     pass.dispatchWorkgroups(1);
     pass.end();
-    cmd.copyBufferToBuffer(output, 0, readback, 0, 108);
+    cmd.copyBufferToBuffer(output, 0, readback, 0, bytes);
     device.queue.submit([cmd.finish()]);
     await readback.mapAsync(GPUMapMode.READ);
     return [...new Float32Array(readback.getMappedRange())];
@@ -4266,6 +4297,10 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       4000,
       -12000,
       2000,
+      ...[1, 2, 3, 4].flatMap((n) => [
+        Math.round(1000 * 0.5 ** n),
+        500 * (n - 0.5),
+      ]),
     ],
   );
 });

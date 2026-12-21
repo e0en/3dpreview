@@ -177,16 +177,20 @@ fn conePath(p:vec3f,dir:vec3f,aperture:f32)->vec2f {
   var stepLength=max(.85*pitch,start*aperture*.45);
   var openArea=1.;
   var mass=0.;
-  for(var i=0;i<21&&start<stop;i++){
-    let interval=min(stepLength,stop-start);
-    let t=start+interval*.5;
-    let lod=clamp(log2(max(1.,t*aperture/pitch)),0.,4.);
-    let uv=(origin+dir*t)/size+.5;
-    let fill=textureSampleLevel(density,volumeSampler,uv,lod).r;
-    openArea*=1.-fill;
-    mass+=fill*interval;
-    start+=interval;
-    stepLength*=1.23;
+  // Group three density reads so the GPU can overlap them. Past the
+  // exit, zero-length steps must leave both visibility and mass intact.
+  for(var i=0;i<21&&start<stop;i+=3){
+    for(var j=0;j<3;j++){
+      let interval=max(0.,min(stepLength,stop-start));
+      let t=start+interval*.5;
+      let lod=clamp(log2(max(1.,t*aperture/pitch)),0.,4.);
+      let uv=(origin+dir*t)/size+.5;
+      let fill=textureSampleLevel(density,volumeSampler,uv,lod).r;
+      openArea*=select(1.,1.-fill,interval>0.);
+      mass+=fill*interval;
+      start+=interval;
+      stepLength*=1.23;
+    }
   }
   return vec2f(openArea,mass);
 }
