@@ -219,16 +219,29 @@ fn reflectedRay(origin:vec3f,normal:vec3f,width:f32,slot:u32)->vec3f {
   let transmitting=useTransmission && s.materials[slot].finish.x>0.;
   return light*coneVisibility(origin,ray,width*width,slot,transmitting);
 }
-fn surfaceReflection(origin:vec3f,n:vec3f,axis:vec3f,width:f32,sigma:f32,slot:u32)->vec3f {
+// For the broad silk lobe, merge slopes 1.56 and 2.08 on each side.
+// Store the Gaussian-weighted mean slope and the sum of the weights.
+const silkSlopes=array(
+  vec2f(0.,1.),vec2f(.52,.8735412),vec2f(1.04,.5822822),vec2f(1.7053969,.4111331));
+fn surfaceReflection(origin:vec3f,n:vec3f,axis:vec3f,width:f32,sigma:f32,slot:u32,silk:bool)->vec3f {
   if(sigma<=.001){return reflectedRay(origin,n,width,slot);}
   var result=vec3f(0);
   var sum=0.;
   // Resolve occlusion separately for each slope before averaging radiance.
-  let taps=select(4,8,width<.25);
+  let taps=select(select(4,8,width<.25),3,silk);
   for(var i=-taps;i<=taps;i++){
-    let x=2.08*f32(i)/f32(taps);
+    var x:f32;
+    var weight:f32;
+    if(silk){
+      let sample=silkSlopes[abs(i)];
+      x=sign(f32(i))*sample.x;
+      weight=sample.y;
+    }else{
+      x=2.08*f32(i)/f32(taps);
+      weight=exp(-.5*x*x);
+    }
     let flank=n*cos(x*sigma)+axis*sin(x*sigma);
-    let w=exp(-.5*x*x)*max(0.,dot(flank,s.eye.xyz));
+    let w=weight*max(0.,dot(flank,s.eye.xyz));
     if(w<=0.){continue;}
     result+=w*reflectedRay(origin,flank,width,slot);
     sum+=w;
@@ -807,7 +820,7 @@ override useCarbon:bool = true;
   let width=sqrt(rough*rough+.020*(1.-detail));
   let silkFinish=useSilk && m.finish.y>0.;
   let reflectionSpread=select(0.,select(spread,length(vec2f(spread,.32)),silkFinish),length(across)>.001);
-  let reflected=surfaceReflection(origin,n,axis,width,reflectionSpread,f.slot);
+  let reflected=surfaceReflection(origin,n,axis,width,reflectionSpread,f.slot,false);
   const dielectricF0=(plasticIOR-1.)/(plasticIOR+1.);
   let reflectance=clamp(dielectricF0*dielectricF0*dfg.x+dfg.y,0.,1.);
   if(useTransmission && body.a>0.){
@@ -818,7 +831,7 @@ override useCarbon:bool = true;
     }
   }
   if(silkFinish){
-    let silk=surfaceReflection(origin,n,axis,sqrt(sqrt(pow(width,4.)+.32*.32)),reflectionSpread,f.slot);
+    let silk=surfaceReflection(origin,n,axis,sqrt(sqrt(pow(width,4.)+.32*.32)),reflectionSpread,f.slot,true);
     col=mix(col,pigment*silk,.55*clamp(dfg.x,0.,1.));
   }
   col=mix(col,reflected,reflectance);
