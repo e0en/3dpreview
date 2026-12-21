@@ -309,25 +309,23 @@ fn tracePlastic(f:Varying,frame:SurfaceFrame,normal:vec3f,diffuse:vec3f,rough:f3
     if(any(uv<vec3f(0)) || any(uv>vec3f(1)) || (floorInfluence>0. && point.z<floorZ)){break;}
     let pair=textureSampleLevel(density,volumeSampler,uv,0.).rg;
     let m=pair.g;
-    var fill=m;
-    if(spread>pitch){
-      let lod=log2(spread/pitch);
-      fill=mix(m,textureSampleLevel(density,volumeSampler,uv,lod).r,min(1.,lod));
-    }
+    // Read the cone alongside the centre. At LOD zero its weight is zero.
+    let lod=log2(max(1.,spread/pitch));
+    let fill=mix(m,textureSampleLevel(density,volumeSampler,uv,lod).r,min(1.,lod));
     spread+=step*.24*(1.-exp(-medium.scatterPerMM*(travel+.5*step*fill)));
     travel+=step*fill;
     // Thin walls can peak below half occupancy. Detect their trailing edge
     // relative to the local peak, keeping the same medium on total reflection.
     peak=max(peak,m);
-    let exiting=inside && m<previous && m<=.5*peak;
-    let entering=!inside && m>previous && m>1./255.;
-    if(exiting || entering){
+    let exiting=inside;
+    let hit=select(m>previous && m>1./255.,m<previous && m<=.5*peak,exiting);
+    if(hit){
       let gradient=outward(uv)*select(1.,-1.,exiting);
       if(dot(gradient,gradient)>1e-10 && dot(ray,gradient)<0.){
         let boundary=crossPlastic(ray,normalize(gradient),exiting);
         ray=boundary.xyz;
         if(boundary.w>0.){
-          inside=entering;
+          inside=!exiting;
           peak=m;
         }
       }
