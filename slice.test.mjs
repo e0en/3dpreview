@@ -4118,7 +4118,6 @@ test("Material optics account for layer thickness, wall resolution and scatterin
     readFileSync("src/scene.wgsl", "utf8") +
     readFileSync("src/layers.wgsl", "utf8").replace("COLUMN_WIDTH", "1u") +
     `
-    const useTransmission=false;
     var<private> s:Scene;
     @group(1) @binding(3) var density:texture_3d<f32>;
     @group(1) @binding(4) var volumeSampler:sampler;
@@ -4203,7 +4202,9 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       s.size.w=.5;
       for(var i=0;i<4;i++){
         let lod=.125+.25*f32(i);
-        result[35+i]=conePath(vec3f(-2.25,0,0),vec3f(1,0,0),exp2(lod)/2.25).x;
+        let path=conePath(vec3f(-2.25,0,0),vec3f(1,0,0),exp2(lod)/2.25);
+        result[35+2*i]=path.x;
+        result[36+2*i]=path.y/.5; // Mean density along the transmitting path.
       }
     }`;
   const samples = await page.evaluate(async (code) => {
@@ -4215,7 +4216,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         entryPoint: "check",
       },
     });
-    const bytes = 39 * Float32Array.BYTES_PER_ELEMENT;
+    const bytes = 43 * Float32Array.BYTES_PER_ELEMENT;
     const output = device.createBuffer({
       size: bytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
@@ -4319,10 +4320,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         Math.round(1000 * 0.5 ** n),
         500 * (n - 0.5),
       ]),
-      500,
-      375,
-      125,
-      0,
+      ...[500, 625, 875, 1000].flatMap((fill) => [1000 - fill, fill]),
     ],
   );
 });
