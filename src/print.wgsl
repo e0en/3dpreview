@@ -983,11 +983,17 @@ fn floorVisibility(origin:vec3f,dir:vec3f,aperture:f32)->vec3f {
 fn opaqueFloorVisibility(p:vec3f,dir:vec3f)->f32 {
   let size=gridDimensions(s);
   let bounds=volumeInterval(p,dir,size);
+  // Batch six independent density reads before checking for full shadow.
+  // Steps beyond the volume contribute zero length to the final batch.
   var mass=0.;
-  for(var t=bounds.x;t<bounds.y;t+=.75){
-    let step=min(.75,bounds.y-t);
-    let uv=(p+(t+.5*step)*dir)/size+.5;
-    mass+=step*textureSampleLevel(density,volumeSampler,uv,0.).r;
+  var t=bounds.x;
+  while(t<bounds.y){
+    for(var i=0;i<6;i++){
+      let step=clamp(bounds.y-t,0.,.75);
+      let uv=(p+(t+.5*step)*dir)/size+.5;
+      mass+=step*textureSampleLevel(density,volumeSampler,uv,0.).r;
+      t+=.75;
+    }
     if(mass>=.5){return 0.;}
   }
   return 1.-smoothstep(0.,.5,mass);

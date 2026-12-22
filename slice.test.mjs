@@ -4122,6 +4122,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
     @group(1) @binding(3) var density:texture_3d<f32>;
     @group(1) @binding(4) var volumeSampler:sampler;
     ${print.slice(print.indexOf("fn volumeInterval("), print.indexOf("fn coneVisibility("))}
+    ${print.slice(print.indexOf("fn opaqueFloorVisibility("), print.indexOf("@fragment fn floorLight("))}
     @group(0) @binding(0) var<storage,read_write> result:array<f32>;
     @compute @workgroup_size(1) fn check(){
       s.columnStep=.001;
@@ -4197,6 +4198,12 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         result[27+2*i]=path.x;
         result[28+2*i]=path.y;
       }
+      // Half density for zero, partial, full and multiple floor steps.
+      // The remaining reads in a batch must add no mass beyond the box.
+      for(var i=0;i<4;i++){
+        let lengthInCells=array(0.,.5,.75,1.25)[i];
+        result[43+i]=opaqueFloorVisibility(vec3f(4.-lengthInCells,0,0),vec3f(1,0,0));
+      }
       // Cross a half-cell in one step at t=2.25. Level zero is half full
       // and level one is full. Check both plateaus and the transition.
       s.size.w=.5;
@@ -4216,7 +4223,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         entryPoint: "check",
       },
     });
-    const bytes = 43 * Float32Array.BYTES_PER_ELEMENT;
+    const bytes = 47 * Float32Array.BYTES_PER_ELEMENT;
     const output = device.createBuffer({
       size: bytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
@@ -4321,6 +4328,10 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         500 * (n - 0.5),
       ]),
       ...[500, 625, 875, 1000].flatMap((fill) => [1000 - fill, fill]),
+      1000,
+      500,
+      156,
+      0,
     ],
   );
 });
