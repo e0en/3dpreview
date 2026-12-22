@@ -4204,17 +4204,29 @@ test("Material optics account for layer thickness, wall resolution and scatterin
   );
   await page.goto("http://localhost/");
   const print = readFileSync("src/print.wgsl", "utf8");
+  const normals = readFileSync("src/normals.wgsl", "utf8");
   const code =
     readFileSync("src/scene.wgsl", "utf8") +
     readFileSync("src/layers.wgsl", "utf8").replace("COLUMN_WIDTH", "1u") +
     `
     var<private> s:Scene;
+    @group(1) @binding(0) var surface:texture_depth_2d;
+    fn prepass(p:vec2i)->vec2i{return p;}
+    fn normalAt(p:vec2i)->vec3f{return vec3f(0,0,1);}
+    ${normals.slice(normals.indexOf("fn depthSlope("), normals.indexOf("fn shellNormal("))}
     @group(1) @binding(3) var density:texture_3d<f32>;
     @group(1) @binding(4) var volumeSampler:sampler;
     ${print.slice(print.indexOf("fn volumeInterval("), print.indexOf("fn coneVisibility("))}
     ${print.slice(print.indexOf("fn opaqueFloorVisibility("), print.indexOf("@fragment fn floorLight("))}
     @group(0) @binding(0) var<storage,read_write> result:array<f32>;
     @compute @workgroup_size(1) fn check(){
+      // On a flat row, only complete two-step probes contribute weight.
+      s.size=vec4f(5,1,0,0);
+      s.eye.w=1.;
+      for(var x=0;x<5;x++){
+        let fit=depthSlope(vec2i(x,0),vec2i(1,0),.5,1.,1.,vec2f(1,0));
+        result[47+x]=fit.y/10000.;
+      }
       s.columnStep=.001;
       s.columnExtent=1.;
       s.eye.z=1.;
@@ -4313,7 +4325,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         entryPoint: "check",
       },
     });
-    const bytes = 47 * Float32Array.BYTES_PER_ELEMENT;
+    const bytes = 52 * Float32Array.BYTES_PER_ELEMENT;
     const output = device.createBuffer({
       size: bytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
@@ -4352,11 +4364,29 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       [1, 1, 1],
     );
     const cmd = device.createCommandEncoder();
+    const surface = device.createTexture({
+      size: [5, 1],
+      format: "depth32float",
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    cmd
+      .beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: {
+          view: surface.createView(),
+          depthClearValue: 0.5,
+          depthLoadOp: "clear",
+          depthStoreOp: "store",
+        },
+      })
+      .end();
     const pass = cmd.beginComputePass();
     pass.setPipeline(pipeline);
     const groups = [
       [{ binding: 0, resource: { buffer: output } }],
       [
+        { binding: 0, resource: surface.createView() },
         { binding: 3, resource: density.createView() },
         {
           binding: 4,
@@ -4422,6 +4452,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       500,
       156,
       0,
+      ...[1, 1, 2, 1, 1].map((sides) => 1000 * sides),
     ],
   );
 });

@@ -8,18 +8,21 @@ fn beadNormal(f:Varying)->vec3f {
 // Use the two-sided extrapolation test to reject
 // depth steps. The depth attachment stores normalized camera distance.
 fn depthSlope(pixel:vec2i, step:vec2i, depth:f32, run:f32, layer:f32, tangent:vec2f)->vec2f {
+  // Keep the reads in bounds, but give clipped probes zero weight.
+  let last=vec2i(s.size.xy)-1;
   var result=vec2f(0);
   for(var i=-1;i<=1;i+=2){
     let delta=i*step;
     let end=pixel+2*delta;
-    if(any(end<vec2i(0))||any(end>=vec2i(s.size.xy))){continue;}
-    let mid=textureLoad(surface,prepass(pixel+delta),0);
-    let far=textureLoad(surface,prepass(end),0);
-    if(mid>=1.||far>=1.){continue;}
+    let nearPixel=clamp(pixel+delta,vec2i(0),last);
+    let farPixel=clamp(end,vec2i(0),last);
+    let mid=textureLoad(surface,prepass(nearPixel),0);
+    let far=textureLoad(surface,prepass(farPixel),0);
+    let valid=all(end==farPixel) && mid<1. && far<1.;
     let error=abs(depth-2.*mid+far)*s.eye.w/layer;
-    let turn=max(abs(dot(tangent,normalAt(pixel+delta).xy)),abs(dot(tangent,normalAt(end).xy)));
+    let turn=max(abs(dot(tangent,normalAt(nearPixel).xy)),abs(dot(tangent,normalAt(farPixel).xy)));
     let weight=(1.-smoothstep(.05,.25,turn))*(1.-smoothstep(.5,1.,error))/(.0001+error*error);
-    result+=weight*vec2f((depth-far)*s.eye.w/(2.*f32(i)*run),1.);
+    result+=select(0.,weight,valid)*vec2f((depth-far)*s.eye.w/(2.*f32(i)*run),1.);
   }
   return result;
 }
