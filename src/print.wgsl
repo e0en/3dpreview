@@ -175,6 +175,9 @@ fn conePath(p:vec3f,dir:vec3f,aperture:f32)->vec2f {
   var start=bounds.x;
   let stop=bounds.y;
   var stepLength=max(.85*pitch,start*aperture*.45);
+  // Transform the ray once, then evaluate each midpoint in texture space.
+  let uvOrigin=origin/size+.5;
+  let uvDirection=dir/size;
   var openArea=1.;
   var mass=0.;
   // Group three density reads so the GPU can overlap them. Past the
@@ -187,7 +190,7 @@ fn conePath(p:vec3f,dir:vec3f,aperture:f32)->vec2f {
       // Blend adjacent density levels only across the middle half of
       // each transition, keeping both visibility and path mass continuous.
       lod=floor(lod)+clamp(fract(lod)*2.-.5,0.,1.);
-      let uv=(origin+dir*t)/size+.5;
+      let uv=uvOrigin+uvDirection*t;
       let fill=textureSampleLevel(density,volumeSampler,uv,lod).r;
       openArea*=select(1.,1.-fill,interval>0.);
       mass+=fill*interval;
