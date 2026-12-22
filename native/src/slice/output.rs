@@ -69,8 +69,7 @@ impl Output {
         if index > 0 {
             for road in &mut layer.roads {
                 if road.role == Role::Outer || (road.role == Role::Inner && fuzzy.all) {
-                    road.points =
-                        texture(&road.points, fuzzy.spacing, fuzzy.thickness, &mut self.seed)?;
+                    texture(road, fuzzy.spacing, fuzzy.thickness, &mut self.seed)?;
                 }
             }
         }
@@ -96,9 +95,12 @@ impl Output {
         for road in layer.roads {
             let mut points = road.points;
             let wall = matches!(road.role, Role::Outer | Role::Inner);
-            let closed = wall || road.role == Role::Ring;
-            let dense = matches!(road.role, Role::Dense | Role::Top);
-            let width = if dense { layer.skin_width } else { layer.width };
+            let closed = wall || matches!(road.role, Role::Ring | Role::Shell);
+            let dense = matches!(road.role, Role::Dense | Role::Gap | Role::Shell);
+            let width = match road.role {
+                Role::Dense => layer.skin_width,
+                _ => layer.width,
+            };
             let station = |p: DVec2, z| Station {
                 p: p.extend(z),
                 h: layer.height,
@@ -125,27 +127,31 @@ impl Output {
                 }
                 self.previous = points.clone();
             }
-            points.dedup_by(|a, b| a.distance(*b) < 0.0001);
-            if points.len() < 2 {
-                continue;
+            let mut span: Vec<_> = points
+                .into_iter()
+                .enumerate()
+                .map(|(i, p)| Station {
+                    w: road.widths.get(i).copied().unwrap_or(width),
+                    ..station(p, layer.z)
+                })
+                .collect();
+            if closed && !span.is_empty() {
+                span.push(span[0]);
             }
-            if closed {
-                points.push(points[0]);
-            }
-            points.dedup_by(|a, b| a.distance(*b) < 0.0001);
-            if points.len() < 2 {
+            span.dedup_by(|a, b| a.distance(b.p) < 0.0001);
+            if span.len() < 2 {
                 continue;
             }
             let feature = if road.role == Role::Outer {
                 Feature::Outer
             } else if closed {
                 Feature::Wall
-            } else if road.role == Role::Top {
+            } else if road.role == Role::Dense {
                 Feature::Skin
             } else {
                 Feature::Other
             };
-            let span: Vec<_> = points.into_iter().map(|p| station(p, layer.z)).collect();
+
             if let Some(paint) = paint
                 && (wall || dense)
             {
@@ -189,10 +195,12 @@ fn runs(
         for i in 0..steps {
             let mut p = a.p + (b.p - a.p) * ((i as f64 + 0.5) / steps as f64);
             p.z = min_z + a.p.z - a.h / 2.;
-            let tool = paint.lookup(p, (2. * a.w).max(3. * a.h), base);
+            let width = a.w + (b.w - a.w) * (i as f64 + 0.5) / steps as f64;
+            let tool = paint.lookup(p, (2. * width).max(3. * a.h), base);
             if runs.last().is_none_or(|r| r.0 != tool) {
                 let start = Station {
                     p: a.p + (b.p - a.p) * i as f64 / steps as f64,
+                    w: a.w + (b.w - a.w) * i as f64 / steps as f64,
                     ..a
                 };
                 if i != 0 {

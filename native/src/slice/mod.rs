@@ -1,8 +1,10 @@
 //! Preview slicing in millimetres. The web worker supplies repaired contours
 //! and the native importer intersects triangles directly.
+mod gap;
 mod infill;
 mod mesh;
 pub(crate) mod output;
+mod wall;
 pub use mesh::Triangle;
 pub(crate) mod import;
 pub(crate) mod paint;
@@ -90,15 +92,48 @@ impl Default for SliceSettings {
 pub(crate) enum Role {
     Outer,
     Inner,
+    Gap,
+    Shell,
     Infill,
     Ring,
     Dense,
-    Top,
 }
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Road {
     pub points: Vec<DVec2>,
     pub role: Role,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    widths: Vec<f64>,
+}
+
+impl Road {
+    fn new(points: Vec<DVec2>, role: Role) -> Self {
+        Self {
+            points,
+            role,
+            widths: vec![],
+        }
+    }
+
+    // Discard redundant samples only when both position and flow interpolate.
+    fn sample(&mut self, p: DVec2, width: f64) {
+        let n = self.points.len();
+        if n >= 2 {
+            let a = self.points[n - 2];
+            let b = self.points[n - 1];
+            let t = a.distance(b) / a.distance(p);
+            let w = self.widths[n - 2];
+            if t < 1.
+                && a.lerp(p, t).distance(b) < 0.005
+                && (w + (width - w) * t - self.widths[n - 1]).abs() < 0.005
+            {
+                self.points.pop();
+                self.widths.pop();
+            }
+        }
+        self.points.push(p);
+        self.widths.push(width);
+    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -199,32 +234,55 @@ impl SliceSettings {
         let walls = if self.spiral_vase { 1 } else { 2 };
         // A compressed strand has a rectangular middle and semicircular ends.
         let overlap = height * (1. - PI / 4.);
-        for wall in 0..walls {
-            let offset = width / 2. + wall as f64 * (width - overlap);
-            let rings = loops(&simplify_paths(&inset(section, offset), 0.01, true));
+        let pitch = width - overlap;
+        if self.spiral_vase {
+            let centers = inset(section, width / 2.);
+            let rings = loops(&simplify_paths(&centers, 0.01, true));
             ensure!(
-                !self.spiral_vase || rings.len() == 1,
+                rings.len() == 1,
                 "Spiral vase needs a single continuous contour on every layer. Check for holes, separate parts or thin walls."
             );
-            for points in rings {
-                layer.roads.push(Road {
-                    points,
-                    role: if wall == 0 { Role::Outer } else { Role::Inner },
-                });
+            layer
+                .roads
+                .push(Road::new(rings.into_iter().next().unwrap(), Role::Outer));
+            if index >= CONFIG.skin_layers {
+                return Ok(layer);
+            }
+        } else {
+            // Work in pitches. Only the two exposed edges need the extra
+            // half-overlap of the rounded extrusion profile.
+            for (depth, role) in [Role::Outer, Role::Inner].into_iter().enumerate() {
+                let free = inset(section, overlap / 2. + depth as f64 * pitch);
+                gap::perimeters(&free, role, pitch, &mut layer)?;
             }
         }
-        if self.spiral_vase && index >= CONFIG.skin_layers {
-            return Ok(layer);
-        }
-        let inside = inset(section, walls as f64 * (width - overlap) - 0.15 * width);
+        let hatch_depth = walls as f64 * pitch - 0.15 * width;
+        let wall_depth = walls as f64 * pitch + overlap / 2.;
+        let inside = inset(section, wall_depth);
         let dense = if self.needs_neighbors(index, count) {
-            let mut core = inside.clone();
+            let mut core = section.clone();
             for neighbor in neighbors {
                 if core.is_empty() {
                     break;
                 }
                 core = intersect_d(&core, neighbor, FillRule::NonZero, PRECISION);
             }
+            // Keep sparse lines away from sloping walls within the skin window.
+            // Leave half a pitch of tolerance for small shifts between slices.
+            core = intersect_d(
+                &inside,
+                &inset(&core, wall_depth - 0.5 * pitch),
+                FillRule::NonZero,
+                PRECISION,
+            );
+            // Narrow islands get contours instead of disconnected infill.
+            // With zero infill preserve cavities that can fit a pair of roads.
+            let radius = if self.infill_density == 0 {
+                0.75 * pitch
+            } else {
+                3. * pitch
+            };
+            core = gap::opening(&core, radius);
             if self.infill_density > 0 {
                 infill::fill(
                     &core,
@@ -235,21 +293,26 @@ impl SliceSettings {
                     &mut layer.roads,
                 )?;
             }
-            difference_d(&inside, &core, FillRule::NonZero, PRECISION)
+            let shell = difference_d(&inside, &core, FillRule::NonZero, PRECISION);
+            gap::shell(shell, pitch, &mut layer)?
+        } else if self.spiral_vase {
+            inset(section, hatch_depth)
         } else {
-            inside
+            let wide = gap::split(&inside, pitch, &mut layer)?;
+            let hatch = inset(section, hatch_depth);
+            intersect_d(
+                &hatch,
+                &inset(&wide, hatch_depth - wall_depth),
+                FillRule::NonZero,
+                PRECISION,
+            )
         };
-        infill::angled(
-            &loops(&dense),
+        // Leave space for the turnarounds next to the inner perimeter.
+        infill::solid(
+            &loops(&inset(&dense, skin_width * 0.2)),
             skin_width - overlap,
             if index.is_multiple_of(2) { 45. } else { -45. },
-            0.,
-            |points| {
-                layer.roads.push(Road {
-                    points,
-                    role: if top { Role::Top } else { Role::Dense },
-                });
-            },
+            &mut layer.roads,
         )?;
         Ok(layer)
     }
@@ -362,12 +425,7 @@ pub(crate) fn spiral(
     Ok(Turn { points, spiral_z })
 }
 
-pub(crate) fn texture(
-    points: &[DVec2],
-    spacing: f64,
-    thickness: f64,
-    seed: &mut u32,
-) -> Result<Vec<DVec2>> {
+fn texture(road: &mut Road, spacing: f64, thickness: f64, seed: &mut u32) -> Result<()> {
     ensure!(
         (0.01..=10.).contains(&spacing) && (0.01..=10.).contains(&thickness),
         "Invalid fuzzy skin."
@@ -377,20 +435,31 @@ pub(crate) fn texture(
         *seed as f64 / 4294967296.
     };
     let mut out = Vec::new();
+    let points = &road.points;
+    let mut widths = Vec::new();
     let mut next = spacing * (0.25 + 0.5 * random());
     for (i, &a) in points.iter().enumerate() {
         let d = points[(i + 1) % points.len()] - a;
         let length = d.length();
         out.push(a);
+        if !road.widths.is_empty() {
+            widths.push(road.widths[i]);
+        }
         while next < length {
             ensure!(out.len() < 1_000_000, "Layer is too complex.");
             let offset = (2. * random() - 1.) * thickness;
             out.push(a + (d * next + d.perp() * offset) / length);
+            if !road.widths.is_empty() {
+                let w = road.widths[i];
+                widths.push(w + (road.widths[(i + 1) % points.len()] - w) * next / length);
+            }
             next += spacing * (0.75 + 0.5 * random());
         }
         next -= length;
     }
-    Ok(out)
+    road.points = out;
+    road.widths = widths;
+    Ok(())
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, Debug)]

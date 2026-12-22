@@ -9,21 +9,29 @@ use std::{
 
 const LIMIT: usize = 1_000_000;
 
+#[derive(Clone, Copy)]
+struct Crossing {
+    u: f64,
+    edge: usize,
+}
+
 // Count crossings on a half-open interval so a vertex shared by two
 // edges is counted once. Pair across all loops to leave holes empty.
-fn scan(
+pub(super) fn scan_edges(
     polygons: &Loops,
     spacing: f64,
     axis: usize,
     offset: f64,
-    mut emit: impl FnMut(DVec2, DVec2) -> Result<()>,
+    mut emit: impl FnMut(i64, [DVec2; 2], [usize; 2]) -> Result<()>,
 ) -> Result<()> {
-    let mut rows = BTreeMap::<i64, Vec<f64>>::new();
+    let mut rows = BTreeMap::<i64, Vec<Crossing>>::new();
+    let mut offset_edge = 0;
     let mut count = 0;
     for path in polygons {
         let Some(&last) = path.last() else { continue };
         let mut a = last;
-        for &b in path {
+        for (j, &b) in path.iter().enumerate() {
+            let edge = offset_edge + j;
             let lo = a[axis].min(b[axis]);
             let hi = a[axis].max(b[axis]);
             let mut i = ((lo - offset) / spacing).ceil() as i64;
@@ -31,16 +39,18 @@ fn scan(
                 count += 1;
                 ensure!(count <= LIMIT, "Layer is too complex.");
                 let t = (i as f64 * spacing + offset - a[axis]) / (b[axis] - a[axis]);
-                rows.entry(i)
-                    .or_default()
-                    .push(a[1 - axis] + t * (b[1 - axis] - a[1 - axis]));
+                rows.entry(i).or_default().push(Crossing {
+                    u: a[1 - axis] + t * (b[1 - axis] - a[1 - axis]),
+                    edge,
+                });
                 i += 1;
             }
             a = b;
         }
+        offset_edge += path.len();
     }
     for (i, mut row) in rows {
-        row.sort_unstable_by(f64::total_cmp);
+        row.sort_unstable_by(|a, b| a.u.total_cmp(&b.u));
         let v = i as f64 * spacing + offset;
         let point = |u| {
             if axis == 0 {
@@ -50,12 +60,107 @@ fn scan(
             }
         };
         for pair in row.as_chunks::<2>().0 {
-            if pair[1] - pair[0] >= 0.0001 {
-                emit(point(pair[0]), point(pair[1]))?;
+            if pair[1].u - pair[0].u >= 0.0001 {
+                emit(i, pair.map(|c| point(c.u)), pair.map(|c| c.edge))?;
             }
         }
     }
     Ok(())
+}
+
+pub(super) fn scan(
+    polygons: &Loops,
+    spacing: f64,
+    axis: usize,
+    offset: f64,
+    mut emit: impl FnMut(DVec2, DVec2) -> Result<()>,
+) -> Result<()> {
+    scan_edges(polygons, spacing, axis, offset, |_, [a, b], _| emit(a, b))
+}
+
+// Edges are numbered by their end vertex, just as in scan_edges.
+pub(super) fn edges(polygons: &Loops) -> Vec<[DVec2; 2]> {
+    polygons
+        .iter()
+        .flat_map(|p| {
+            p.iter()
+                .enumerate()
+                .map(|(i, &b)| [p[(i + p.len() - 1) % p.len()], b])
+        })
+        .collect()
+}
+
+// Stay on one contour until the next row. A reversal or a long detour
+// starts a new road instead of bridging a hole or a separate island.
+pub(super) fn solid(
+    polygons: &Loops,
+    spacing: f64,
+    degrees: f64,
+    roads: &mut Vec<Road>,
+) -> Result<()> {
+    let rotation = DVec2::from_angle(degrees.to_radians());
+    let flat = rotate_back(polygons, rotation);
+    let boundary = edges(&flat);
+    let mut adjacent = Vec::new();
+    for p in &flat {
+        let base = adjacent.len();
+        for i in 0..p.len() {
+            adjacent.push([base + (i + p.len() - 1) % p.len(), base + (i + 1) % p.len()]);
+        }
+    }
+    let mut ends = BTreeMap::<usize, (i64, usize, Vec<DVec2>)>::new();
+    scan_edges(&flat, spacing, 1, 0., |row, points, edges| {
+        let start = row.rem_euclid(2) as usize;
+        let a = rotation.rotate(points[start]);
+        let b = rotation.rotate(points[1 - start]);
+        let index = if let Some((prev, id, turn)) = ends.remove(&edges[start])
+            && prev == row - 1
+        {
+            roads[id].points.extend(turn);
+            roads[id].points.extend([a, b]);
+            id
+        } else {
+            roads.push(Road::new(vec![a, b], Role::Dense));
+            roads.len() - 1
+        };
+        let mut edge = edges[1 - start];
+        let mut from = points[1 - start];
+        let target = (row + 1) as f64 * spacing;
+        let mut turn = Vec::new();
+        let mut budget = 2. * spacing;
+        let up = usize::from(boundary[edge][1].y > boundary[edge][0].y);
+        loop {
+            let tip = boundary[edge][up];
+            if tip.y < from.y {
+                break;
+            }
+            if tip.y > target {
+                let next = from.lerp(tip, (target - from.y) / (tip.y - from.y));
+                if from.distance(next) <= budget {
+                    ends.insert(edge, (row, index, turn));
+                }
+                break;
+            }
+            budget -= tip.distance(from);
+            if budget <= 0. {
+                break;
+            }
+            if tip != from {
+                turn.push(rotation.rotate(tip));
+            }
+            from = tip;
+            edge = adjacent[edge][up];
+        }
+        Ok(())
+    })
+}
+
+fn rotate_back(polygons: &Loops, rotation: DVec2) -> Loops {
+    let inverse = DVec2::new(rotation.x, -rotation.y);
+    polygons
+        .iter()
+        .map(|poly| poly.iter().map(|p| inverse.rotate(*p)).collect())
+        .collect()
 }
 
 pub(super) fn angled(
@@ -66,11 +171,7 @@ pub(super) fn angled(
     mut emit: impl FnMut(Vec<DVec2>),
 ) -> Result<()> {
     let rotation = DVec2::from_angle(degrees.to_radians());
-    let inverse = DVec2::new(rotation.x, -rotation.y);
-    let flat = polygons
-        .iter()
-        .map(|poly| poly.iter().map(|p| inverse.rotate(*p)).collect())
-        .collect();
+    let flat = rotate_back(polygons, rotation);
     scan(&flat, spacing, 1, offset, |a, b| {
         emit(vec![rotation.rotate(a), rotation.rotate(b)]);
         Ok(())
@@ -164,12 +265,7 @@ pub(super) fn fill(
         return Ok(());
     }
     let polygons = loops(core);
-    let mut emit = |points| {
-        roads.push(Road {
-            points,
-            role: Role::Infill,
-        })
-    };
+    let mut emit = |points| roads.push(Road::new(points, Role::Infill));
     use Pattern::*;
     match pattern {
         Concentric => {
@@ -180,10 +276,7 @@ pub(super) fn fill(
                     break;
                 }
                 for points in loops(&rings) {
-                    roads.push(Road {
-                        points,
-                        role: Role::Ring,
-                    });
+                    roads.push(Road::new(points, Role::Ring));
                 }
                 distance += spacing;
             }
@@ -222,6 +315,49 @@ pub(super) fn fill(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> Vec<DVec2> {
+        [[x, y], [x + w, y], [x + w, y + h], [x, y + h]]
+            .map(DVec2::from_array)
+            .to_vec()
+    }
+
+    #[test]
+    fn solid_rows_alternate_in_a_single_run() -> Result<()> {
+        let mut roads = vec![];
+        solid(&vec![rect(0., -0.1, 10., 4.)], 0.5, 0., &mut roads)?;
+        assert_eq!(roads.len(), 1);
+        assert_eq!(roads[0].points.len(), 16);
+        for (row, span) in roads[0].points.as_chunks::<2>().0.iter().enumerate() {
+            assert_eq!(span[0].y, row as f64 * 0.5);
+            assert_eq!(span[0].x < span[1].x, row % 2 == 0);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn turns_follow_hole_boundaries_and_never_jump_between_islands() -> Result<()> {
+        let polygons = vec![
+            rect(0., 0., 10., 10.),
+            rect(3., 3., 4., 4.),
+            rect(10.1, 0., 2., 10.),
+        ];
+        for angle in [0., 45., -45.] {
+            let mut roads = vec![];
+            solid(&polygons, 0.4, angle, &mut roads)?;
+            assert!(roads.iter().any(|r| r.points.len() > 2));
+            for road in roads {
+                for edge in road.points.windows(2) {
+                    let steps = (edge[0].distance(edge[1]) / 0.025).ceil() as usize;
+                    for i in 0..steps {
+                        let p = edge[0].lerp(edge[1], i as f64 / steps as f64);
+                        assert!(!(10.001..10.099).contains(&p.x));
+                        assert!((p - DVec2::splat(5.)).abs().max_element() >= 1.999, "{p:?}");
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     #[test]
     fn gyroid_tracks_both_periodic_branches() -> Result<()> {
         let square = vec![vec![
