@@ -385,6 +385,7 @@ export async function renderer(
   canvas: HTMLCanvasElement,
   onError: (message: string) => void,
   onFirstFrame?: () => void,
+  getDemoDraft?: () => View | undefined,
 ) {
   if (!window.isSecureContext)
     throw Error(
@@ -2390,6 +2391,12 @@ export async function renderer(
 
       return true;
     }
+  }
+  // Compile the single-sample draft alongside the hardware benchmark.
+  const draft = compare && !normalDebug && getDemoDraft?.();
+  if (draft) {
+    void materialPipeline(draft, true).prepare();
+    void floors[1].prepare();
   }
   hardware = await hardwareGrade(info, slowNotifications, async () => {
     const scene = benchmarkScene();

@@ -968,6 +968,51 @@ test(
       },
     );
     await t.test(
+      "only the initial Benchy warms slicer files before the app runs",
+      async (t) => {
+        const page = await browser.newPage({ serviceWorkers: "block" });
+        t.after(() => page.close());
+        await page.route("**/assets/index-*.js", (route) =>
+          route.fulfill({ contentType: "text/javascript", body: "" }),
+        );
+        await page.addInitScript(() => {
+          window.warmed = [];
+          window.fetch = async (url) => {
+            window.warmed.push(url);
+            return new Response();
+          };
+        });
+        async function warmed(query = "") {
+          await page.goto(server.resolvedUrls.local[0] + query);
+          return page.evaluate(() => window.warmed.sort());
+        }
+        const files = await warmed();
+        for (const prefix of [
+          "worker-slicer",
+          "core",
+          "slice",
+          "rolldown-runtime",
+          "manifold",
+        ])
+          assert.ok(
+            files.some((path) => path.startsWith("/assets/" + prefix + "-")),
+            prefix,
+          );
+        assert.equal(files.length, 5);
+        for (const path of files) assert.ok(statSync("dist" + path).isFile());
+        assert.deepEqual(await warmed("?demo=benchy-indx-8t"), []);
+        assert.deepEqual(await warmed("?share=example"), []);
+        await page.evaluate(() => localStorage.setItem("demo", "gridfinity"));
+        assert.deepEqual(await warmed(), []);
+        await page.evaluate(() => {
+          localStorage.setItem("demo", "benchy");
+          localStorage.setItem("lastView", "file");
+        });
+        assert.deepEqual(await warmed(), []);
+        assert.deepEqual(await warmed("?demo=benchy"), files);
+      },
+    );
+    await t.test(
       "the demo and textures download while WebGPU starts",
       async (t) => {
         const page = await browser.newPage({
@@ -3517,6 +3562,41 @@ test("WebGPU preview scheduling", async (t) => {
     };
   });
   const url = server.resolvedUrls.local[0] + "?demo=twist-vase";
+  await t.test(
+    "Benchy prepares the draft pipelines before the model arrives",
+    async (t) => {
+      const probe = await browser.newPage({ serviceWorkers: "block" });
+      t.after(() => probe.close());
+      await probe.addInitScript(() => {
+        window.prepared = [];
+        const create = GPUDevice.prototype.createRenderPipelineAsync;
+        GPUDevice.prototype.createRenderPipelineAsync = function (desc) {
+          if (desc.multisample?.count === 1)
+            window.prepared.push(desc.fragment.entryPoint);
+          return create.call(this, desc);
+        };
+        GPUQueue.prototype.submit = () => {};
+      });
+      const gate = Promise.withResolvers();
+      await probe.route("**/benchy.3mf", async (route) => {
+        await gate.promise;
+        await route.continue();
+      });
+      try {
+        await probe.goto(server.resolvedUrls.local[0]);
+        await probe.waitForFunction(
+          () =>
+            ["shade", "floorColor"].every((name) =>
+              window.prepared.includes(name),
+            ),
+          undefined,
+          { timeout: 5000 },
+        );
+      } finally {
+        gate.resolve();
+      }
+    },
+  );
   await t.test(
     "PNG readback uses a persistent render attachment for every tile",
     async () => {

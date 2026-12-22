@@ -95,6 +95,7 @@ execFileSync("tar", [
   "LICENSE",
   "wrangler.jsonc",
   "public/_headers",
+  "public/preload-demo.js",
   "README.md",
   "docs/preview.png",
   "index.html",

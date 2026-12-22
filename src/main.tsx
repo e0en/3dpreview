@@ -486,6 +486,7 @@ function App() {
         .catch(() => {});
     const incoming = sharedLaunch ? claimShare().catch(() => null) : null;
     let paint = 0;
+    let demoDraft: View | undefined;
     const ready = renderer(
       canvas.current!,
       (reason) => {
@@ -500,6 +501,7 @@ function App() {
           paint = requestAnimationFrame(() => setFirstFrame(true));
         });
       },
+      () => demoDraft,
     )
       .then((r) => {
         if (disposed) return r.destroy();
@@ -516,6 +518,7 @@ function App() {
       .then(async ([shared, preview]) => {
         if (disposed || failed) return;
         if (!preview && !sharedLaunch) {
+          if (demo.id === "benchy") demoDraft = latest.current;
           setDemoStartup(ready);
           load({ ready });
           return;
