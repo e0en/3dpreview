@@ -18,6 +18,14 @@ pub fn extent([width, height]: [f64; 2], half: f64, zoom: f64) -> [f64; 2] {
     ]
 }
 
+/// Downsample floor reflections by four for glass and eight for paper.
+/// Cap the long edge while keeping partial pixels on the short edge.
+pub fn reflection_size(size: [u32; 2], glass: bool) -> [u32; 2] {
+    let divisor = if glass { 4 } else { 8 };
+    let longest = size[0].max(size[1]).max(1920);
+    size.map(|n| (u64::from(n) * (1920 / divisor)).div_ceil(u64::from(longest)) as u32)
+}
+
 // Preserve world-space pan and the shorter side when exporting another aspect ratio.
 pub fn frame(viewport: [f64; 2], output: [f64; 2], [x, y]: [f64; 2], zoom: f64) -> [f64; 4] {
     let half = if viewport[1] < 380. { 0.91 } else { 0.772 };
@@ -68,6 +76,13 @@ pub fn still_offset(index: u32) -> [f64; 2] {
 mod tests {
     use super::*;
     use glam::DVec3;
+
+    #[test]
+    fn floor_reflections_keep_the_same_budget_in_portrait() {
+        assert_eq!(reflection_size([720, 481], false), [90, 61]);
+        assert_eq!(reflection_size([2160, 3840], true), [270, 480]);
+        assert_eq!(reflection_size([3840, 2160], false), [240, 135]);
+    }
 
     #[test]
     fn orbit_keeps_a_right_handed_frame_at_the_poles() {

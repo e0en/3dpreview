@@ -34,15 +34,13 @@ impl Background {
         }
         data[scene::BACKGROUND + 3] = kind;
         let glass = kind == 4.;
-        let divisor = (v.width.max(v.height) as f32 / if glass { 480. } else { 240. })
-            .max(if glass { 4. } else { 8. });
-        for (i, n) in [v.width, v.height].into_iter().enumerate() {
-            data[scene::DIRECTIONS + (3 + i) * scene::DIRECTIONS_STRIDE + 3] =
-                if !v.transparent && (glass || kind <= 1.) && v.elevation > 0. {
-                    (n as f32 / divisor).ceil()
-                } else {
-                    1.
-                };
+        let reflection = if !v.transparent && (glass || kind <= 1.) && v.elevation > 0. {
+            fdm_core::camera::reflection_size([v.width, v.height], glass)
+        } else {
+            [1, 1]
+        };
+        for (i, n) in reflection.into_iter().enumerate() {
+            data[scene::DIRECTIONS + (3 + i) * scene::DIRECTIONS_STRIDE + 3] = n as f32;
         }
     }
 }

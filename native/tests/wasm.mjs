@@ -378,3 +378,9 @@ test("4K PNG tiles crop the shared halo at each seam", () => {
   );
   assert.ok(tiles.every(({ w, h }) => w > 1920 && h > 1080));
 });
+
+test("floor reflections respect the long-edge limit at odd widths", () => {
+  const { reflectionSize } = renderCore(binary);
+  assert.deepEqual(reflectionSize(1923, 1080, true), [480, 270]);
+  assert.deepEqual(reflectionSize(1923, 1080, false), [240, 135]);
+});

@@ -25,7 +25,6 @@ import {
   MotionQueue,
   previewSize,
   wallPrepassHeight,
-  reflectionSize,
   autoPngSamples,
   refinementDelay,
 } from "./quality";
@@ -1710,7 +1709,9 @@ export async function renderer(
       (glass || surface === "paper" || surface === "flat");
     const fullWidth = offscreen?.size?.width ?? width,
       fullHeight = offscreen?.size?.height ?? height;
-    const [rw, rh] = reflectionSize(fullWidth, fullHeight, glass, reflect);
+    const [rw, rh] = reflect
+      ? renderCore.reflectionSize(fullWidth, fullHeight, glass)
+      : [1, 1];
     if (!reflection || reflection.width !== rw || reflection.height !== rh) {
       reflection?.destroy();
       reflection = imageTarget(rw, rh);

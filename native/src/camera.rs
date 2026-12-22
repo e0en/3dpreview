@@ -53,6 +53,14 @@ pub extern "C" fn sample_weight(sample: u32) -> f64 {
     orbit::sample_weight(sample)
 }
 
+// Both dimensions are capped at 480, so they fit in one WASM return value.
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn reflection_size(width: u32, height: u32, glass: bool) -> u32 {
+    let [w, h] = orbit::reflection_size([width, height], glass);
+    w | (h << 16)
+}
+
 // Each endpoint sweeps a circle. Include the bead width and both layer faces.
 pub(crate) fn rotation_bounds(
     low: [f64; 3],
