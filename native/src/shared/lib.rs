@@ -11,4 +11,7 @@ pub mod gcode;
 pub mod optics;
 pub mod png;
 pub mod schedule;
+pub mod sections;
+pub mod studio;
 pub mod sweep;
+pub mod tiles;

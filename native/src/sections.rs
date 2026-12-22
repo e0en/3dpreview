@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use glam::Vec3;
 use std::io::Read;
 
-type Ring = [[f32; 6]; 8];
+use fdm_core::sections::{self as wire, Ring};
 // Low two bits of an endpoint reference select the payload. The rest is
 // its offset in groups of eight f32 values. Zero is reserved for later push_path additions on GPU.
 const ANALYTIC: u32 = 0;
@@ -132,9 +132,7 @@ impl Model {
     /// Import a sequence of little-endian section records. The supplied mesh
     /// drives visibility, while its centreline and dimensions drive density.
     pub fn from_sections(mut reader: impl Read) -> Result<Self> {
-        let mut magic = [0; 8];
-        reader.read_exact(&mut magic)?;
-        ensure!(&magic == b"FDMSEC02", "invalid section header");
+        wire::read_header(&mut reader)?;
         let mut m = Model {
             low: glam::DVec3::splat(f64::INFINITY),
             high: glam::DVec3::splat(f64::NEG_INFINITY),
@@ -143,36 +141,12 @@ impl Model {
         let mut previous: Option<(Profile, u32)> = None;
         let mut along = 0.;
         let mut run_start = 0;
-        loop {
-            let mut header = [0; 4];
-            reader.read_exact(&mut header)?;
-            let [tool, flags, lo, hi] = header;
-            if header == [0, 64, 0, 0] {
-                break;
-            }
-            if flags == 128 && previous.is_none() {
-                let mut bytes = vec![0; u16::from_le_bytes([lo, hi]) as usize];
-                reader.read_exact(&mut bytes)?;
-                m.palette.comment(std::str::from_utf8(&bytes)?);
-                continue;
-            }
-            let new_run = flags & 16 != 0;
-            let new_layer = flags & 32 != 0;
-            ensure!(
-                flags < 64
-                    && lo == 0
-                    && hi == 0
-                    && (!new_layer || new_run)
-                    && (!m.layers.is_empty() || new_layer),
-                "invalid section flags"
-            );
-            let mut ring: Ring = [[0.; 6]; 8];
-            reader.read_exact(bytemuck::bytes_of_mut(&mut ring))?;
-            for v in &mut ring {
-                for x in &mut *v {
-                    *x = f32::from_le_bytes(x.to_ne_bytes());
-                    ensure!(x.is_finite() && x.abs() <= 1e9, "invalid section vertex");
-                }
+        while let Some((tool, flags, ring)) =
+            wire::read_ring(&mut reader, previous.is_none(), |c| m.palette.comment(c))?
+        {
+            let new_run = flags & wire::RUN != 0;
+            let new_layer = flags & wire::LAYER != 0;
+            for v in &ring {
                 let p = Vec3::from_slice(v).as_dvec3();
                 m.low = m.low.min(p);
                 m.high = m.high.max(p);
