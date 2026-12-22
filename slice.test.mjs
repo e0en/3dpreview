@@ -4435,6 +4435,13 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         result[27+2*i]=path.x;
         result[28+2*i]=path.y;
       }
+      // Two steps cover 0.235 mm. Adding the clipped second interval back
+      // can round below the exit and incorrectly halve visibility again.
+      s.center.w=.124;
+      s.size.w=4.;
+      result[52]=conePath(vec3f(.013,0,0),vec3f(1,0,0),.32).x;
+      s.center.w=1.;
+      s.size.w=8.;
       // Half density for zero, partial, full and multiple floor steps.
       // The remaining reads in a batch must add no mass beyond the box.
       for(var i=0;i<4;i++){
@@ -4460,7 +4467,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
         entryPoint: "check",
       },
     });
-    const bytes = 52 * Float32Array.BYTES_PER_ELEMENT;
+    const bytes = 53 * Float32Array.BYTES_PER_ELEMENT;
     const output = device.createBuffer({
       size: bytes,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
@@ -4588,6 +4595,7 @@ test("Material optics account for layer thickness, wall resolution and scatterin
       156,
       0,
       ...[1, 1, 2, 1, 1].map((sides) => 1000 * sides),
+      250,
     ],
   );
 });

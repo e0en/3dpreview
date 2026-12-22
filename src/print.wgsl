@@ -194,7 +194,9 @@ fn conePath(p:vec3f,dir:vec3f,aperture:f32)->vec2f {
       let fill=textureSampleLevel(density,volumeSampler,uv,lod).r;
       openArea*=select(1.,1.-fill,interval>0.);
       mass+=fill*interval;
-      start+=interval;
+      // Advance independently of the clipped interval. After the exit,
+      // subsequent reads in this group have zero length and no weight.
+      start+=stepLength;
       stepLength*=1.23;
     }
   }
