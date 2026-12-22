@@ -208,6 +208,7 @@ impl Model {
                         .map(|mesh| Planes::new(mesh))
                         .collect::<Vec<_>>(),
                     Window::default(),
+                    Vec::new(),
                     v.tool,
                     &v.paint,
                     settings.fuzzy.or(v.fuzzy),
@@ -217,8 +218,8 @@ impl Model {
         let mut model = self;
         let mut output = super::output::Output::default();
         for i in 0..count {
-            for (planes, window, tool, paint, fuzzy) in &mut stacks {
-                let layer = window.layer(settings, i, extent.z, |j| {
+            for (planes, window, previous, tool, paint, fuzzy) in &mut stacks {
+                let mut layer = window.layer(settings, i, extent.z, |j| {
                     let lower = j as f64 * settings.layer_height;
                     let upper = extent.z.min((j + 1) as f64 * settings.layer_height);
                     let z = min.z + (lower + upper) / 2.;
@@ -233,6 +234,9 @@ impl Model {
                     Ok(paths)
                 })?;
 
+                if !settings.spiral_vase {
+                    super::seam::align(&mut layer, previous);
+                }
                 output.layer(
                     &mut model,
                     layer,

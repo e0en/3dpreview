@@ -4,6 +4,7 @@ mod gap;
 mod infill;
 mod mesh;
 pub(crate) mod output;
+pub(crate) mod seam;
 mod wall;
 pub use mesh::Triangle;
 pub(crate) mod import;

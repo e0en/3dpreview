@@ -22,6 +22,7 @@ struct Volume {
 struct Batch {
     paints: HashMap<usize, Paint>,
     output: Output,
+    seams: HashMap<usize, Loops>,
     volumes: Vec<Volume>,
     min_z: f64,
     wait_seed: bool,
@@ -33,7 +34,7 @@ impl Batch {
         model: &mut Model,
         volume: usize,
         index: usize,
-        layer: slice::Layer,
+        mut layer: slice::Layer,
         spiral: bool,
     ) -> anyhow::Result<()> {
         let v = self
@@ -41,6 +42,9 @@ impl Batch {
             .get(volume)
             .ok_or_else(|| anyhow::anyhow!("Missing volume."))?;
 
+        if !spiral && !self.wait_seed {
+            slice::seam::align(&mut layer, self.seams.entry(volume).or_default());
+        }
         self.output.layer(
             model,
             layer,
@@ -291,6 +295,7 @@ enum Operation {
     },
     Seed {
         seed: u32,
+        seams: HashMap<usize, Loops>,
     },
     Apply {},
     Planned {
@@ -403,14 +408,15 @@ impl Job {
                 self.batch.output.defer = wait_mix;
                 vec![]
             }
-            Operation::Seed { seed } => {
+            Operation::Seed { seed, mut seams } => {
                 self.batch.output.seed = seed;
                 for (volume, index, layer) in &mut self.batch.pending {
+                    slice::seam::align(layer, seams.entry(*volume).or_default());
                     if let Some(fuzzy) = self.batch.volumes[*volume].fuzzy {
                         self.batch.output.texture(layer, *index, fuzzy)?;
                     }
                 }
-                serde_json::to_vec(&self.batch.output.seed)?
+                serde_json::to_vec(&(self.batch.output.seed, seams))?
             }
             Operation::Apply {} => {
                 for (volume, index, layer) in std::mem::take(&mut self.batch.pending) {

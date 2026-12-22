@@ -21,6 +21,7 @@ type Layers = {
   max: number[];
   count: number;
 };
+type Alignment = [seed: number, seams: Record<number, SimplePolygon[]>];
 type LayerRange = { start: number; end: number };
 export type LayerTask = Layers & {
   module?: WebAssembly.Module;
@@ -31,7 +32,7 @@ export type LayerTask = Layers & {
     paint?: Volume["paint"];
     contours: SimplePolygon[][];
   }[];
-  texture?: MessagePort;
+  alignment?: MessagePort;
   spectrum?: MessagePort;
   sublayers?: Pick<Palette, "sublayers" | "colors">;
 };
@@ -150,7 +151,7 @@ function receive<T>(port: MessagePort) {
 export async function sliceRange({
   volumes,
   range,
-  texture: random,
+  alignment,
   spectrum,
   sublayers,
   ...layers
@@ -169,12 +170,12 @@ export async function sliceRange({
   if (layers.settings.spiralVase)
     return plan(stacks, layers, range, undefined, true);
   const palette = Object.assign(new Palette(), sublayers);
-  begin(core, stacks, layers.min[2], palette, !!random, !!spectrum);
+  begin(core, stacks, layers.min[2], palette, !!alignment, !!spectrum);
   plan(stacks, layers, range);
-  if (random) {
-    const seed = await receive<number>(random);
-    random.postMessage(core.send<number>({ op: "Seed", seed }));
-    random.close();
+  if (alignment) {
+    const [seed, seams] = await receive<Alignment>(alignment);
+    alignment.postMessage(core.send<Alignment>({ op: "Seed", seed, seams }));
+    alignment.close();
     core.send({ op: "Apply" });
   }
   return finish(
@@ -216,7 +217,7 @@ async function parallelLayers(
   // Batches are dispatched in order. Only the shared neighbours need to be retained.
   const caches = stacks.map(() => [] as SimplePolygon[][]);
   const spiral = layers.settings.spiralVase;
-  const texture = !spiral && stacks.some((s) => s.fuzzy) ? chain(1) : undefined;
+  const alignment = spiral ? undefined : chain<Alignment>([1, {}]);
   const spectrum =
     !spiral && palette.mixes.size
       ? chain(Object.fromEntries(palette.mixes))
@@ -267,7 +268,7 @@ async function parallelLayers(
             ...layers,
             range,
             volumes: volumes(range, initial),
-            texture: texture?.(ports),
+            alignment: alignment?.(ports),
             spectrum: spectrum?.(ports),
             sublayers,
           };
