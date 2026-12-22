@@ -67,7 +67,7 @@ impl Renderer {
         ensure!(!view.colors.is_empty(), "empty palette");
         let light = self.lights.get(view.light).context("unknown light")?;
         ensure!(!view.banana, "use native motion for the scale reference");
-        let data = Self::scene_data(light.scene, model, view, cache.profile, None)?;
+        let (data, layout) = Self::scene_data(light.scene, model, view, cache.profile, None)?;
         ensure!(
             model.sections.is_empty()
                 && !model.mixing.active()
@@ -75,6 +75,7 @@ impl Renderer {
                 && data[scene::TRANSMITTING] == 0.,
             "use native motion for this material"
         );
+        ensure!(layout.same_grid(volume.layout), "stale density grid");
         let shadow = volume.shadow.as_ref().context("missing shadow")?;
         let mut bytes = (volume.count as u32).to_le_bytes().to_vec();
         bytes.extend_from_slice(bytemuck::cast_slice(&data));

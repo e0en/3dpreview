@@ -45,7 +45,6 @@ import {
   wallPrepassHeight,
 } from "./src/quality.ts";
 import { memoryWarning } from "./src/memory.ts";
-import { densityLayout } from "./src/pathLayout.ts";
 import { checkFileSize, layerHeights, stride } from "./src/path.ts";
 import { preview } from "vite";
 import {
@@ -381,6 +380,7 @@ import { renderCore, slicer } from "./src/bridge.ts";
 import { writeMaterials } from "./src/sceneUniforms.ts";
 import layouts from "./src/sceneLayout.json" with { type: "json" };
 const rendererCore = renderCore(binary);
+const { densityLayout } = rendererCore;
 const { cameraFrame, fitZoom, nextShadowRows, refinementBatches } =
   rendererCore;
 function packed(model, slot, material) {

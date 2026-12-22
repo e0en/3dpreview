@@ -25,6 +25,14 @@ type Core = CameraCore & {
   png_start(width: number, height: number): number;
   png_write(last: boolean): number;
   png_tiles(width: number, height: number): number;
+  density_layout(
+    x: number,
+    y: number,
+    z: number,
+    transmitting: boolean,
+    columns: number,
+    single: boolean,
+  ): number;
   sample_weight(sample: number): number;
   jitter(sample: number, radius: number, vertical: boolean): number;
   shade_reset(): number;
@@ -408,6 +416,33 @@ export function renderCore(module: WebAssembly.Module) {
           core.shade_record(pending.first, pending.end, now - pending.start);
           pending = undefined;
         },
+      };
+    },
+    densityLayout(
+      low: number[],
+      high: number[],
+      transmitting: boolean,
+      columns: number,
+      { singleTool = false, singleMedium = false } = {},
+    ) {
+      const ptr = core.density_layout(
+        high[0] - low[0],
+        high[1] - low[1],
+        high[2] - low[2],
+        transmitting,
+        columns,
+        singleTool,
+      );
+      const [x, y, z, pitch, words] = new Float64Array(
+        core.memory.buffer,
+        ptr,
+        5,
+      );
+      return {
+        cells: [x, y, z],
+        pitch,
+        words,
+        needsDye: transmitting && !singleMedium,
       };
     },
     reflectionSize: reflectionFor(core),

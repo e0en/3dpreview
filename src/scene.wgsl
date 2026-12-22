@@ -15,7 +15,7 @@ fn linear(c:vec3f)->vec3f {
   return select(pow((c+.055)/1.055,vec3f(2.4)),c/12.92,c<=vec3f(.04045));
 }
 
-// A zero grid keeps the centred cube used by native and transmitting scenes.
+// A zero grid keeps the centred cube used by transmitting scenes.
 fn gridDimensions(sceneData:Scene)->vec3f {
   return select(vec3f(sceneData.size.w),sceneData.gridCells,sceneData.gridCells.x>0.);
 }

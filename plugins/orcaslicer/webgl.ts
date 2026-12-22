@@ -1,6 +1,11 @@
 import layouts from "../../src/sceneLayout.json";
 import { orbitUniforms } from "../../src/sceneUniforms";
-import { gridSize, pathAttributes, stride } from "../../src/pathLayout";
+import {
+  shadowSize,
+  shadowMipCount,
+  pathAttributes,
+  stride,
+} from "../../src/pathLayout";
 import { reflectionFor, type CameraCore } from "../../src/framing";
 import { previewSize } from "../../src/quality";
 import { shaderFeatures, type View } from "../../src/material";
@@ -164,8 +169,7 @@ export function webglMotion(
   const textures: Bindings = {
     "1:0": texture(64, 32, g.RGBA16F, g.TEXTURE_2D_ARRAY, 5, 1, true),
     "1:1": texture(512, 256, g.RGBA16F, T, 1, 7, true),
-    "1:3": texture(gridSize, gridSize, g.RGBA8, g.TEXTURE_3D, gridSize, 5),
-    "2:0": texture(gridSize * 3, gridSize * 3),
+    "2:0": texture(shadowSize, shadowSize, g.RGBA8, T, 1, shadowMipCount),
   };
   let oak: Texture | undefined;
   let scene = new Float32Array(s.floats),
@@ -200,7 +204,7 @@ export function webglMotion(
       for (let level = 0; level < levels; level++) {
         const w = Math.max(1, tex.width >> level),
           h = Math.max(1, tex.height >> level);
-        const d = target === g.TEXTURE_3D ? depth >> level : depth;
+        const d = target === g.TEXTURE_3D ? Math.max(1, depth >> level) : depth;
         const n = w * h * d * 4;
         const pixels = half
           ? new Uint16Array(data, offset, n)
@@ -225,8 +229,13 @@ export function webglMotion(
         offset += pixels.byteLength;
       }
     }
-    upload(textures["2:0"]);
-    if (density) upload(textures["1:3"], 5, gridSize);
+    upload(textures["2:0"], shadowMipCount);
+    if (density) {
+      const [w, h, d] = scene.subarray(s.gridCells, s.gridCells + 3);
+      if (textures["1:3"]) g.deleteTexture(textures["1:3"].id);
+      textures["1:3"] = texture(w, h, g.RGBA8, g.TEXTURE_3D, d, 5);
+      upload(textures["1:3"], 5, d);
+    }
     if (lighting) {
       upload(textures["1:0"], 1, 5, true);
       upload(textures["1:1"], 7, 1, true);

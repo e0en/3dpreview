@@ -72,6 +72,7 @@ pub(super) fn light_gain(v: &View) -> Result<[f32; 3]> {
 pub(super) struct Floor {
     oak: OnceLock<TextureView>,
     light: RenderPipeline,
+    reduce: RenderPipeline,
     reflection: RenderPipeline,
     blur: [RenderPipeline; 2],
     color: [RenderPipeline; 2],
@@ -131,6 +132,7 @@ impl Renderer {
             Floor {
                 oak: OnceLock::new(),
                 light: pass("floorLight"),
+                reduce: pass("reduceShadow"),
                 reflection: pass("reflectionColor"),
                 blur: [pass("blurReflection"), pass("verticalBlur")],
                 color: [4, 1].map(|count| {
@@ -160,7 +162,7 @@ impl Renderer {
         let d = &self.device;
         let floor = self.floor();
         let light = &self.lights[v.light];
-        let target = |width, height| {
+        let target = |width, height, mip_level_count| {
             d.create_texture(&TextureDescriptor {
                 label: Some("Ground"),
                 size: Extent3d {
@@ -168,7 +170,7 @@ impl Renderer {
                     height,
                     depth_or_array_layers: 1,
                 },
-                mip_level_count: 1,
+                mip_level_count,
                 sample_count: 1,
                 dimension: TextureDimension::D2,
                 format: TextureFormat::Rgba8Unorm,
@@ -226,13 +228,31 @@ impl Renderer {
         };
         let sampler = BindingResource::Sampler(&self.linear);
         // The shadow lives in model space. Only transmitting materials tint it.
-        let mut key = vec![v.light as f32, data[scene::TRANSMITTING]];
+        let mut key = vec![
+            v.light as f32,
+            data[scene::TRANSMITTING],
+            data[scene::SINGLE_MEDIUM],
+        ];
         if data[scene::TRANSMITTING] > 0. {
             key.extend_from_slice(&data[scene::MATERIALS..scene::MEDIA]);
         }
         let dye;
         if shadow.as_ref().is_none_or(|s| s.key != key) {
-            let map = target(GRID * 3, GRID * 3);
+            let edge = GRID * 3;
+            let levels = if data[scene::TRANSMITTING] == 0. || data[scene::SINGLE_MEDIUM] > 0. {
+                edge.ilog2() + 1
+            } else {
+                1
+            };
+            let map = target(edge, edge, levels);
+            let mip = |level| {
+                map.texture().create_view(&TextureViewDescriptor {
+                    base_mip_level: level,
+                    mip_level_count: Some(1),
+                    ..Default::default()
+                })
+            };
+            let mut previous = mip(0);
             dye = if data[scene::TRANSMITTING] > 0. {
                 self.dye(cmd, density)
             } else {
@@ -256,7 +276,7 @@ impl Renderer {
                 let mut y = 0;
                 while y < band {
                     height = height.min(band - y);
-                    draw(cmd, p, &map, &groups, Some((y, height, band)));
+                    draw(cmd, p, &previous, &groups, Some((y, height, band)));
                     y += height;
                     if y < band {
                         let elapsed = self.flush(cmd)?;
@@ -264,7 +284,19 @@ impl Renderer {
                     }
                 }
             } else {
-                draw(cmd, p, &map, &groups, None);
+                draw(cmd, p, &previous, &groups, None);
+            }
+            // The strand shader samples coarser levels for diffuse floor bounce.
+            for level in 1..levels {
+                let next = mip(level);
+                let p = &floor.reduce;
+                let inputs = group(
+                    d,
+                    p.get_bind_group_layout(0),
+                    [(1, tex(&previous)), (4, sampler.clone())],
+                );
+                draw(cmd, p, &next, &[inputs], None);
+                previous = next;
             }
             *shadow = Some(Shadow { key, map });
         }
@@ -273,7 +305,7 @@ impl Renderer {
         }
         let [w, h] =
             [3, 4].map(|i| data[scene::DIRECTIONS + i * scene::DIRECTIONS_STRIDE + 3] as u32);
-        let mirror = target(w, h);
+        let mirror = target(w, h, 1);
         if w > 1 || h > 1 {
             let p = &floor.reflection;
             draw(
@@ -284,7 +316,7 @@ impl Renderer {
                 None,
             );
             if data[scene::BACKGROUND + 3] != 4. {
-                let scratch = target(w, h);
+                let scratch = target(w, h, 1);
                 for (p, (src, dst)) in floor
                     .blur
                     .iter()

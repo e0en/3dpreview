@@ -3,6 +3,7 @@ mod bgcode;
 mod camera;
 mod schedule;
 mod container;
+mod density;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
 use fdm_core::{color, filament, optics};

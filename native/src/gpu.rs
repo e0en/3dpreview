@@ -12,7 +12,7 @@ mod png;
 mod reference;
 pub use ground::Background;
 const SCENE: &str = include_str!("../../src/scene.wgsl");
-const GRID: u32 = 160;
+use crate::density::{GRID, Layout as DensityLayout};
 use crate::layout::{orbitcamera, scene};
 use crate::schedule::{Budget, DIVISIONS, refinement_batches};
 use std::time::Instant;
@@ -162,6 +162,7 @@ struct Cache {
 }
 
 struct Volume {
+    layout: DensityLayout,
     banana: bool,
     count: usize,
     hidden: u32,
@@ -762,7 +763,7 @@ impl Renderer {
         v: &View,
         profile: Option<[f32; 2]>,
         reference: Option<&reference::Reference>,
-    ) -> Result<[f32; scene::FLOATS]> {
+    ) -> Result<([f32; scene::FLOATS], DensityLayout)> {
         let size = [v.width as f64, v.height as f64];
         let viewport = v.viewport.map_or(size, |dims| dims.map(f64::from));
         let frame = crate::camera::frame(
@@ -833,13 +834,33 @@ impl Renderer {
                 && m.tools.len() == 1
                 && !v.banana
                 && !v.blend
-                && !m.mixing.active()
-                && data[scene::MATERIALS + crate::layout::material::FINISH + 2] == 0.,
+                && !m.mixing.active(),
         );
         if let Some(profile) = profile {
             data[scene::BEAD_PROFILE..scene::BEAD_PROFILE + 2].copy_from_slice(&profile);
         }
-        Ok(data)
+        let transmitting = data[scene::TRANSMITTING] > 0.;
+        let layout = DensityLayout::new(
+            high - low,
+            transmitting,
+            if columns { 768 } else { 0 },
+            m.tools.len() == 1 && !v.banana,
+        );
+        if !transmitting {
+            data[scene::CENTER + 3] = layout.pitch as f32;
+            data[scene::GRID_CELLS..scene::GRID_CELLS + 3]
+                .copy_from_slice(&layout.cells.map(|n| n as f32));
+        }
+        Ok((data, layout))
+    }
+
+    fn deposit_buffer(&self, layout: DensityLayout) -> Buffer {
+        self.device.create_buffer(&BufferDescriptor {
+            size: 4 * u64::from(layout.words),
+            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            label: None,
+            mapped_at_creation: false,
+        })
     }
 
     fn volume(
@@ -847,20 +868,16 @@ impl Renderer {
         cmd: &mut CommandEncoder,
         uniforms: &Buffer,
         paths: &[(&Buffer, u32)],
+        layout: DensityLayout,
     ) -> (TextureView, Buffer) {
         let d = &self.device;
-        let mass = d.create_buffer(&BufferDescriptor {
-            size: 8 * u64::from(GRID).pow(3),
-            usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            label: None,
-            mapped_at_creation: false,
-        });
+        let mass = self.deposit_buffer(layout);
         let grid = d.create_texture(&TextureDescriptor {
             label: Some("Density"),
             size: Extent3d {
-                width: GRID,
-                height: GRID,
-                depth_or_array_layers: GRID,
+                width: layout.cells[0],
+                height: layout.cells[1],
+                depth_or_array_layers: layout.cells[2],
             },
             dimension: TextureDimension::D3,
             mip_level_count: 5,
@@ -975,8 +992,12 @@ impl Renderer {
             };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &bindings, &[]);
-            let n = (grid.width() >> level).div_ceil(4);
-            pass.dispatch_workgroups(n, n, n);
+            let groups = |n: u32| (n >> level).max(1).div_ceil(4);
+            pass.dispatch_workgroups(
+                groups(grid.width()),
+                groups(grid.height()),
+                groups(grid.depth_or_array_layers()),
+            );
         }
     }
     /// Release the last model and frame buffers while keeping pipelines and lighting.
@@ -1191,7 +1212,7 @@ impl Renderer {
         } else {
             None
         };
-        let mut data = Self::scene_data(light.scene, m, v, *profile, reference)?;
+        let (mut data, layout) = Self::scene_data(light.scene, m, v, *profile, reference)?;
         if tile.extent != [v.width, v.height] {
             data[scene::TILE..scene::TILE + 4].copy_from_slice(
                 &[tile.origin[0], tile.origin[1], v.width, v.height].map(|n| n as f32),
@@ -1212,7 +1233,10 @@ impl Renderer {
             .collect();
         let mut cmd = d.create_command_encoder(&Default::default());
         if volume.as_ref().is_none_or(|grid| {
-            grid.count != count || grid.hidden != hidden || grid.banana != v.banana
+            !grid.layout.same_grid(layout)
+                || grid.count != count
+                || grid.hidden != hidden
+                || grid.banana != v.banana
         }) {
             if let Some(t) = targets {
                 t.history = None;
@@ -1222,8 +1246,9 @@ impl Renderer {
             if let Some(r) = reference {
                 deposits.push((&r.mass, (r.mass.size() / 60) as u32));
             }
-            let (density, mass) = self.volume(&mut cmd, uniforms, &deposits);
+            let (density, mass) = self.volume(&mut cmd, uniforms, &deposits, layout);
             *volume = Some(Volume {
+                layout,
                 banana: v.banana,
                 count,
                 hidden,
@@ -1233,13 +1258,21 @@ impl Renderer {
                 columns_ready: false,
             });
         }
+        // Enabling ColorMix on a thin model can require more scratch storage
+        // without changing the deposited density or its shadow.
+        let grid = volume.as_mut().unwrap();
+        if layout.words > grid.layout.words {
+            grid.mass = self.deposit_buffer(layout);
+            grid.layout = layout;
+            grid.columns_ready = false;
+        }
         let Volume {
             density,
             mass,
             shadow,
             columns_ready,
             ..
-        } = volume.as_mut().unwrap();
+        } = grid;
         let size = Extent3d {
             width,
             height,
@@ -1859,7 +1892,7 @@ fn web_scene_camera_and_material_parity() -> Result<()> {
         ..Default::default()
     };
     view.materials[31].preset = crate::Preset::Clear;
-    let native = Renderer::scene_data([0.; scene::FLOATS], &model, &view, None, None)?;
+    let (native, _) = Renderer::scene_data([0.; scene::FLOATS], &model, &view, None, None)?;
     let output = std::process::Command::new("node").args(["--input-type=module","-e",r#"
         import { binary } from './tests/bridge.mjs';
         import { renderCore } from '../src/bridge.ts';
@@ -1973,6 +2006,17 @@ fn interactive_frames_reuse_only_matching_resources() -> Result<()> {
     let mixed = gpu.render(&model, &view)?;
     assert_eq!(mixed.len(), 152 * 105 * 4);
     assert_eq!(resources().1, grid);
+    assert!(
+        gpu.cache
+            .lock()
+            .unwrap()
+            .volume
+            .as_ref()
+            .unwrap()
+            .mass
+            .size()
+            >= 4 * 12 * 768 * 768
+    );
     assert_eq!(mixed, gpu.render(&model, &view)?);
     view.hidden = vec![Feature::Support];
     let hidden = gpu.render(&model, &view)?;

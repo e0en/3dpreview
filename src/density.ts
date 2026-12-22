@@ -1,6 +1,7 @@
 import code from "./density.wgsl?raw";
 
-import { gridSize, stride, type densityLayout } from "./pathLayout";
+import type { renderCore } from "./bridge";
+import { gridSize, stride } from "./pathLayout";
 export { gridSize };
 
 export async function densityGrid(
@@ -74,7 +75,7 @@ export async function densityGrid(
     cells,
     words,
     needsDye,
-  }: ReturnType<typeof densityLayout>) {
+  }: ReturnType<ReturnType<typeof renderCore>["densityLayout"]>) {
     const mass = device.createBuffer({
       size: words * Uint32Array.BYTES_PER_ELEMENT,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,

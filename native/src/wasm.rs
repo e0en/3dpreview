@@ -76,6 +76,7 @@ struct Job {
     medium: [f64; medium::FLOATS],
     scene: Vec<f32>,
     frame: [f64; 4],
+    density: [f64; 5],
     framing: [f64; 3],
     sample: Vec<[f32; 15]>,
     beads: crate::mixing::Beads,
@@ -696,6 +697,28 @@ pub extern "C" fn lighting() -> *const u8 {
         };
         job.input = decoded;
         job.input.as_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn density_layout(
+    x: f64,
+    y: f64,
+    z: f64,
+    transmitting: bool,
+    columns: u32,
+    single: bool,
+) -> *const f64 {
+    let layout = crate::density::Layout::new(
+        glam::DVec3::new(x, y, z),
+        transmitting,
+        columns.min(768),
+        single,
+    );
+    JOB.with_borrow_mut(|job| {
+        let [w, h, d] = layout.cells.map(f64::from);
+        job.density = [w, h, d, layout.pitch, f64::from(layout.words)];
+        job.density.as_ptr()
     })
 }
 

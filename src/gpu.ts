@@ -1,4 +1,3 @@
-import { densityLayout } from "./pathLayout";
 import {
   type Grade,
   benchmarkScene,
@@ -16,6 +15,7 @@ import { markSize, watermark, pngCanvas, prepareWatermark } from "./watermark";
 import type { ExportProgress } from "./PreviewExport";
 import { bananaMesh } from "./banana";
 import oakURL from "./oak-veneer.webp?url";
+import { shadowSize, shadowMipCount } from "./pathLayout";
 import { densityGrid, gridSize } from "./density";
 import {
   type PreviewMode,
@@ -85,7 +85,7 @@ const adaptiveShading = shadeMode !== "0" && shadeMode !== "base";
 const shadowMode = params.get("shadowRows");
 const rows = Number(shadowMode);
 const shadowRows =
-  Number.isInteger(rows) && rows > 0 && rows <= gridSize * 3 ? rows : 0;
+  Number.isInteger(rows) && rows > 0 && rows <= shadowSize ? rows : 0;
 const adaptiveShadow = !shadowRows && shadowMode !== "0";
 const submitPerTile = params.get("msaaSubmit") === "tile";
 const tileLimit = Number(params.get("msaaTile"));
@@ -937,12 +937,7 @@ export async function renderer(
         GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
   // Keep the shadow map in model space so camera moves reuse it.
-  const shadowSize = gridSize * 3;
-  const shadowMap = imageTarget(
-    shadowSize,
-    shadowSize,
-    Math.floor(Math.log2(shadowSize)) + 1,
-  );
+  const shadowMap = imageTarget(shadowSize, shadowSize, shadowMipCount);
   const shadowLevels = Array.from(
     { length: shadowMap.mipLevelCount },
     (_, baseMipLevel) =>
@@ -1783,7 +1778,7 @@ export async function renderer(
     // Surface flecks do not change the bulk medium casting the shadow.
     const singleMedium = transmitting && singleTool && !v.blend;
     u[s.singleMedium] = Number(singleMedium);
-    const grid = densityLayout(
+    const grid = renderCore.densityLayout(
       low,
       high,
       transmitting,
