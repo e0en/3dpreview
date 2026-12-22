@@ -14,6 +14,7 @@ import {
   RefreshCw,
   RotateCcw,
   FolderOpen,
+  SlidersHorizontal,
   Download,
   ChevronDown,
   X,
@@ -150,7 +151,10 @@ function InstallApp() {
   );
 }
 
+type SliceSource = { source: File; mtl?: File; path?: string };
+
 function SliceDialog({
+  reslice,
   rules,
   initial,
   filename,
@@ -158,6 +162,7 @@ function SliceDialog({
   close,
 }: {
   rules: ReturnType<typeof sliceRules>;
+  reslice: boolean;
   initial: SliceSettings;
   filename: string;
   apply: (settings: SliceSettings) => void;
@@ -336,7 +341,7 @@ function SliceDialog({
             {t("Reset")}
           </button>
           <button className="primary" disabled={!!error}>
-            {t("Slice")}
+            {t(reslice ? "Reslice" : "Slice")}
           </button>
         </div>
       </form>
@@ -364,7 +369,9 @@ function App() {
   );
   const demoMaterials = useRef(new Map<number, Material>());
   const [options, setOptions] = useState(defaults);
+  const [original, setOriginal] = useState<SliceSource>();
   const [sliceFile, setSliceFile] = useState<{
+    reslice: boolean;
     filename: string;
     rules: ReturnType<typeof sliceRules>;
   }>();
@@ -372,6 +379,7 @@ function App() {
   const gpu = useRef<Awaited<ReturnType<typeof renderer>> | null>(null);
   const [previous, setPrevious] = useState<{
     model: Model;
+    original?: SliceSource;
     name: string;
     plate: string;
     view: View;
@@ -523,12 +531,14 @@ function App() {
     path,
     example = demo,
     mtl,
+    reslice = false,
     ready = gpu.current ? undefined : demoStartup,
   }: {
     source?: File;
     path?: string;
     example?: Demo;
     mtl?: File;
+    reslice?: boolean;
     ready?: Promise<void>;
   } = {}) {
     if ((!gpu.current && !ready) || recording.current) return;
@@ -576,6 +586,7 @@ function App() {
         const module = await compileCore();
         if (job === worker.current)
           setSliceFile({
+            reslice,
             filename: source.name,
             rules: sliceRules(requests(instantiate(module))),
           });
@@ -591,7 +602,13 @@ function App() {
         setPlates(data.plates);
         return;
       }
-      showModel(data.model, source?.name, path, example);
+      showModel(data.model, source?.name, path, example, {
+        original:
+          source && data.model.sliceSettings
+            ? { source, mtl, path }
+            : undefined,
+        reslice,
+      });
     };
     job.postMessage({
       sharedCore: true,
@@ -614,14 +631,19 @@ function App() {
   function displaySaved(preview: Preview) {
     loading(false);
     setCanReopen(true);
-    showModel(preview.model, preview.name, preview.plate, demo, true);
+    showModel(preview.model, preview.name, preview.plate, demo, {
+      restored: true,
+    });
   }
   function returnToFile() {
     if (!previous) return;
     spin(false);
     notify("");
     setPlates([]);
-    showModel(previous.model, previous.name, previous.plate, demo, true);
+    showModel(previous.model, previous.name, previous.plate, demo, {
+      restored: true,
+      original: previous.original,
+    });
     set(previous.view);
     select(previous.slot);
   }
@@ -647,7 +669,11 @@ function App() {
     source: string | undefined,
     path: string | undefined,
     example: Demo,
-    restored = false,
+    {
+      restored,
+      original: nextOriginal,
+      reslice,
+    }: { restored?: boolean; original?: SliceSource; reslice?: boolean },
   ) {
     // The renderer releases its CPU buffers after upload.
     const chunks = m.chunks;
@@ -663,7 +689,15 @@ function App() {
     }
     if (source) setPrevious(undefined);
     else if (file && model)
-      setPrevious({ model, name: file, plate, view: latest.current, slot });
+      setPrevious({
+        model,
+        original,
+        name: file,
+        plate,
+        view: latest.current,
+        slot,
+      });
+    setOriginal(nextOriginal);
     if (source && !restored) {
       setSaving(m);
       savePreview({ name: source, plate: path ?? "", model: { ...m, chunks } })
@@ -695,6 +729,26 @@ function App() {
       }
     }
     setPlate(path ?? "");
+    if (reslice && model) {
+      const indices = m.tools.map((tool) => model.tools.indexOf(tool));
+      select(Math.max(0, indices.indexOf(slot)));
+      set((view) => ({
+        ...view,
+        layer: Math.max(
+          1,
+          Math.round((view.layer * m.layers.length) / model.layers.length),
+        ),
+        materials: indices.map(
+          (old, i) => view.materials[old] ?? importedMaterial(m, i),
+        ),
+        hidden: indices.reduce(
+          (mask, old, i) =>
+            old >= 0 && view.hidden & (1 << old) ? mask | (1 << i) : mask,
+          0,
+        ),
+      }));
+      return;
+    }
     preview.show(
       m,
       source
@@ -1007,6 +1061,17 @@ function App() {
         details={
           <>
             {" "}
+            {original && (
+              <button
+                className="reslice"
+                aria-haspopup="dialog"
+                disabled={busy || !!exportType || !!fatal}
+                onClick={() => load({ ...original, reslice: true })}
+              >
+                <SlidersHorizontal />
+                {t("Reslice")}
+              </button>
+            )}
             {saving && saving === model && <p>{t("Saving preview…")}</p>}
             {!file && (
               <details className="credits" key={demo.id}>

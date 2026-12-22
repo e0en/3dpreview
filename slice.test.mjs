@@ -3162,6 +3162,96 @@ test("ColorMix supersamples height within the texture and pixel budgets", () => 
   assert.equal(wallPrepassHeight(5000, 4000, 8192), 4000);
 });
 
+test("reslicing keeps the original file, filament and layer position until reload", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
+    args: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
+  });
+  t.after(() => browser.close());
+  const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
+  t.after(() => server.close());
+  const page = await browser.newPage({
+    serviceWorkers: "block",
+    locale: "en-US",
+  });
+  page.setDefaultTimeout(12000);
+  await page.addInitScript(() => {
+    localStorage.setItem("introSeen", "1");
+    GPUQueue.prototype.submit = () => {};
+    GPUQueue.prototype.onSubmittedWorkDone = async () => {};
+  });
+  await page.goto(server.resolvedUrls.local[0]);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const reslice = page
+    .locator(".caption")
+    .getByRole("button", { name: "Reslice" });
+  const height = page.getByRole("spinbutton", { name: "Layer height (mm)" });
+  const layer = page.getByRole("slider", { name: "Layer", exact: true });
+  await page.locator(".demo-picker").waitFor();
+  assert.equal(await reslice.count(), 0);
+  // Only the eight side triangles remain. Disabling vase mode must fail.
+  const shell = readFileSync("test/cube.stl").subarray(0, 84 + 50 * 8);
+  shell.writeUInt32LE(8, 80);
+  await page
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "shell.stl", mimeType: "model/stl", buffer: shell });
+  const vase = page.getByRole("switch", { name: "Spiral vase" });
+  const apply = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Reslice" });
+  await vase.click();
+  await button("Slice").click();
+  await reslice.waitFor();
+  const color = page.locator(".hex input[pattern]").first();
+  await color.fill("#123456");
+  await color.press("Tab");
+  await layer.fill("50");
+  const canvas = page.locator("canvas[data-zoom]");
+  const initialZoom = await canvas.getAttribute("data-zoom");
+  await canvas.hover();
+  await page.mouse.wheel(0, -120);
+  await page.waitForFunction(
+    (initial) =>
+      document.querySelector("canvas[data-zoom]").dataset.zoom !== initial,
+    initialZoom,
+  );
+  const zoom = await canvas.getAttribute("data-zoom");
+  await reslice.click();
+  assert.equal(await height.inputValue(), "0.20");
+  await height.fill("0.10");
+  await page.keyboard.press("Escape");
+  await reslice.click();
+  assert.equal(await height.inputValue(), "0.20");
+  await height.fill("0.10");
+  await vase.click();
+  await apply.click();
+  await page.getByText(/Enable Spiral vase/).waitFor();
+  assert.equal(await layer.inputValue(), "50");
+  await reslice.click();
+  assert.equal(await vase.getAttribute("aria-checked"), "true");
+  assert.equal(await height.inputValue(), "0.20");
+  await height.fill("0.10");
+  await apply.click();
+  await page
+    .locator(".caption")
+    .getByText(/0.10 mm layers/)
+    .waitFor();
+  assert.equal(await layer.inputValue(), "100");
+  assert.equal(await canvas.getAttribute("data-zoom"), zoom);
+  assert.equal(await color.inputValue(), "#123456");
+  await button("Back to demo").click();
+  await button("Return to file").click();
+  await reslice.click();
+  assert.equal(await height.inputValue(), "0.10");
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await page
+    .locator(".caption")
+    .getByText(/0.10 mm layers/)
+    .waitFor();
+  assert.equal(await reslice.count(), 0);
+});
+
 test("WebGPU preview scheduling", async (t) => {
   const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
   t.after(() => server.close());

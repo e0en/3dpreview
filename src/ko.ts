@@ -116,6 +116,7 @@ const labels: Record<string, string> = {
   Gyroid: "자이로이드",
   Reset: "초기화",
   Slice: "슬라이싱",
+  Reslice: "다시 슬라이싱",
   Cancel: "취소",
   "Transparent background": "투명 배경",
   "Original size": "원본 크기",

@@ -1438,6 +1438,24 @@ footer svg {
   margin-left: 0;
   line-height: 1.45;
 }
+.caption .reslice {
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 10px;
+  gap: 6px;
+  margin: 8px 0 0 27px;
+}
+.caption .reslice:hover {
+  background: var(--panel);
+  color: var(--action);
+  text-decoration: none;
+}
+.reslice svg {
+  width: 15px;
+  height: 15px;
+}
 .caption .repair {
   padding-top: 5px;
 }
