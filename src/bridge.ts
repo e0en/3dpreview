@@ -1,4 +1,4 @@
-import { zoomFor, type CameraCore } from "./framing.ts";
+import { reflectionFor, zoomFor, type CameraCore } from "./framing.ts";
 import layouts from "./sceneLayout.json" with { type: "json" };
 import { detectColorMix, type View } from "./material.ts";
 import { chunkSize, stride, type Model, type ReportMemory } from "./path.ts";
@@ -25,7 +25,6 @@ type Core = CameraCore & {
   png_start(width: number, height: number): number;
   png_write(last: boolean): number;
   png_tiles(width: number, height: number): number;
-  reflection_size(width: number, height: number, glass: boolean): number;
   sample_weight(sample: number): number;
   jitter(sample: number, radius: number, vertical: boolean): number;
   shade_reset(): number;
@@ -411,10 +410,7 @@ export function renderCore(module: WebAssembly.Module) {
         },
       };
     },
-    reflectionSize(width: number, height: number, glass: boolean) {
-      const packed = core.reflection_size(width, height, glass);
-      return [packed & 0xffff, packed >>> 16];
-    },
+    reflectionSize: reflectionFor(core),
     jitter: core.jitter,
     sampleWeight: core.sample_weight,
     fitZoom: zoomFor(core),

@@ -74,7 +74,7 @@ export function nativePreview(
 ) {
   const socket = new WebSocket(document.body.dataset.endpoint!);
   socket.binaryType = "arraybuffer";
-  let orbit = motionPreview(canvas, camera.direction);
+  let orbit = motionPreview(canvas, camera);
   const ctx = canvas.getContext("2d")!;
   // The measured interval also includes GPU readback, IPC and the canvas copy.
   const quality = new MotionQuality(false, 30);
@@ -203,7 +203,7 @@ export function nativePreview(
           load();
           return;
         }
-        orbit = motionPreview(canvas, camera.direction);
+        orbit = motionPreview(canvas, camera);
         const colors: string[] = [];
         for (const { id, color } of reply.tools) if (color) colors[id] = color;
         load({
@@ -275,7 +275,7 @@ export function nativePreview(
       ) {
         if (orbit.allocated) {
           orbit.dispose();
-          orbit = motionPreview(canvas, camera.direction);
+          orbit = motionPreview(canvas, camera);
         }
       } else if (samples === 2) {
         const current = () => id === revision && !document.hidden;

@@ -1,7 +1,8 @@
 import layouts from "../../src/sceneLayout.json";
 import { orbitUniforms } from "../../src/sceneUniforms";
 import { gridSize, pathAttributes, stride } from "../../src/pathLayout";
-import { previewSize, reflectionSize } from "../../src/quality";
+import { reflectionFor, type CameraCore } from "../../src/framing";
+import { previewSize } from "../../src/quality";
 import { shaderFeatures, type View } from "../../src/material";
 
 declare const __MOTION_SHADERS__: Record<string, string>;
@@ -75,7 +76,12 @@ function program(
   };
 }
 
-export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
+export function webglMotion(
+  canvas: HTMLCanvasElement,
+  camera: CameraCore & { direction: Direction },
+) {
+  const { direction } = camera;
+  const reflectionSize = reflectionFor(camera);
   const gl = canvas.getContext("webgl2", {
     alpha: false,
     failIfMajorPerformanceCaveat: true,
@@ -296,7 +302,7 @@ export function webglMotion(canvas: HTMLCanvasElement, direction: Direction) {
     canvas.height = Math.min(height, h);
     const glass = scene[s.background + 3] === 4;
     const reflect = glass || scene[s.background + 3] <= 1;
-    const [mw, mh] = reflectionSize(w, h, glass, reflect);
+    const [mw, mh] = reflect ? reflectionSize(w, h, glass) : [1, 1];
     const pre = target([texture(w, h)], texture(w, h, g.DEPTH_COMPONENT32F));
     const hdr = target(
       [texture(w, h, g.RGBA16F)],

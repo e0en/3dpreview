@@ -26,6 +26,14 @@ pub fn reflection_size(size: [u32; 2], glass: bool) -> [u32; 2] {
     size.map(|n| (u64::from(n) * (1920 / divisor)).div_ceil(u64::from(longest)) as u32)
 }
 
+// Both dimensions are capped at 480, so they fit in one WASM return value.
+#[cfg(target_arch = "wasm32")]
+#[unsafe(export_name = "reflection_size")]
+pub extern "C" fn packed_reflection_size(width: u32, height: u32, glass: bool) -> u32 {
+    let [w, h] = reflection_size([width, height], glass);
+    w | (h << 16)
+}
+
 // Preserve world-space pan and the shorter side when exporting another aspect ratio.
 pub fn frame(viewport: [f64; 2], output: [f64; 2], [x, y]: [f64; 2], zoom: f64) -> [f64; 4] {
     let half = if viewport[1] < 380. { 0.91 } else { 0.772 };

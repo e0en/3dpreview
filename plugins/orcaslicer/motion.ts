@@ -6,7 +6,7 @@ type Read = (key: string) => Promise<ArrayBuffer | undefined>;
 
 export function motionPreview(
   base: HTMLCanvasElement,
-  direction: Parameters<typeof webglMotion>[1],
+  camera: Parameters<typeof webglMotion>[1],
 ) {
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
@@ -70,7 +70,7 @@ export function motionPreview(
       try {
         if (!gl) {
           base.after(canvas);
-          gl = webglMotion(canvas, direction);
+          gl = webglMotion(canvas, camera);
         }
         const volume = JSON.stringify([view.layer, view.hidden]);
         const light = JSON.stringify([

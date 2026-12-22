@@ -10,6 +10,7 @@ export function dimensions(model: Bounds) {
 }
 
 export type CameraCore = {
+  reflection_size(width: number, height: number, glass: boolean): number;
   fit_zoom(
     span: number,
     width: number,
@@ -18,6 +19,13 @@ export type CameraCore = {
     h: number,
   ): number;
 };
+export function reflectionFor(core: CameraCore) {
+  return (width: number, height: number, glass: boolean) => {
+    const packed = core.reflection_size(width, height, glass);
+    return [packed & 0xffff, packed >>> 16];
+  };
+}
+
 export function zoomFor(core: CameraCore) {
   return ({ low, high, framing }: Bounds, w: number, h: number) => {
     if (!framing) return 1;
