@@ -60,7 +60,7 @@ self.onmessage = async ({
     if (core) reuseModule(await core);
     const result = await read(
       bytes,
-      file?.name ?? path?.slice(1) ?? "demo.gcode",
+      file?.name ?? path?.slice(1) ?? "twist-vase.obj",
       plate,
       (progress) => self.postMessage({ progress }),
       settings === null ? requestSettings : settings,

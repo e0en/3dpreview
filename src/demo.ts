@@ -1,5 +1,12 @@
 export const demos = [
   {
+    id: "benchy",
+    name: "3DBenchy",
+    path: "/benchy.3mf",
+    credit:
+      "3DBenchy by Daniel Norée, CreativeTools (CC0). Simplified for preview.",
+  },
+  {
     id: "benchy-indx-8t",
     name: "Benchy · INDX 8T",
     path: "/benchy-indx-8t.bgcode",
@@ -13,13 +20,6 @@ export const demos = [
     credit: "Generated in the app from a twisted vase profile.",
   },
   {
-    id: "benchy",
-    name: "3DBenchy",
-    path: "/benchy.bgcode",
-    credit:
-      "Daniel Norée, CreativeTools (CC0). Sliced locally with PrusaSlicer.",
-  },
-  {
     id: "gridfinity",
     name: "Gridfinity Bin",
     path: "/gridfinity-bin.gcode",
@@ -29,36 +29,33 @@ export const demos = [
 ] as const;
 export type Demo = (typeof demos)[number];
 
-// A twisted, scalloped vessel in millimetres. The demo uses the file import path.
+// Cap both ends so the same solid works with and without spiral vase mode.
 export function vase() {
-  const lines = ["G90", "M83", ";WIDTH:0.58", ";HEIGHT:0.25"];
-  let x = 0,
-    y = 0;
-  for (let layer = 1; layer <= 256; layer++) {
-    const t = layer / 256;
-    lines.push(";LAYER_CHANGE", "G1 Z" + layer * 0.25);
+  const sides = 240,
+    rings = 64;
+  const lines = ["v 0 0 0", "v 0 0 64"];
+  for (let j = 0; j <= rings; j++) {
+    const t = j / rings;
     const radius =
       17 +
       9 * Math.sin(Math.PI * t ** 0.8) ** 1.3 -
       3.7 * Math.sin(2 * Math.PI * (t - 0.56));
-    for (let wall = 0; wall < 3; wall++) {
-      lines.push(wall === 0 ? ";TYPE:External perimeter" : ";TYPE:Perimeter");
-      for (let i = 0; i <= 240; i++) {
-        const a = (i * Math.PI) / 120;
-        const r = radius + 1.55 * Math.cos(15 * a - t * 17) - wall * 0.52;
-        const u = r * Math.cos(a),
-          v = r * Math.sin(a);
-        lines.push(
-          (i ? "G1" : "G0") +
-            " X" +
-            u.toFixed(3) +
-            " Y" +
-            v.toFixed(3) +
-            (i ? " E" + (0.055 * Math.hypot(u - x, v - y)).toFixed(4) : ""),
-        );
-        x = u;
-        y = v;
-      }
+    for (let i = 0; i < sides; i++) {
+      const a = (i * 2 * Math.PI) / sides;
+      const r = radius + 1.55 * Math.cos(15 * a - t * 17);
+      lines.push(
+        `v ${(r * Math.cos(a)).toFixed(5)} ${(r * Math.sin(a)).toFixed(5)} ${t * 64}`,
+      );
+    }
+  }
+  for (let j = 0; j <= rings; j++) {
+    const start = 3 + j * sides;
+    for (let i = 0; i < sides; i++) {
+      const a = start + i,
+        b = start + ((i + 1) % sides);
+      if (j === 0) lines.push(`f 1 ${b} ${a}`);
+      if (j === rings) lines.push(`f 2 ${a} ${b}`);
+      else lines.push(`f ${a} ${b} ${b + sides} ${a + sides}`);
     }
   }
   return lines.join("\n");

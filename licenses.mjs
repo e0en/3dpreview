@@ -43,7 +43,7 @@ Oak veneer texture by Jenelle van Heerden (Poly Haven, CC0).
 Twist Vase: generated procedurally by this app (src/demo.ts).
 
 3DBenchy by CreativeTools, designed by Daniel Norée (CC0 1.0).
-Sliced locally with PrusaSlicer 2.9.8 for preview. Use the original STL for benchmarking.
+The single-color demo uses a simplified 3MF model. Use the original STL for benchmarking.
 https://www.3dbenchy.com/license/
 https://creativecommons.org/publicdomain/zero/1.0/
 

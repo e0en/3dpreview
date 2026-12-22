@@ -1,7 +1,13 @@
+import type { FileLinks } from "./modelFiles";
 import type { Model } from "./path";
 
 // Version 2 stores the exterior-wall flag in the sign of each run ID.
-export type Preview = { name: string; plate: string; model: Model };
+export type Preview = {
+  name: string;
+  plate: string;
+  links?: FileLinks;
+  model: Model;
+};
 
 function openCache() {
   return new Promise<IDBDatabase>((resolve, reject) => {
@@ -46,7 +52,23 @@ export async function savePreview(preview?: Preview) {
       const chunk = chunks[index++];
       store.put(chunk, index).onsuccess = next;
     }
-    store.put({ ...preview, model, count: chunks.length }, 0).onsuccess = next;
+    const metadata = { ...preview, model, count: chunks.length };
+    try {
+      store.put(metadata, 0).onsuccess = next;
+    } catch (error) {
+      // Keep preview caching available if the browser cannot serialize handles.
+      if (
+        metadata.links &&
+        error instanceof DOMException &&
+        error.name === "DataCloneError"
+      ) {
+        delete metadata.links;
+        store.put(metadata, 0).onsuccess = next;
+      } else {
+        tx.abort();
+        reject(error);
+      }
+    }
   });
 }
 

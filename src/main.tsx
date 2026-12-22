@@ -37,6 +37,17 @@ import {
 } from "./gpu";
 import type { Model } from "./path";
 import {
+  droppedFiles,
+  fileError,
+  modelFiles,
+  pickFiles,
+  readOriginal,
+  sourceStatus,
+  type OpenFile,
+  type SliceSource,
+  type FileLinks,
+} from "./modelFiles";
+import {
   hasPreview,
   restorePreview,
   savePreview,
@@ -151,9 +162,15 @@ function InstallApp() {
   );
 }
 
-type SliceSource = { source: File; mtl?: File; path?: string };
+const vaseDefaults: SliceSettings = {
+  ...defaults,
+  nozzle: 0.6,
+  layerHeight: 0.25,
+  spiralVase: true,
+};
 
 function SliceDialog({
+  reset,
   reslice,
   rules,
   initial,
@@ -163,6 +180,7 @@ function SliceDialog({
 }: {
   rules: ReturnType<typeof sliceRules>;
   reslice: boolean;
+  reset: SliceSettings;
   initial: SliceSettings;
   filename: string;
   apply: (settings: SliceSettings) => void;
@@ -330,11 +348,11 @@ function SliceDialog({
             type="button"
             className="reset"
             onClick={() => {
-              setNozzle(defaults.nozzle);
-              setPattern(defaults.infillPattern);
-              setSpiralVase(defaults.spiralVase);
-              setDensity(String(defaults.infillDensity));
-              setHeight(defaults.layerHeight.toFixed(2));
+              setNozzle(reset.nozzle);
+              setPattern(reset.infillPattern);
+              setSpiralVase(reset.spiralVase);
+              setDensity(String(reset.infillDensity));
+              setHeight(reset.layerHeight.toFixed(2));
             }}
           >
             <RotateCcw />
@@ -370,8 +388,30 @@ function App() {
   const demoMaterials = useRef(new Map<number, Material>());
   const [options, setOptions] = useState(defaults);
   const [original, setOriginal] = useState<SliceSource>();
+  const links = original?.links;
+  const [sourceMessage, setSourceMessage] = useState("");
+  useEffect(() => {
+    setSourceMessage("");
+    if (!links) return;
+    let revision = 0;
+    const check = async () => {
+      if (document.hidden) return;
+      const id = ++revision;
+      const message = await sourceStatus(links);
+      if (id === revision) setSourceMessage(message);
+    };
+    void check();
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      revision++;
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [links]);
   const [sliceFile, setSliceFile] = useState<{
     reslice: boolean;
+    reset: SliceSettings;
     filename: string;
     rules: ReturnType<typeof sliceRules>;
   }>();
@@ -506,6 +546,7 @@ function App() {
       });
   }, [starting]);
   const worker = useRef<Worker | null>(null);
+  const fileRequest = useRef(0);
   function stopLoad() {
     restoring.current = null;
     worker.current?.terminate();
@@ -514,23 +555,53 @@ function App() {
     setDemoStartup(undefined);
     loading(false);
   }
-  function openFiles(files: FileList) {
+  function openFiles(files: OpenFile[]) {
     if (!files.length) return;
-    const pair = Array.from(files);
-    const obj = pair.find((f) => /\.obj$/i.test(f.name)),
-      mtl = pair.find((f) => /\.mtl$/i.test(f.name));
-    if (files.length === 2 && obj && mtl) return load({ source: obj, mtl });
+    const obj = files.find((f) => /\.obj$/i.test(f.file.name)),
+      mtl = files.find((f) => /\.mtl$/i.test(f.file.name));
+    if (files.length === 2 && obj && mtl) return load(modelFiles(obj, mtl));
     if (files.length > 1 || mtl)
       return notify(
         "Choose one model, optionally with its OBJ material file (.mtl).",
       );
-    load({ source: files[0] });
+    load(modelFiles(files[0]));
+  }
+  async function chooseFiles() {
+    if (ios) return input.current?.click();
+    const id = ++fileRequest.current;
+    try {
+      const files = await pickFiles();
+      if (id !== fileRequest.current) return;
+      if (files) openFiles(files);
+      else input.current?.click();
+    } catch (error) {
+      if (
+        id !== fileRequest.current ||
+        (error instanceof DOMException && error.name === "AbortError")
+      )
+        return;
+      input.current?.click();
+    }
+  }
+  async function reslice() {
+    if (!original) return load({ reslice: true });
+    const id = ++fileRequest.current;
+    try {
+      const files = original.links
+        ? await readOriginal(original.links, true)
+        : original;
+      if (id === fileRequest.current)
+        load({ ...files, path: plate || undefined, reslice: true });
+    } catch (error) {
+      if (id === fileRequest.current) setSourceMessage(fileError(error));
+    }
   }
   function load({
     source,
     path,
     example = demo,
     mtl,
+    links,
     reslice = false,
     ready = gpu.current ? undefined : demoStartup,
   }: {
@@ -538,9 +609,11 @@ function App() {
     path?: string;
     example?: Demo;
     mtl?: File;
+    links?: FileLinks;
     reslice?: boolean;
     ready?: Promise<void>;
   } = {}) {
+    fileRequest.current++;
     if ((!gpu.current && !ready) || recording.current) return;
     spin(false);
     if (
@@ -568,6 +641,8 @@ function App() {
       stopLoad();
       notify("Cannot process the file. Try a smaller print.");
     };
+    const reset =
+      !source && example.id === "twist-vase" ? vaseDefaults : defaults;
     job.onmessage = async ({
       data,
     }: {
@@ -582,12 +657,13 @@ function App() {
     }) => {
       if (job !== worker.current) return;
       if (data.warning) return setHighMemory(true);
-      if (data.needsSettings && source) {
+      if (data.needsSettings) {
         const module = await compileCore();
         if (job === worker.current)
           setSliceFile({
             reslice,
-            filename: source.name,
+            reset,
+            filename: source?.name ?? example.name,
             rules: sliceRules(requests(instantiate(module))),
           });
         return;
@@ -602,11 +678,9 @@ function App() {
         setPlates(data.plates);
         return;
       }
+      const original = links ? { links } : source && { source, mtl };
       showModel(data.model, source?.name, path, example, {
-        original:
-          source && data.model.sliceSettings
-            ? { source, mtl, path }
-            : undefined,
+        original: data.model.sliceSettings ? original : undefined,
         reslice,
       });
     };
@@ -616,7 +690,7 @@ function App() {
       mtl,
       demo: source ? undefined : example.id,
       plate: path,
-      settings: source ? null : defaults,
+      settings: source || reslice ? null : reset,
     });
     // Let the worker read the model while the renderer compiles the shared core.
     compileCore().then(
@@ -633,10 +707,12 @@ function App() {
     setCanReopen(true);
     showModel(preview.model, preview.name, preview.plate, demo, {
       restored: true,
+      original: preview.links ? { links: preview.links } : undefined,
     });
   }
   function returnToFile() {
     if (!previous) return;
+    fileRequest.current++;
     spin(false);
     notify("");
     setPlates([]);
@@ -648,6 +724,7 @@ function App() {
     select(previous.slot);
   }
   async function reopen() {
+    fileRequest.current++;
     spin(false);
     loading(true);
     setHighMemory(false);
@@ -700,7 +777,12 @@ function App() {
     setOriginal(nextOriginal);
     if (source && !restored) {
       setSaving(m);
-      savePreview({ name: source, plate: path ?? "", model: { ...m, chunks } })
+      savePreview({
+        name: source,
+        links: nextOriginal?.links,
+        plate: path ?? "",
+        model: { ...m, chunks },
+      })
         .then(() => setCanReopen(true))
         .catch(() =>
           notify("Could not save this preview. Check browser storage."),
@@ -799,7 +881,10 @@ function App() {
       onDrop={(e) => {
         e.preventDefault();
         drop(false);
-        openFiles(e.dataTransfer.files);
+        const id = ++fileRequest.current;
+        droppedFiles(e.dataTransfer).then((files) => {
+          if (id === fileRequest.current) openFiles(files);
+        });
       }}
     >
       <PreviewHeader
@@ -902,7 +987,7 @@ function App() {
                     disabled={openDisabled}
                     onClick={() => {
                       dialog.current!.close();
-                      input.current?.click();
+                      void chooseFiles();
                     }}
                   >
                     <FolderOpen />
@@ -970,7 +1055,8 @@ function App() {
               : ".stl,.obj,.mtl,.step,.stp,.3mf,.gcode,.bgcode,model/stl,model/obj,model/mtl,model/3mf,model/step"
           }
           onChange={(e) => {
-            if (e.target.files) openFiles(e.target.files);
+            if (e.target.files)
+              openFiles(Array.from(e.target.files, (file) => ({ file })));
             e.target.value = "";
           }}
         />
@@ -978,7 +1064,7 @@ function App() {
           className="outline"
           aria-label={t("Open file")}
           title={t("Open STL, OBJ, STEP, 3MF, G-code or BGCode")}
-          onClick={() => input.current?.click()}
+          onClick={chooseFiles}
           disabled={openDisabled}
         >
           <FolderOpen />
@@ -988,7 +1074,11 @@ function App() {
       {exportModal}
       {sliceFile && (
         <SliceDialog
-          initial={options}
+          initial={
+            sliceFile.reslice && model?.sliceSettings
+              ? model.sliceSettings
+              : options
+          }
           {...sliceFile}
           close={() => {
             stopLoad();
@@ -1061,12 +1151,17 @@ function App() {
         details={
           <>
             {" "}
-            {original && (
+            {links && sourceMessage && (
+              <p role="status">
+                <strong>{t(sourceMessage)}</strong>
+              </p>
+            )}
+            {(original || (!file && model?.sliceSettings)) && (
               <button
                 className="reslice"
                 aria-haspopup="dialog"
                 disabled={busy || !!exportType || !!fatal}
-                onClick={() => load({ ...original, reslice: true })}
+                onClick={reslice}
               >
                 <SlidersHorizontal />
                 {t("Reslice")}

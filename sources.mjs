@@ -136,6 +136,7 @@ execFileSync("tar", [
   "public/icon-512.png",
   "public/icon-maskable.png",
   "public/manifest.webmanifest",
+  "public/benchy.3mf",
   "public/benchy.bgcode",
   "public/benchy-indx-8t.bgcode",
   "public/gridfinity-bin.gcode",

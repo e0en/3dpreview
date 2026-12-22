@@ -117,6 +117,11 @@ const labels: Record<string, string> = {
   Reset: "초기화",
   Slice: "슬라이싱",
   Reslice: "다시 슬라이싱",
+  "Source file changed.": "원본 파일이 변경되었습니다.",
+  "Read access required. Select Reslice to try again.":
+    "읽기 권한이 필요합니다. 다시 슬라이싱을 눌러 권한을 요청하세요.",
+  "Source file unavailable. Open the file again.":
+    "원본 파일을 찾거나 읽을 수 없습니다. 파일을 다시 열어 주세요.",
   Cancel: "취소",
   "Transparent background": "투명 배경",
   "Original size": "원본 크기",
@@ -165,8 +170,8 @@ const labels: Record<string, string> = {
     "CreativeTools의 Daniel Norée가 만든 3DBenchy(CC0)입니다. Prusa Research의 INDX 데모 색상을 참고해 직접 색상을 지정하고 슬라이싱했습니다.",
   "Generated in the app from a twisted vase profile.":
     "앱에서 꽃병 단면을 회전시키며 생성했습니다.",
-  "Daniel Norée, CreativeTools (CC0). Sliced locally with PrusaSlicer.":
-    "CreativeTools의 Daniel Norée가 제작했습니다(CC0). PrusaSlicer로 직접 슬라이싱했습니다.",
+  "3DBenchy by Daniel Norée, CreativeTools (CC0). Simplified for preview.":
+    "CreativeTools의 Daniel Norée가 만든 3DBenchy(CC0)입니다. 미리보기용으로 모델을 경량화했습니다.",
   "Modeled by the project author using Zack Freedman’s Gridfinity system.":
     "Zack Freedman의 Gridfinity 시스템을 바탕으로 앱 개발자가 모델링했습니다.",
   "Rebuilt the flat base": "평평한 바닥면을 다시 만들었습니다",

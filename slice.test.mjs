@@ -1077,7 +1077,7 @@ test(
         await intro.goto(server.resolvedUrls.local[0]);
         assert.equal(
           await intro.getByLabel("Demo model").inputValue(),
-          "benchy-indx-8t",
+          "benchy",
         );
         assert.equal(
           await intro
@@ -1184,7 +1184,7 @@ test(
           .click();
         await intro
           .locator(".caption")
-          .getByText(/INDX demo/)
+          .getByText(/Simplified for preview/)
           .waitFor();
         await intro.close();
       },
@@ -2003,7 +2003,7 @@ test(
         const demo = (id) => read("", [], undefined, undefined, id);
         const single = await demo("benchy");
         assert.deepEqual(single.tools, [0]);
-        assert.equal(single.settings, undefined);
+        assert.deepEqual(single.settings, defaults);
         assert.equal(single.layers, 240);
         assert.deepEqual(single.colors, ["#EF663D"]);
         const multi = await demo("benchy-indx-8t");
@@ -3162,7 +3162,7 @@ test("ColorMix supersamples height within the texture and pixel budgets", () => 
   assert.equal(wallPrepassHeight(5000, 4000, 8192), 4000);
 });
 
-test("reslicing keeps the original file, filament and layer position until reload", async (t) => {
+async function reslicePage(t) {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM ?? "/usr/bin/chromium",
     args: ["--enable-unsafe-webgpu", "--use-angle=swiftshader"],
@@ -3187,8 +3187,53 @@ test("reslicing keeps the original file, filament and layer position until reloa
     .getByRole("button", { name: "Reslice" });
   const height = page.getByRole("spinbutton", { name: "Layer height (mm)" });
   const layer = page.getByRole("slider", { name: "Layer", exact: true });
-  await page.locator(".demo-picker").waitFor();
-  assert.equal(await reslice.count(), 0);
+  await page.locator(".caption p").first().waitFor();
+  return { page, button, reslice, height, layer };
+}
+
+test("single-color Benchy and Twist Vase reslice in place with separate defaults", async (t) => {
+  const { page, reslice, height, layer } = await reslicePage(t);
+  const picker = page.getByLabel("Demo model");
+  const vase = page.getByRole("switch", { name: "Spiral vase" });
+  const apply = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Reslice" });
+  const caption = page.locator(".caption");
+  assert.equal(await picker.inputValue(), "benchy");
+  assert.equal(await layer.inputValue(), "240");
+  await reslice.click();
+  assert.equal(await height.inputValue(), "0.20");
+  await height.fill("0.25");
+  await apply.click();
+  await caption.getByText(/0.25 mm layers/).waitFor();
+  assert.equal(await layer.inputValue(), "192");
+  assert.equal(await picker.inputValue(), "benchy");
+  await reslice.click();
+  assert.equal(await height.inputValue(), "0.25");
+  await page.keyboard.press("Escape");
+  await picker.selectOption("twist-vase");
+  await caption.getByText(/0.25 mm layers · Spiral vase/).waitFor();
+  assert.equal(await layer.inputValue(), "256");
+  await reslice.click();
+  assert.equal(await vase.getAttribute("aria-checked"), "true");
+  await vase.click();
+  await height.fill("0.40");
+  await apply.click();
+  await caption.getByText(/0.40 mm layers/).waitFor();
+  assert.equal(await layer.inputValue(), "160");
+  assert.equal(await picker.inputValue(), "twist-vase");
+  await reslice.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reset" }).click();
+  assert.equal(await vase.getAttribute("aria-checked"), "true");
+  assert.equal(await height.inputValue(), "0.25");
+  await page.keyboard.press("Escape");
+  await picker.selectOption("benchy-indx-8t");
+  await reslice.waitFor({ state: "hidden" });
+  assert.equal(await picker.inputValue(), "benchy-indx-8t");
+});
+
+test("file input keeps the original file, filament and layer position until reload", async (t) => {
+  const { page, button, reslice, height, layer } = await reslicePage(t);
   // Only the eight side triangles remain. Disabling vase mode must fail.
   const shell = readFileSync("test/cube.stl").subarray(0, 84 + 50 * 8);
   shell.writeUInt32LE(8, 80);
@@ -3201,7 +3246,7 @@ test("reslicing keeps the original file, filament and layer position until reloa
     .getByRole("button", { name: "Reslice" });
   await vase.click();
   await button("Slice").click();
-  await reslice.waitFor();
+  await button("Back to demo").waitFor();
   const color = page.locator(".hex input[pattern]").first();
   await color.fill("#123456");
   await color.press("Tab");
@@ -3250,6 +3295,96 @@ test("reslicing keeps the original file, filament and layer position until reloa
     .getByText(/0.10 mm layers/)
     .waitFor();
   assert.equal(await reslice.count(), 0);
+});
+
+test("linked models detect edits and reslice the current file after reload", async (t) => {
+  const { page, button, reslice, layer } = await reslicePage(t);
+  // The picker is native UI. Use real, serializable handles in the browser's private file system.
+  await page.evaluate(
+    async (bytes) => {
+      const dir = await navigator.storage.getDirectory();
+      const handle = await dir.getFileHandle("linked.stl", { create: true });
+      const writer = await handle.createWritable();
+      await writer.write(new Uint8Array(bytes));
+      await writer.close();
+      window.showOpenFilePicker = async () => [handle];
+    },
+    Array.from(readFileSync("test/cube.stl")),
+  );
+  await button("Open file").click();
+  await button("Slice").click();
+  await button("Back to demo").waitFor();
+  await page.getByText("Saving preview…").waitFor({ state: "hidden" });
+  await page.reload();
+  await reslice.waitFor();
+  assert.equal(await layer.inputValue(), "100");
+  await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory();
+    const handle = await dir.getFileHandle("linked.stl");
+    const data = new DataView(await (await handle.getFile()).arrayBuffer());
+    // Halve the height without changing the file size.
+    for (let face = 0; face < 12; face++)
+      for (let i = 0; i < 3; i++) {
+        const offset = 84 + 50 * face + 12 + i * 12 + 8;
+        data.setFloat32(offset, data.getFloat32(offset, true) / 2, true);
+      }
+    const writer = await handle.createWritable();
+    await writer.write(data);
+    await writer.close();
+    window.dispatchEvent(new Event("focus"));
+  });
+  const changed = page.getByText("Source file changed.");
+  await changed.waitFor();
+  await reslice.click();
+  await page.getByRole("dialog").waitFor();
+  await page.keyboard.press("Escape");
+  await changed.waitFor();
+  await reslice.click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Reslice" })
+    .click();
+  await changed.waitFor({ state: "hidden" });
+  assert.equal(await layer.inputValue(), "50");
+  await page.evaluate(async () => {
+    const dir = await navigator.storage.getDirectory();
+    await dir.removeEntry("linked.stl");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page
+    .getByText("Source file unavailable. Open the file again.")
+    .waitFor();
+  assert.equal(await layer.inputValue(), "50");
+});
+
+test("a dropped model asks for renewed access only on Reslice", async (t) => {
+  const { page, button, reslice, layer } = await reslicePage(t);
+  const cdp = await page.context().newCDPSession(page);
+  const data = {
+    items: [],
+    files: [process.cwd() + "/test/cube.stl"],
+    dragOperationsMask: 1,
+  };
+  for (const type of ["dragEnter", "dragOver", "drop"])
+    await cdp.send("Input.dispatchDragEvent", { type, x: 200, y: 200, data });
+  await button("Slice").click();
+  await button("Back to demo").waitFor();
+  await page.getByText("Saving preview…").waitFor({ state: "hidden" });
+  await page.addInitScript(() => {
+    window.requests = 0;
+    FileSystemHandle.prototype.queryPermission = async () => "prompt";
+    FileSystemHandle.prototype.requestPermission = async () => {
+      window.requests++;
+      return "denied";
+    };
+  });
+  await page.reload();
+  await page.getByText(/Read access required/).waitFor();
+  assert.equal(await page.evaluate(() => window.requests), 0);
+  await reslice.click();
+  await page.waitForFunction(() => window.requests === 1);
+  assert.equal(await layer.inputValue(), "100");
+  assert.equal(await page.getByRole("dialog").count(), 0);
 });
 
 test("WebGPU preview scheduling", async (t) => {
